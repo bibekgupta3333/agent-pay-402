@@ -57,6 +57,9 @@ func (s *EncryptedSigner) SignAuthorization(ctx context.Context, agentID string,
 		s.log.WarnContext(ctx, "signing refused", "agent_id", agentID, "err", err)
 		return nil, err
 	}
+	if err := req.Authorization.Validate(); err != nil {
+		return nil, err
+	}
 	ek, err := s.keys.Get(ctx, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("load key: %w", err)

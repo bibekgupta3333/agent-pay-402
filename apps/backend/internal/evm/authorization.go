@@ -62,27 +62,38 @@ func TypedDataHash(d Domain, a Authorization) (common.Hash, error) {
 func BuildAuthorization(
 	from, to common.Address, value money.Amount, validAfter, validBefore time.Time, nonce [32]byte,
 ) (Authorization, error) {
-	switch {
-	case from == (common.Address{}):
-		return Authorization{}, fmt.Errorf("%w: zero from address", ErrInvalidAuthorization)
-	case to == (common.Address{}):
-		return Authorization{}, fmt.Errorf("%w: zero to address", ErrInvalidAuthorization)
-	case from == to:
-		return Authorization{}, fmt.Errorf("%w: from equals to", ErrInvalidAuthorization)
-	case !value.IsPositive():
-		return Authorization{}, fmt.Errorf("%w: value %s is not positive", ErrInvalidAuthorization, value)
-	case validAfter.Unix() < 0:
-		return Authorization{}, fmt.Errorf("%w: validAfter before the epoch", ErrInvalidAuthorization)
-	case validBefore.Unix() <= validAfter.Unix():
-		return Authorization{}, fmt.Errorf("%w: validBefore must be after validAfter", ErrInvalidAuthorization)
-	case nonce == [32]byte{}:
-		return Authorization{}, fmt.Errorf("%w: zero nonce", ErrInvalidAuthorization)
-	}
-	return Authorization{
+	a := Authorization{
 		From: from, To: to, Value: value,
 		ValidAfter: validAfter.Unix(), ValidBefore: validBefore.Unix(),
 		Nonce: nonce,
-	}, nil
+	}
+	if err := a.Validate(); err != nil {
+		return Authorization{}, err
+	}
+	return a, nil
+}
+
+// Validate reports whether the authorization is fit to sign: non-zero and distinct from/to, a positive value,
+// a non-empty window starting at or after the epoch, and a non-zero nonce. Signers call it on every request,
+// since an Authorization can be built without BuildAuthorization.
+func (a Authorization) Validate() error {
+	switch {
+	case a.From == (common.Address{}):
+		return fmt.Errorf("%w: zero from address", ErrInvalidAuthorization)
+	case a.To == (common.Address{}):
+		return fmt.Errorf("%w: zero to address", ErrInvalidAuthorization)
+	case a.From == a.To:
+		return fmt.Errorf("%w: from equals to", ErrInvalidAuthorization)
+	case !a.Value.IsPositive():
+		return fmt.Errorf("%w: value %s is not positive", ErrInvalidAuthorization, a.Value)
+	case a.ValidAfter < 0:
+		return fmt.Errorf("%w: validAfter before the epoch", ErrInvalidAuthorization)
+	case a.ValidBefore <= a.ValidAfter:
+		return fmt.Errorf("%w: validBefore must be after validAfter", ErrInvalidAuthorization)
+	case a.Nonce == [32]byte{}:
+		return fmt.Errorf("%w: zero nonce", ErrInvalidAuthorization)
+	}
+	return nil
 }
 
 // NewNonce reads a 32-byte EIP-3009 nonce from r (crypto/rand.Reader in production, D-16).

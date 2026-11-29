@@ -87,6 +87,35 @@ func TestNewNonce(t *testing.T) {
 	}
 }
 
+func TestAuthorizationValidate(t *testing.T) {
+	ok := Authorization{
+		From:  common.HexToAddress("0x857b06519E91e3A54538791bDbb0E22373e36b66"),
+		To:    common.HexToAddress("0x209693Bc6afc0C5328bA36FaF03C514EF312287C"),
+		Value: 1, ValidAfter: 0, ValidBefore: 1, Nonce: [32]byte{1},
+	}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("minimal valid authorization refused: %v", err)
+	}
+	cases := map[string]func(*Authorization){
+		"zero from":       func(a *Authorization) { a.From = common.Address{} },
+		"zero to":         func(a *Authorization) { a.To = common.Address{} },
+		"from equals to":  func(a *Authorization) { a.To = a.From },
+		"zero value":      func(a *Authorization) { a.Value = 0 },
+		"negative value":  func(a *Authorization) { a.Value = -1 },
+		"negative after":  func(a *Authorization) { a.ValidAfter = -1 },
+		"before == after": func(a *Authorization) { a.ValidBefore = a.ValidAfter },
+		"before < after":  func(a *Authorization) { a.ValidAfter = 2 },
+		"zero nonce":      func(a *Authorization) { a.Nonce = [32]byte{} },
+	}
+	for name, mutate := range cases {
+		a := ok
+		mutate(&a)
+		if err := a.Validate(); !errors.Is(err, ErrInvalidAuthorization) {
+			t.Errorf("%s: err = %v, want ErrInvalidAuthorization", name, err)
+		}
+	}
+}
+
 func TestSignatureRecoversToSigner(t *testing.T) {
 	for range 16 { // several keys so both v=27 and v=28 are exercised
 		key, err := crypto.GenerateKey()
