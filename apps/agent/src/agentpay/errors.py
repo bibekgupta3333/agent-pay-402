@@ -41,8 +41,19 @@ class AgentPayError(Exception):
         self.retry_after = retry_after  # Retry-After in seconds, when the server sent one
 
 
+# Codes where the same request may succeed later. Retry with the same Idempotency-Key, never a new one: a new
+# key would be a new payment (D-15). Every other code (denials, conflicts, upstream_failed,
+# payment_failed, ...) is final for its key.
+RETRYABLE_CODES = frozenset({"not_ready", "internal", "request_in_progress", "rate_limited"})
+
+
 class ApiError(AgentPayError):
     """A non-2xx response; also the fallback for problem codes without a dedicated class."""
+
+    @property
+    def retryable(self) -> bool:
+        """True when retrying with the same ``idempotency_key`` may succeed (derived from ``code`` only)."""
+        return self.code in RETRYABLE_CODES
 
 
 class InsufficientBudget(ApiError):
@@ -56,6 +67,10 @@ class PolicyDenied(ApiError):
     def reason(self) -> str | None:
         reason = self.problem.get("reason")
         return reason if isinstance(reason, str) else None
+
+
+class PriceExceedsMax(ApiError):
+    """``422 price_exceeds_max``: the seller quoted more than ``max_amount``. Final for the key."""
 
 
 class IdempotencyConflict(ApiError):
@@ -84,6 +99,7 @@ class Unauthorized(ApiError):
 _BY_CODE: dict[str, type[ApiError]] = {
     "insufficient_budget": InsufficientBudget,
     "policy_denied": PolicyDenied,
+    "price_exceeds_max": PriceExceedsMax,
     "idempotency_conflict": IdempotencyConflict,
     "request_in_progress": RequestInProgress,
     "rate_limited": RateLimited,

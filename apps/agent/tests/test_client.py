@@ -17,6 +17,7 @@ from agentpay import (
     InsufficientBudget,
     NotFound,
     PolicyDenied,
+    PriceExceedsMax,
     ProtocolError,
     RateLimited,
     RequestInProgress,
@@ -372,7 +373,7 @@ def problem(status: int, code: str, **extra: object) -> dict[str, object]:
         (404, "not_found", NotFound),
         (401, "unauthenticated", Unauthorized),
         (403, "forbidden", Unauthorized),
-        (422, "price_exceeds_max", ApiError),
+        (422, "price_exceeds_max", PriceExceedsMax),
         (502, "upstream_failed", ApiError),
         (502, "payment_failed", ApiError),
         (400, "invalid_request", ApiError),
@@ -401,6 +402,46 @@ def test_problem_code_maps_to_exception(
     assert err.request_id == "7f3c9a1e-2b44-4d0e-9f51-0c8e2a6b1d77"
     assert err.payment_id == PAYMENT["id"]
     assert err.idempotency_key == "key-1"
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "retryable"),
+    [
+        (503, "not_ready", True),
+        (500, "internal", True),
+        (409, "request_in_progress", True),
+        (429, "rate_limited", True),
+        (422, "insufficient_budget", False),
+        (422, "policy_denied", False),
+        (422, "price_exceeds_max", False),
+        (502, "upstream_failed", False),
+        (502, "payment_failed", False),
+        (409, "idempotency_conflict", False),
+        (400, "invalid_request", False),
+        (404, "not_found", False),
+        (401, "unauthenticated", False),
+        (418, "brand_new_code", False),
+    ],
+)
+def test_retryable_is_derived_from_code(
+    api: FakeApi, client: AgentPayClient, status: int, code: str, retryable: bool
+) -> None:
+    api.reply(status, problem(status, code))
+
+    with pytest.raises(ApiError) as caught:
+        client.purchase(SERVICE["id"], idempotency_key="key-r")
+
+    assert caught.value.retryable is retryable
+    assert caught.value.idempotency_key == "key-r"
+
+
+def test_non_problem_error_is_not_retryable(api: FakeApi, client: AgentPayClient) -> None:
+    api.handler = lambda _req: httpx.Response(503, text="upstream connect error")
+
+    with pytest.raises(ApiError) as caught:
+        client.get_budget()
+
+    assert not caught.value.retryable
 
 
 def test_mapping_uses_code_not_status(api: FakeApi, client: AgentPayClient) -> None:
