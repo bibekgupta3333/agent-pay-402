@@ -50,14 +50,14 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | Milestone | Theme | Done / Leaves | Est. weeks | Status | Tag |
 |-----------|-------|---------------|------------|--------|-----|
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
-| M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 0/26 | 1 | Not started | `v0.1.0` |
+| M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 2/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 0/28 | 1 | Not started | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **17/173** | **6.5** | | |
+| **Total** | | **19/173** | **6.5** | | |
 
 ---
 
@@ -115,9 +115,9 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 1.5.5 Dev `apps/backend/Dockerfile` (multi-stage, `--build-arg CMD=`), hardened to distroless/multi-arch in 6.2.1 → `docker build --build-arg CMD=<cmd>` succeeds for `agentpayd`, `demo-merchant` and `mockfacilitator`; `docker run <agentpayd image> --version` prints the version
   - [ ] 1.5.6 compose gains `agentpayd all`, `demo-merchant`, `mockfacilitator` built from it; `make up` waits healthy → `make up` returns only when every service is healthy (`agentpayd` via `/readyz` after migrations), `docker compose ps` shows all healthy
 - [ ] **1.6 Python client and research agent (apps/agent/)**
-  - [ ] 1.6.1 `agentpay` client package (stdlib + `httpx`, D-29): `list_services`, `get_budget`, `purchase` (generates `Idempotency-Key`), problem+json → typed exceptions → `test_client.py` using `httpx.MockTransport`
+  - [x] 1.6.1 `agentpay` client package (stdlib + `httpx`, D-29): `list_services`, `get_budget`, `purchase` (generates `Idempotency-Key`), problem+json → typed exceptions → `test_client.py` using `httpx.MockTransport` (#13)
   - [ ] 1.6.2 `research_agent.py` scripted mode: for a ticker, buys market data, news and sentiment, prints a short report with total spend; `make agent-demo` runs it against the local stack → `test_research_agent_smoke` (marked `integration`, runs against compose)
-  - [ ] 1.6.3 `pyproject.toml` (Python 3.12), `ruff` and `pytest` in `pr.yml` → Python job green
+  - [x] 1.6.3 `pyproject.toml` (Python 3.12), `ruff` and `pytest` in `pr.yml` → Python job green (#13)
 - [ ] **1.7 First real testnet payment**
   - [ ] 1.7.1 Faucet runbook: create the agent EOA, fund it with Base Sepolia USDC (D-06), check balance → runbook in memory.md, balance visible on sepolia.basescan.org
   - [ ] 1.7.2 `make testnet-smoke`: with `FACILITATOR=public`, the research agent buys market data ($0.05) → tx hash recorded in CHANGELOG.md and the roadmap M1 evidence; basescan shows a 50000-unit USDC transfer to `payTo`
