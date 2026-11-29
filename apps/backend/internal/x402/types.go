@@ -154,3 +154,21 @@ type SettlementResponse struct {
 	// Extensions is optional (§3.3).
 	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
 }
+
+// Error reasons that leave a failed settlement open: the transfer may still land
+// (x402-protocol.md §5, §6).
+const (
+	ReasonSettlementPending     = "settlement_pending"
+	ReasonUnexpectedSettleError = "unexpected_settle_error"
+)
+
+// Definite reports whether s is a final answer. A success is final. A failure is final only when
+// nothing was broadcast (empty Transaction) and the reason does not leave the outcome open
+// (settlement_pending, unexpected_settle_error). Anything else stays UNKNOWN until the
+// reconciler decides (D-17, D-18). Pure.
+func (s SettlementResponse) Definite() bool {
+	if s.Success {
+		return true
+	}
+	return s.Transaction == "" && s.ErrorReason != ReasonSettlementPending && s.ErrorReason != ReasonUnexpectedSettleError
+}

@@ -47,6 +47,28 @@ func TestParseSettlementRejects(t *testing.T) {
 	}
 }
 
+// TestSettlementDefinite: only a failure with no broadcast and a closed reason may release money (D-17).
+func TestSettlementDefinite(t *testing.T) {
+	tests := []struct {
+		name string
+		s    SettlementResponse
+		want bool
+	}{
+		{"success", SettlementResponse{Success: true, Transaction: fixtureTx}, true},
+		{"rejected, nothing broadcast", SettlementResponse{ErrorReason: "insufficient_funds"}, true},
+		{"failure without reason", SettlementResponse{}, true},
+		{"settlement_pending", SettlementResponse{ErrorReason: ReasonSettlementPending, Transaction: fixtureTx}, false},
+		{"settlement_pending without tx", SettlementResponse{ErrorReason: ReasonSettlementPending}, false},
+		{"unexpected_settle_error", SettlementResponse{ErrorReason: ReasonUnexpectedSettleError}, false},
+		{"failure with a tx hash", SettlementResponse{ErrorReason: "invalid_exact_evm_transaction_failed", Transaction: fixtureTx}, false},
+	}
+	for _, tc := range tests {
+		if got := tc.s.Definite(); got != tc.want {
+			t.Errorf("%s: Definite() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestDecodeJSONRejectsAmbiguousKeys(t *testing.T) {
 	var v struct {
 		IsValid bool `json:"isValid"`
