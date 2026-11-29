@@ -33,12 +33,18 @@ func NewService(repo Repository, services catalog.Repository, proc Processor, c 
 }
 
 // Create claims key and stores the request before calling the processor (D-14, D-15).
-// A processor error or persistence error after processing leaves the durable state pending:
-// retrying the key never invokes the processor a second time while the outcome is uncertain.
+// When processing returns without settlement proof, UNKNOWN is persisted before responding;
+// while processing is active, same-key retries see the durable PENDING state.
 func (s *Service) Create(ctx context.Context, agentID, key string, req Request) (Payment, *UpstreamResponse, bool, error) {
 	canonical, err := canonicalRequest(req)
 	if err != nil {
 		return Payment{}, nil, false, err
+	}
+	hash := sha256.Sum256(append([]byte("POST/v1/purchases"), canonical...))
+	if p, response, storedHash, found, err := s.repo.FindByKey(ctx, agentID, key); err != nil {
+		return Payment{}, nil, false, err
+	} else if found {
+		return replayExisting(p, response, storedHash, hash)
 	}
 	service, err := s.catalog.Get(ctx, req.ServiceID)
 	if errors.Is(err, catalog.ErrNotFound) {
@@ -57,7 +63,6 @@ func (s *Service) Create(ctx context.Context, agentID, key string, req Request) 
 			return Payment{}, nil, false, ErrPriceExceedsMax
 		}
 	}
-	hash := sha256.Sum256(append([]byte("POST/v1/purchases"), canonical...))
 	now := s.clock.Now().UTC()
 	id, err := ids.NewV7(now, s.rand)
 	if err != nil {
@@ -69,26 +74,58 @@ func (s *Service) Create(ctx context.Context, agentID, key string, req Request) 
 		PayTo: service.PayTo, CreatedAt: now,
 	}
 	p, response, replayed, err := s.repo.Create(ctx, p, key, hash, canonical)
-	if err != nil || replayed {
-		return p, response, replayed, err
+	if err != nil {
+		return Payment{}, nil, false, err
+	}
+	if replayed {
+		return replayExisting(p, response, hash, hash)
 	}
 
-	// The claim is committed before this side effect. An error here can mean the processor
-	// completed but its reply was lost, so leave the record pending and never call it on replay.
+	// The claim is committed before this side effect. Until the processor returns, PENDING marks
+	// the in-flight request. An ambiguous result is persisted as UNKNOWN before the reply.
 	outcome, processErr := s.proc.Process(ctx, p, canonical)
 	if processErr != nil || outcome.State != StateSettled || outcome.Response == nil ||
 		outcome.Response.Status < 200 || outcome.Response.Status >= 300 {
-		return p, nil, false, nil
+		return s.markUnknown(ctx, agentID, p.ID)
 	}
 	if len(outcome.Response.Body) > 0 && !json.Valid(outcome.Response.Body) {
-		return p, nil, false, nil
+		return s.markUnknown(ctx, agentID, p.ID)
 	}
 	settledAt := s.clock.Now().UTC()
 	updated, err := s.repo.Complete(ctx, agentID, p.ID, StateSettled, outcome.Response, outcome.Payer, outcome.TxHash, &settledAt)
 	if err != nil {
-		return p, nil, false, nil
+		// The settlement may have succeeded even if its database acknowledgement was lost.
+		// Best effort records that uncertainty; MarkUnknown is conditional on PENDING, so an
+		// already-committed SETTLED result is preserved.
+		if unknown, _, _, markErr := s.markUnknown(ctx, agentID, p.ID); markErr == nil {
+			return unknown, nil, false, nil
+		} else {
+			return Payment{}, nil, false, errors.Join(fmt.Errorf("persist purchase settlement: %w", err), markErr)
+		}
 	}
 	return updated, outcome.Response, false, nil
+}
+
+func replayExisting(p Payment, response *UpstreamResponse, storedHash, requestHash [32]byte) (Payment, *UpstreamResponse, bool, error) {
+	if storedHash != requestHash {
+		return Payment{}, nil, false, ErrIdempotencyConflict
+	}
+	switch p.State {
+	case StatePending:
+		return Payment{}, nil, false, ErrRequestInProgress
+	case StateUnknown, StateSettled:
+		return p, response, true, nil
+	default:
+		return Payment{}, nil, false, fmt.Errorf("unexpected stored purchase state %q", p.State)
+	}
+}
+
+func (s *Service) markUnknown(ctx context.Context, agentID, id string) (Payment, *UpstreamResponse, bool, error) {
+	updated, err := s.repo.MarkUnknown(ctx, agentID, id, s.clock.Now().UTC())
+	if err != nil {
+		return Payment{}, nil, false, fmt.Errorf("persist unknown purchase outcome: %w", err)
+	}
+	return updated, nil, false, nil
 }
 
 // Get returns a purchase only when it belongs to agentID.

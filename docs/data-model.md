@@ -42,6 +42,7 @@ embedded versions are applied.
 | `0003_agents.sql` | M1 | `forbid_mutation()`, `agents` (+ `agents_created` index for the admin list cursor), `agent_api_keys`, `wallets` (§2.1) |
 | `0004_purchase_requests.sql` | M1 | Durable purchase request and per-agent idempotency claim; M2 expands this into payments and generic idempotency records |
 | `0005_purchase_response.sql` | M1 | Catalog price/network fields plus optional settlement details and stored upstream response |
+| `0006_purchase_unknown.sql` | M1 | Distinguishes durable in-flight `PENDING` from processor outcome `UNKNOWN` |
 | `NNNN_gateway_sales.sql` | M1 | `gateway_sales` (seller side) |
 | `NNNN_payments.sql` | M2 | `payments`, `payment_events`, `idempotency_keys` |
 | `NNNN_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings` + balance trigger, `budgets` |

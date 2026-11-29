@@ -3,6 +3,7 @@ package purchase
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,25 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 
 const purchaseColumns = `id::text, agent_id::text, service_id::text, state, amount, network,
 asset, pay_to, payer, tx_hash, created_at, settled_at, response`
+
+// FindByKey checks an existing idempotency claim before caller-side catalog or price checks.
+func (r *PostgresRepository) FindByKey(ctx context.Context, agentID, key string) (Payment, *UpstreamResponse, [32]byte, bool, error) {
+	const query = `SELECT ` + purchaseColumns + `, request_hash FROM purchase_requests
+WHERE agent_id = $1 AND idempotency_key = $2`
+	p, response, hashBytes, err := scanExisting(r.pool.QueryRow(ctx, query, agentID, key))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Payment{}, nil, [32]byte{}, false, nil
+	}
+	if err != nil {
+		return Payment{}, nil, [32]byte{}, false, fmt.Errorf("find purchase idempotency key: %w", err)
+	}
+	if len(hashBytes) != sha256.Size {
+		return Payment{}, nil, [32]byte{}, false, errors.New("stored purchase request hash has invalid length")
+	}
+	var hash [32]byte
+	copy(hash[:], hashBytes)
+	return p, response, hash, true, nil
+}
 
 // Create atomically reserves the per-agent key with the initial pending record. PostgreSQL's
 // unique constraint serializes concurrent claims; only the winner may call the processor.
@@ -68,8 +88,11 @@ WHERE agent_id = $1 AND idempotency_key = $2`
 }
 
 // Complete records a processor-confirmed settlement. A failed update is never interpreted as
-// a failed payment; callers leave the durable record pending and return 202.
+// a failed payment; the caller returns an error and does not retry the processor.
 func (r *PostgresRepository) Complete(ctx context.Context, agentID, id string, state State, response *UpstreamResponse, payer, txHash *string, settledAt *time.Time) (Payment, error) {
+	if state != StateSettled || settledAt == nil {
+		return Payment{}, errors.New("complete purchase: only a confirmed settlement can complete a purchase")
+	}
 	encoded, err := marshalResponse(response)
 	if err != nil {
 		return Payment{}, err
@@ -83,6 +106,21 @@ WHERE agent_id = $1 AND id = $2 AND state = 'PENDING' RETURNING ` + purchaseColu
 	}
 	if err != nil {
 		return Payment{}, fmt.Errorf("complete purchase: %w", err)
+	}
+	return p, nil
+}
+
+// MarkUnknown persists that processing returned without proof of settlement. While the
+// processor runs, PENDING means in-flight; after this transition retries return 202 UNKNOWN.
+func (r *PostgresRepository) MarkUnknown(ctx context.Context, agentID, id string, updatedAt time.Time) (Payment, error) {
+	const query = `UPDATE purchase_requests SET state = 'UNKNOWN', updated_at = $3
+WHERE agent_id = $1 AND id = $2 AND state = 'PENDING' RETURNING ` + purchaseColumns
+	p, _, err := scanPurchase(r.pool.QueryRow(ctx, query, agentID, id, updatedAt))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Payment{}, ErrNotFound
+	}
+	if err != nil {
+		return Payment{}, fmt.Errorf("mark purchase unknown: %w", err)
 	}
 	return p, nil
 }

@@ -71,13 +71,17 @@ stored in Postgres. Clients and the broker compare addresses case-insensitively 
 | Everything else | Ignored |
 
 - Key: 1–128 printable ASCII chars, scoped per agent. Stored with `sha256(method + path + canonical body)`.
-- Same key + same body, first request finished ⇒ the stored status and body are replayed, plus
+- Same key + same body, settled request ⇒ the stored status and body are replayed, plus
   `Idempotent-Replayed: true`.
-- Same key + same body, first request still holding its 60 s lease ⇒ `409 request_in_progress` with
-  `Retry-After`. After the lease expires a retry **resumes** the stored payment (system-design.md §4).
+- While the original request is processing, its durable row is `PENDING`; a retry gets `409 request_in_progress`
+  and `Retry-After: 1`. It never calls the processor.
+- When processing returns without proof of settlement, the row moves to `UNKNOWN`; the original response and retries
+  get `202` with that payment, plus `Idempotent-Replayed: true` on retries. No retry calls the processor again (D-17).
 - Same key + different body ⇒ `409 idempotency_conflict`.
-- A retry of an `UNKNOWN` payment gets `202` with its current state, never a new payment
-  (D-17). Keys expire after 7 days.
+- M1 implements the minimal buyer vertical slice: the agent requests a purchase, the gateway returns 402, the
+  buyer matches the catalog requirements, signs, retries with `PAYMENT-SIGNATURE`, then receives the upstream
+  response and settlement result. The API's durable idempotency record protects that flow. M2 adds lease/resume and
+  seven-day key-retention behavior from system-design.md §4.
 
 ### 1.5 Rate limits and caching (D-42)
 
@@ -152,7 +156,7 @@ resource". Only the seller gateway (§4) returns 402.
 | `not_found` | 404 | Unknown ID, or an ID that belongs to another agent (no existence leak) |
 | `method_not_allowed` | 405 | Wrong method on a known path (stdlib mux behaviour) |
 | `idempotency_conflict` | 409 | Same key, different request |
-| `request_in_progress` | 409 | Same key, first request still holds the lease; `Retry-After` set |
+| `request_in_progress` | 409 | Same key, first request's durable state is still `PENDING`; `Retry-After` set |
 | `invalid_state` | 409 | Illegal transition, e.g. rechecking a payment that is not `UNKNOWN` (D-13) |
 | `version_conflict` | 409 | `If-Match` version mismatch on PATCH/PUT |
 | `demo_in_progress` | 409 | Another demo scenario is running (one at a time, D-51) |
@@ -262,12 +266,14 @@ reply in the problem's `response` member.
 
 | HTTP | `payment.state` | Body |
 |------|-----------------|------|
-| `202` | `UNKNOWN` | `payment` only. Budget stays reserved (D-17); the reconciler resolves it (D-18) |
+| `409` | `PENDING` (not returned by POST) | problem `request_in_progress`; `Retry-After` is set while the original request is executing. GET returns the current `PENDING` envelope with `202` |
+| `202` | `UNKNOWN` | The processor outcome is uncertain; the payment envelope is persisted and replayed without another processor call. Later reconciliation is a separate milestone |
 | `422` | `DENIED` | problem `insufficient_budget` / `policy_denied` / `price_exceeds_max`, with `payment_id` |
 | `502` | `FAILED` | problem `upstream_failed` / `payment_failed`; reservation released |
 
-All of the above are final for the key and replayed on retry. `GET /v1/purchases/{id}` returns the same
-envelope; `response` appears once a `202` purchase finishes (stored for 7 days with the idempotency record).
+Settled results replay for the key. `UNKNOWN` results replay as the same payment with its current state and never
+start processing again. `GET /v1/purchases/{id}` returns the current envelope; its response is populated after a
+confirmed settlement. The M1 purchase row retains the idempotency claim; M2 defines expiry and reconciliation.
 
 ### 2.3 `GET /v1/budget`
 

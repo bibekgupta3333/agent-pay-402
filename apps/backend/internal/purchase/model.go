@@ -24,6 +24,7 @@ const (
 var (
 	ErrNotFound            = errors.New("purchase not found")
 	ErrIdempotencyConflict = errors.New("idempotency key reused with a different request")
+	ErrRequestInProgress   = errors.New("purchase with this idempotency key is still in progress")
 	ErrInvalidRequest      = errors.New("invalid purchase request")
 	ErrPriceExceedsMax     = errors.New("service price exceeds max_amount")
 )
@@ -66,8 +67,10 @@ type Envelope struct {
 
 // Repository persists a request and its idempotency claim together before processing.
 type Repository interface {
+	FindByKey(ctx context.Context, agentID, key string) (Payment, *UpstreamResponse, [32]byte, bool, error)
 	Create(ctx context.Context, p Payment, key string, requestHash [32]byte, request json.RawMessage) (Payment, *UpstreamResponse, bool, error)
 	Complete(ctx context.Context, agentID, id string, state State, response *UpstreamResponse, payer, txHash *string, settledAt *time.Time) (Payment, error)
+	MarkUnknown(ctx context.Context, agentID, id string, updatedAt time.Time) (Payment, error)
 	Get(ctx context.Context, agentID, id string) (Payment, *UpstreamResponse, error)
 }
 

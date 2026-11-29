@@ -79,6 +79,10 @@ func (h *Handler) Create(c *gin.Context) {
 	case errors.Is(err, ErrIdempotencyConflict):
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodeIdempotencyConflict, "Idempotency-Key was already used with a different request"))
 		return
+	case errors.Is(err, ErrRequestInProgress):
+		c.Header("Retry-After", "1")
+		httpapi.Abort(c, httpapi.NewError(httpapi.CodeRequestInProgress, "purchase with this idempotency key is still in progress"))
+		return
 	case err != nil:
 		httpapi.Abort(c, httpapi.Internal(err))
 		return
@@ -86,7 +90,7 @@ func (h *Handler) Create(c *gin.Context) {
 	if replayed {
 		c.Header("Idempotent-Replayed", "true")
 	}
-	c.JSON(payment.HTTPStatus(), Envelope{Payment: publicPayment(payment), Response: response})
+	c.JSON(payment.HTTPStatus(), Envelope{Payment: payment, Response: response})
 }
 
 // Get returns a purchase only to the agent that created it.
@@ -105,13 +109,5 @@ func (h *Handler) Get(c *gin.Context) {
 		httpapi.Abort(c, httpapi.Internal(err))
 		return
 	}
-	c.JSON(payment.HTTPStatus(), Envelope{Payment: publicPayment(payment), Response: response})
-}
-
-// publicPayment maps the durable pending marker to the protocol's UNKNOWN state.
-func publicPayment(payment Payment) Payment {
-	if payment.State == StatePending {
-		payment.State = StateUnknown
-	}
-	return payment
+	c.JSON(payment.HTTPStatus(), Envelope{Payment: payment, Response: response})
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -126,4 +127,21 @@ func TestEmbeddedMigrationsParse(t *testing.T) {
 			t.Fatalf("gap in migration versions at %04d", m.Version)
 		}
 	}
+}
+
+func TestPurchaseUnknownMigrationStateConstraint(t *testing.T) {
+	ms, err := LoadMigrations(migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if m.Version != 6 {
+			continue
+		}
+		if m.Name != "purchase_unknown" || !strings.Contains(m.SQL, "'PENDING', 'UNKNOWN', 'SETTLED'") {
+			t.Fatalf("migration 0006 does not define the purchase state contract: %s", m.SQL)
+		}
+		return
+	}
+	t.Fatal("migration 0006_purchase_unknown.sql is missing")
 }

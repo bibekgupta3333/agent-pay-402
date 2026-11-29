@@ -14,14 +14,17 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   metric, and log modules with the trace bump.
 ## 2026-11-29 — Purchase API slice
 
-- **The idempotency claim and initial pending purchase are one row.** The unique `(agent_id, idempotency_key)`
-  constraint serializes concurrent requests; a retry reads the same purchase and checks the stored request hash.
-  Keeping the claim with the purchase removes the crash window between two separate inserts for this first slice.
-- **Commit the claim before calling the processor.** A timeout, cancellation, or lost processor response is ambiguous.
-  Leave the durable row pending and replay it as `202`/`UNKNOWN`; never call the processor again for that key. A future
-  orchestrator/reconciler can advance that same row once it has evidence of the settlement outcome.
+- **Replay before revalidating catalog price.** Hash and canonicalize the request, look up `(agent_id, key)`, compare
+  the hash, and return the stored result before reading the catalog. A catalog price change must not turn a retry of
+  an already accepted purchase into `price_exceeds_max` or a missing service error.
+- **`PENDING` and `UNKNOWN` are different durable states.** The unique `(agent_id, idempotency_key)` row is inserted
+  before processing. While the processor is executing, same-key retries get `409 request_in_progress` and
+  `Retry-After`; when processing returns without settlement proof, persist `UNKNOWN` and return/replay `202`. A
+  settlement persistence error also best-effort marks the row `UNKNOWN` if it is still `PENDING`. Never call the
+  processor again for an `UNKNOWN` key. Migration 0006 adds `UNKNOWN` without editing shipped migrations.
 - **The default injected processor is a no-op pending fake.** Local API work cannot imply a real USDC transfer. Tests
-  can inject a settled fake result to exercise response persistence without contacting a facilitator or chain.
+  inject settled, blocked, and uncertain outcomes to exercise response persistence without contacting a facilitator
+  or chain. The API contract itself does not contact a facilitator or chain.
 - **Request hashing normalizes JSON object key order and whitespace before hashing.** Retries that encode the same
   logical request differently replay; a changed service, request or max amount conflicts.
 
