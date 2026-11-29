@@ -2,6 +2,20 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — Store, migrations, config (PR #4)
+
+- **Secrets need a type, not discipline.** `slog.LogValuer` alone left `fmt.Printf("%+v", cfg)` and panic dumps
+  printing the master key; review caught it. `config.Secret` prints `[redacted]` everywhere.
+- **URL redaction is more than `url.Redacted()`:** it keeps a bare token in the username slot (NATS/Redis), keeps
+  `?password=`/`?sslpassword=` (libpq), and opaque or odd forms (`nats:TOKEN@host`, `nats://to/ken@host`) slip past
+  the parser. `RedactURL` masks the whole userinfo, secret-looking query keys and the fragment, and prints nothing
+  for anything it can't parse cleanly. Took three review rounds — keep the adversarial test cases.
+- **The migration advisory lock must sit on one dedicated connection:** session locks belong to a connection, and a
+  pool hands out different ones. Migrations must be contiguous and never applied out of order, otherwise
+  `max(version)` readiness can report ready with a hole in the schema.
+- **`recover()` doesn't see `runtime.Goexit`** (e.g. `t.FailNow` inside a tx func): `WithTx` uses a `finished` flag
+  so the deferred rollback still runs.
+
 ## 2026-11-29 — Money wire format (PR #2)
 
 - **One canonical unit string, `^-?(0|[1-9][0-9]{0,17})$`.** Leading zeros, `-0`, escapes like `"\u0035"` and
