@@ -17,6 +17,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   a call, and decodes the ABI string by hand (no `accounts/abi`/`ethclient`, so no KZG packages in the build);
   empty agent IDs are refused and seller strings in refusal logs are capped. New dependency:
   `github.com/ethereum/go-ethereum` v1.17.10 (crypto/hexutil only; `rpc.Client` at wiring time, D-29).
+- Service catalog (D-24): migration `0002_catalog` creates `merchants` and `services` and seeds the five demo
+  services at fixed IDs (market data `50000`, fundamentals `100000`, news `20000`, sentiment `150000`, premium report
+  `800000` atomic units; Base Sepolia USDC; placeholder `pay_to`); `internal/catalog` with a validated `Service` value,
+  a read-only Postgres repository and `GET /v1/services`, `GET /v1/services/{id}` (agent key, no upstream URL) and
+  `GET /v1/admin/services` (adds `gateway_path`, `upstream_url`); new `GATEWAY_PUBLIC_URL` (default
+  `http://localhost:8081`) is the base of each `gateway_url`.
 - Python `agentpay` client (`apps/agent`, D-29): `AgentPayClient` for services, budget and purchases with frozen
   value objects and int atomic-unit money parsed strictly (D-08), a generated `Idempotency-Key` that is returned on
   results and errors for safe retries (D-15), problem+json codes mapped to typed exceptions (D-33), and a redacted

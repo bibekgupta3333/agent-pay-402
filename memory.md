@@ -25,6 +25,22 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   misconfigured RPC URL (mainnet) silently changes what we sign. Don't hold a cache mutex across an RPC: one hung
   node call would block every signer path; use double-checked caching plus a per-call timeout.
 - `go get go-ethereum` bumped some indirect deps of golangci-lint (prometheus client etc.) through MVS; harmless.
+## 2026-11-29 — Service catalog
+
+- **`merchants`/`services` live in `0002_catalog`, not `0001_init`.** data-model.md planned them in `0001`, but
+  `0001` had already shipped as the `pgcrypto` baseline and an applied file can never change (checksum). Both tables
+  and the seed went into one `0002`; data-model's table now numbers later files in merge order (`NNNN_*`), because
+  parallel branches (agents, gateway sales) each take the next free number when they merge.
+- **`asset` and `pay_to` are lowercase on the wire**, although api-design §2.1 shows the EIP-55 checksummed USDC
+  address: the table CHECK requires lowercase and checksumming needs keccak (go-ethereum is not a dependency yet).
+  Compare addresses case-insensitively when matching a seller's 402 (D-24 `price_mismatch`).
+- **A malformed service ID is a 404 without a query.** Passing `not-a-uuid` to `WHERE id = $1` makes Postgres fail
+  the cast, which would surface as a 500. `PostgresRepository.Get` checks `IsID` first.
+- **The repository re-validates every row** (`Validate` mirrors the CHECKs plus a non-empty upstream URL), so a
+  hand-edited row is refused rather than priced. `TestRepositoryRefusesInvalidRow` empties `upstream_url` (the one
+  column with no CHECK) to prove it.
+- **The compose project is shared by every worktree.** Another session's `make down V=1` took the stack away
+  mid-run; if integration tests suddenly get "connection refused", run `make up` again.
 
 ## 2026-11-29 — Python client: idempotency keys on errors, bool-is-int
 
