@@ -1,0 +1,207 @@
+package x402
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// MaxHeaderBytes caps an encoded header before it is decoded (x402-protocol.md §10: about 64 KiB).
+const MaxHeaderBytes = 64 << 10
+
+// Decode errors. Callers match them with errors.Is; httpapi maps them to problem+json (D-33).
+var (
+	ErrHeaderTooLarge = errors.New("x402: header too large")
+	ErrMalformed      = errors.New("x402: malformed header")
+	ErrVersion        = errors.New("x402: unsupported x402Version")
+	ErrScheme         = errors.New("x402: unsupported scheme")
+	ErrNetwork        = errors.New("x402: unsupported network")
+	ErrAsset          = errors.New("x402: unexpected asset")
+	ErrInvalid        = errors.New("x402: invalid field")
+)
+
+// EncodeRequired returns the PAYMENT-REQUIRED header value for r.
+func EncodeRequired(r PaymentRequired) (string, error) { return encode(r) }
+
+// EncodePayload returns the PAYMENT-SIGNATURE header value for p.
+func EncodePayload(p PaymentPayload) (string, error) { return encode(p) }
+
+// EncodeSettlement returns the PAYMENT-RESPONSE header value for s.
+func EncodeSettlement(s SettlementResponse) (string, error) { return encode(s) }
+
+// DecodeRequired parses a PAYMENT-REQUIRED header. Every accepts entry must be exact on
+// eip155:84532 for expectedAsset (compared case-insensitively), D-03/D-06.
+func DecodeRequired(header, expectedAsset string) (PaymentRequired, error) {
+	var r PaymentRequired
+	if err := decode(header, &r); err != nil {
+		return PaymentRequired{}, err
+	}
+	if err := checkRequired(r, expectedAsset); err != nil {
+		return PaymentRequired{}, fmt.Errorf("decode %s: %w", HeaderPaymentRequired, err)
+	}
+	return r, nil
+}
+
+// DecodePayload parses a PAYMENT-SIGNATURE header: version 2, an accepted requirement that is exact
+// on eip155:84532 for expectedAsset, and a well-formed EIP-3009 authorization. Whether the payload
+// pays the seller's requirement is Match's job.
+func DecodePayload(header, expectedAsset string) (PaymentPayload, error) {
+	var p PaymentPayload
+	if err := decode(header, &p); err != nil {
+		return PaymentPayload{}, err
+	}
+	if err := checkPayload(p, expectedAsset); err != nil {
+		return PaymentPayload{}, fmt.Errorf("decode %s: %w", HeaderPaymentSignature, err)
+	}
+	return p, nil
+}
+
+// DecodeSettlement parses a PAYMENT-RESPONSE header. The network must be eip155:84532, and a
+// success or settlement_pending response must carry a transaction hash (x402-protocol.md §3.3).
+func DecodeSettlement(header string) (SettlementResponse, error) {
+	var s SettlementResponse
+	if err := decode(header, &s); err != nil {
+		return SettlementResponse{}, err
+	}
+	if err := checkSettlement(s); err != nil {
+		return SettlementResponse{}, fmt.Errorf("decode %s: %w", HeaderPaymentResponse, err)
+	}
+	return s, nil
+}
+
+// encode is JSON, then standard base64 with padding, as the reference implementation does
+// (x402-protocol.md §2).
+func encode(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", fmt.Errorf("x402: encode: %w", err)
+	}
+	return base64.StdEncoding.EncodeToString(b), nil
+}
+
+// decodings are tried in order: standard first (what the spec and reference send), then the
+// unpadded and URL-safe forms we tolerate (x402-protocol.md §2, our choice).
+var decodings = [...]*base64.Encoding{
+	base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding,
+}
+
+// decode reverses encode into v, bounded by MaxHeaderBytes.
+func decode(header string, v any) error {
+	if len(header) > MaxHeaderBytes {
+		return fmt.Errorf("%w: %d bytes", ErrHeaderTooLarge, len(header))
+	}
+	var raw []byte
+	err := errors.New("empty header")
+	for _, enc := range decodings {
+		if raw, err = enc.DecodeString(header); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%w: base64: %v", ErrMalformed, err)
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return fmt.Errorf("%w: json: %v", ErrMalformed, err)
+	}
+	return nil
+}
+
+func checkRequired(r PaymentRequired, expectedAsset string) error {
+	if r.X402Version != Version {
+		return fmt.Errorf("%w: %d", ErrVersion, r.X402Version)
+	}
+	if r.Resource.URL == "" {
+		return fmt.Errorf("%w: resource.url is empty", ErrInvalid)
+	}
+	if len(r.Accepts) == 0 {
+		return fmt.Errorf("%w: accepts is empty", ErrInvalid)
+	}
+	for i, req := range r.Accepts {
+		if err := checkRequirements(req, expectedAsset); err != nil {
+			return fmt.Errorf("accepts[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// checkRequirements enforces D-03/D-06 and the signing allowlist of x402-protocol.md §10.
+func checkRequirements(r PaymentRequirements, expectedAsset string) error {
+	switch {
+	case r.Scheme != SchemeExact:
+		return fmt.Errorf("%w: %.32q", ErrScheme, r.Scheme)
+	case r.Network != NetworkBaseSepolia:
+		return fmt.Errorf("%w: %.32q", ErrNetwork, r.Network)
+	case expectedAsset == "" || !strings.EqualFold(r.Asset, expectedAsset):
+		return fmt.Errorf("%w: %.64q", ErrAsset, r.Asset)
+	case !r.Amount.IsPositive():
+		return fmt.Errorf("%w: amount %s is not positive", ErrInvalid, r.Amount)
+	case !isAddress(r.PayTo):
+		return fmt.Errorf("%w: payTo %.64q", ErrInvalid, r.PayTo)
+	case r.MaxTimeoutSeconds <= 0:
+		return fmt.Errorf("%w: maxTimeoutSeconds %d", ErrInvalid, r.MaxTimeoutSeconds)
+	case r.Extra.Name == "" || r.Extra.Version == "":
+		return fmt.Errorf("%w: extra.name and extra.version are required", ErrInvalid)
+	case r.Extra.AssetTransferMethod != "" && r.Extra.AssetTransferMethod != "eip3009":
+		return fmt.Errorf("%w: extra.assetTransferMethod %.32q", ErrInvalid, r.Extra.AssetTransferMethod)
+	case r.Extra.PaymentFlow != "" && r.Extra.PaymentFlow != "authorization":
+		return fmt.Errorf("%w: extra.paymentFlow %.32q", ErrInvalid, r.Extra.PaymentFlow)
+	}
+	return nil
+}
+
+func checkPayload(p PaymentPayload, expectedAsset string) error {
+	if p.X402Version != Version {
+		return fmt.Errorf("%w: %d", ErrVersion, p.X402Version)
+	}
+	if err := checkRequirements(p.Accepted, expectedAsset); err != nil {
+		return fmt.Errorf("accepted: %w", err)
+	}
+	a := p.Payload.Authorization
+	switch {
+	case !isHex(p.Payload.Signature, 65):
+		return fmt.Errorf("%w: signature must be 0x + 130 hex", ErrInvalid)
+	case !isAddress(a.From):
+		return fmt.Errorf("%w: authorization.from %.64q", ErrInvalid, a.From)
+	case !isAddress(a.To):
+		return fmt.Errorf("%w: authorization.to %.64q", ErrInvalid, a.To)
+	case !a.Value.IsPositive():
+		return fmt.Errorf("%w: authorization.value %s is not positive", ErrInvalid, a.Value)
+	case !isHex(a.Nonce, 32):
+		return fmt.Errorf("%w: authorization.nonce must be 0x + 64 hex", ErrInvalid)
+	}
+	return nil
+}
+
+func checkSettlement(s SettlementResponse) error {
+	switch {
+	case s.Network != NetworkBaseSepolia:
+		return fmt.Errorf("%w: %.32q", ErrNetwork, s.Network)
+	case (s.Success || s.ErrorReason == "settlement_pending") && !isHex(s.Transaction, 32):
+		return fmt.Errorf("%w: transaction must be 0x + 64 hex", ErrInvalid)
+	case s.Payer != "" && !isAddress(s.Payer):
+		return fmt.Errorf("%w: payer %.64q", ErrInvalid, s.Payer)
+	case s.Amount != nil && !s.Amount.IsPositive():
+		return fmt.Errorf("%w: amount %s is not positive", ErrInvalid, s.Amount)
+	}
+	return nil
+}
+
+// isAddress reports whether s is an EVM address: "0x" + 40 hex digits, any case.
+func isAddress(s string) bool { return isHex(s, 20) }
+
+// isHex reports whether s is "0x" followed by exactly 2*n hex digits of either case.
+func isHex(s string, n int) bool {
+	h, ok := strings.CutPrefix(s, "0x")
+	if !ok || len(h) != 2*n {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
+}
