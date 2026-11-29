@@ -34,6 +34,9 @@ func (s *MemoryKeyStore) Get(_ context.Context, agentID string) (EncryptedKey, e
 
 // Put stores the agent's sealed key. Overwriting is refused: replacing a funded wallet's key loses the funds.
 func (s *MemoryKeyStore) Put(_ context.Context, agentID string, key EncryptedKey) error {
+	if agentID == "" {
+		return ErrEmptyAgentID
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.keys[agentID]; ok {

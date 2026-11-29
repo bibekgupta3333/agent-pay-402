@@ -16,6 +16,7 @@ var (
 	ErrBadMasterKey = errors.New("master key must be 32 bytes")
 	ErrDecrypt      = errors.New("decrypt signing key")
 	ErrWrongPayer   = errors.New("authorization is not from this agent's wallet")
+	ErrEmptyAgentID = errors.New("empty agent id")
 )
 
 // Request is everything needed to sign one x402 exact/EVM payment. The signer computes the EIP-712 digest

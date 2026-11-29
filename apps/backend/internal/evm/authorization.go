@@ -1,6 +1,7 @@
 package evm
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -95,6 +96,9 @@ func (a Authorization) Validate() error {
 	}
 	return nil
 }
+
+// NewRandomNonce returns a fresh nonce from crypto/rand. Production callers use this; tests use NewNonce.
+func NewRandomNonce() ([32]byte, error) { return NewNonce(rand.Reader) }
 
 // NewNonce reads a 32-byte EIP-3009 nonce from r (crypto/rand.Reader in production, D-16).
 // An all-zero result means a broken source and is refused.

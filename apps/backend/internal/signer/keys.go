@@ -106,6 +106,9 @@ func open(aead cipher.AEAD, agentID string, ek EncryptedKey) (privateKey, error)
 // GenerateKey creates a new wallet for agentID and returns its address and the key sealed under masterKey.
 // The plaintext key exists only inside this call (D-21).
 func GenerateKey(masterKey config.Secret, agentID string) (common.Address, EncryptedKey, error) {
+	if agentID == "" {
+		return common.Address{}, EncryptedKey{}, ErrEmptyAgentID // the agent ID is the AAD; empty binds to nothing
+	}
 	aead, err := newAEAD(masterKey)
 	if err != nil {
 		return common.Address{}, EncryptedKey{}, err

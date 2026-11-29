@@ -18,6 +18,12 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 - **Zeroing the private key scalar is not possible portably:** `ecdsa.PrivateKey.D` is deprecated in Go 1.26
   (staticcheck SA1019) and crypto/ecdsa keeps its own internal copy. We clear the byte buffers we own (decrypted
   plaintext, `FromECDSA` output) and drop the key after one signature.
+- **Review follow-ups on PR #16.** Importing the root `go-ethereum` package (for `ethereum.CallMsg`) or
+  `accounts/abi` drags KZG/consensus packages into the binary; a one-method `RPCCaller` (`*rpc.Client` satisfies
+  it) plus a hand-written, bounds-checked ABI string decoder keeps `go list -deps ./internal/... | grep -c kzg` at 0.
+  The domain reader must *verify* what it reads (expected domain in, `ErrDomainMismatch` out, never cached) or a
+  misconfigured RPC URL (mainnet) silently changes what we sign. Don't hold a cache mutex across an RPC: one hung
+  node call would block every signer path; use double-checked caching plus a per-call timeout.
 - `go get go-ethereum` bumped some indirect deps of golangci-lint (prometheus client etc.) through MVS; harmless.
 
 ## 2026-11-29 — Python client: idempotency keys on errors, bool-is-int

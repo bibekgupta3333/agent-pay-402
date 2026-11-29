@@ -87,6 +87,14 @@ func TestNewNonce(t *testing.T) {
 	}
 }
 
+func TestNewRandomNonce(t *testing.T) {
+	a, errA := NewRandomNonce()
+	b, errB := NewRandomNonce()
+	if errA != nil || errB != nil || a == b || a == [32]byte{} {
+		t.Fatalf("NewRandomNonce: %x %v, %x %v", a, errA, b, errB)
+	}
+}
+
 func TestAuthorizationValidate(t *testing.T) {
 	ok := Authorization{
 		From:  common.HexToAddress("0x857b06519E91e3A54538791bDbb0E22373e36b66"),

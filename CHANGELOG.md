@@ -12,7 +12,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   signature recovering to its payer), signature recovery (v 27/28, low-s), a cached RPC `DomainReader`, pure
   `BuildAuthorization` and `NewNonce`; a `Signer` interface with `EncryptedSigner` (per-agent keys sealed with
   AES-256-GCM, agent ID as AAD, redacted in every fmt/slog path), an in-memory `KeyStore`, and the Base Sepolia USDC
-  signing allowlist. New dependency: `github.com/ethereum/go-ethereum` v1.17.10 (crypto/ABI/RPC only, D-29).
+  signing allowlist. The signer validates every authorization before loading a key; the domain reader verifies the
+  on-chain domain against the expected one, bounds each RPC with a 5 s timeout, never holds its cache lock across
+  a call, and decodes the ABI string by hand (no `accounts/abi`/`ethclient`, so no KZG packages in the build);
+  empty agent IDs are refused and seller strings in refusal logs are capped. New dependency:
+  `github.com/ethereum/go-ethereum` v1.17.10 (crypto/hexutil only; `rpc.Client` at wiring time, D-29).
 - Python `agentpay` client (`apps/agent`, D-29): `AgentPayClient` for services, budget and purchases with frozen
   value objects and int atomic-unit money parsed strictly (D-08), a generated `Idempotency-Key` that is returned on
   results and errors for safe retries (D-15), problem+json codes mapped to typed exceptions (D-33), and a redacted
