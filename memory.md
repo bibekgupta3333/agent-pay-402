@@ -34,6 +34,10 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 
 ## 2026-11-29 — x402 codec (M1)
 
+- **The reference seller deep-compares `accepted` with what it advertised** (`FindMatchingRequirements`), and every
+  advertised `extra` key must come back. A typed struct that drops unknown keys (a facilitator's `feePayer`, say)
+  makes a correct payment fail to match. `PaymentRequirements` and `Extra` keep unknown keys in `Unknown` and
+  re-emit them; review of PR #12 caught this.
 - **We are stricter than the spec on numeric strings.** The spec only says "decimal string"; the reference parses
   with `big.Int` base 10, which would accept leading zeros. Our codec takes only canonical forms (`money.Amount`,
   `x402.Timestamp`: no leading zeros, no sign, ≤ 18 digits) so every accepted header re-encodes to the same bytes. If

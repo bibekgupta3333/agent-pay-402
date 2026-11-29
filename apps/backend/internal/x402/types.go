@@ -73,6 +73,9 @@ type PaymentRequirements struct {
 	MaxTimeoutSeconds int64 `json:"maxTimeoutSeconds"`
 	// Extra carries the EIP-712 domain name/version for exact/EIP-3009 (§3.1, EXACT-EVM §1).
 	Extra Extra `json:"extra"`
+	// Unknown holds any other keys as received, so an echoed `accepted` keeps them: the reference
+	// seller deep-compares `accepted` against what it advertised (x402-protocol.md §9 q1).
+	Unknown map[string]json.RawMessage `json:"-"`
 }
 
 // Extra is PaymentRequirements.extra for the exact scheme on EVM (x402-protocol.md §3.1, §4).
@@ -85,6 +88,9 @@ type Extra struct {
 	AssetTransferMethod string `json:"assetTransferMethod,omitempty"`
 	// PaymentFlow is optional; absent means "authorization" (§3.1, §6).
 	PaymentFlow string `json:"paymentFlow,omitempty"`
+	// Unknown holds any other keys (e.g. a facilitator's "feePayer") as received; they must be
+	// echoed in `accepted` or the reference seller finds no matching requirement.
+	Unknown map[string]json.RawMessage `json:"-"`
 }
 
 // PaymentPayload is the body of the PAYMENT-SIGNATURE header a buyer sends on the paid retry

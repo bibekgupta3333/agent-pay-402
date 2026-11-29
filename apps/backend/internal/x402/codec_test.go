@@ -39,6 +39,12 @@ func goldenCases() []goldenCase {
 			decode: func(h string) (any, error) { return DecodePayload(h, USDCBaseSepolia) },
 		},
 		{
+			name:   "payment_payload_unknown_keys",
+			value:  fixturePayloadUnknownKeys(),
+			encode: func() (string, error) { return EncodePayload(fixturePayloadUnknownKeys()) },
+			decode: func(h string) (any, error) { return DecodePayload(h, USDCBaseSepolia) },
+		},
+		{
 			name:   "settlement_response",
 			value:  fixtureSettlement(),
 			encode: func() (string, error) { return EncodeSettlement(fixtureSettlement()) },
@@ -112,6 +118,42 @@ func TestDecodeTolerantBase64(t *testing.T) {
 		if !reflect.DeepEqual(got, fixturePayload()) {
 			t.Fatalf("decoded %+v", got)
 		}
+	}
+}
+
+// TestEchoAcceptedKeepsUnknownKeys: a requirement decoded from a 402 and echoed as `accepted`
+// carries every key the seller sent, because the reference seller deep-compares the two.
+func TestEchoAcceptedKeepsUnknownKeys(t *testing.T) {
+	advertised := `{"scheme":"exact","network":"eip155:84532","amount":"10000",` +
+		`"asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e","payTo":"0x209693Bc6afc0C5328bA36FaF03C514EF312287C",` +
+		`"maxTimeoutSeconds":60,"outputSchema":{"type": "object"},` +
+		`"extra":{"name":"USDC","version":"2","feePayer":"0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf","n":[1,"x"]}}`
+	h := base64.StdEncoding.EncodeToString([]byte(`{"x402Version":2,"resource":{"url":"https://x"},"accepts":[` + advertised + `]}`))
+	r, err := DecodeRequired(h, USDCBaseSepolia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	echoed, err := json.Marshal(r.Accepts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got any
+	if err := json.Unmarshal([]byte(advertised), &want); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(echoed, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(want, got) {
+		t.Fatalf("echoed accepted differs:\nsent %s\necho %s", advertised, echoed)
+	}
+}
+
+func TestUnknownKeyMayNotShadowDeclared(t *testing.T) {
+	r := fixtureRequirements()
+	r.Extra.Unknown = map[string]json.RawMessage{"Name": json.RawMessage(`"USD Coin"`)}
+	if _, err := json.Marshal(r); err == nil {
+		t.Fatal("marshal accepted an unknown key that shadows extra.name")
 	}
 }
 

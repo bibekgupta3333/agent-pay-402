@@ -1,5 +1,7 @@
 package x402
 
+import "encoding/json"
+
 // Fixtures built from the worked Base Sepolia example of x402-protocol.md §3.4 (SPEC §5).
 // The signature is the spec's full test vector; it recovers to fixturePayer.
 
@@ -63,4 +65,15 @@ func fixtureSettlement() SettlementResponse {
 
 func fixtureSettlementFailure() SettlementResponse {
 	return SettlementResponse{ErrorReason: "insufficient_funds", Network: NetworkBaseSepolia, Payer: fixturePayer}
+}
+
+// fixturePayloadUnknownKeys echoes a requirement carrying keys we do not model: a facilitator's
+// extra.feePayer and a future top-level field. Both must survive a round trip.
+func fixturePayloadUnknownKeys() PaymentPayload {
+	p := fixturePayload()
+	p.Accepted.Extra.Unknown = map[string]json.RawMessage{
+		"feePayer": json.RawMessage(`"0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf"`),
+	}
+	p.Accepted.Unknown = map[string]json.RawMessage{"outputSchema": json.RawMessage(`{"type":"object"}`)}
+	return p
 }
