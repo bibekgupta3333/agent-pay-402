@@ -3,6 +3,7 @@ package facilitator
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,8 +34,10 @@ const MaxResponseBytes = 64 << 10
 
 // HTTPClientOptions configures NewHTTPClient. Zero values take the defaults.
 type HTTPClientOptions struct {
-	// HTTP is the client used for every call. Its redirect policy is replaced: a facilitator
-	// answer is never a redirect. Default: dial and TLS handshake capped at 5 s.
+	// HTTP is the client used for every call. It is copied: its Transport, Jar and Timeout are
+	// kept (a Timeout shorter than the per-call deadline wins), but CheckRedirect is replaced
+	// because a facilitator answer is never a redirect. Default: dial and TLS handshake capped
+	// at 5 s, no Jar, no client Timeout.
 	HTTP             *http.Client
 	VerifyTimeout    time.Duration
 	SettleTimeout    time.Duration
@@ -113,7 +116,7 @@ func (c *HTTPClient) Verify(ctx context.Context, p x402.PaymentPayload, r x402.P
 func (c *HTTPClient) verify(ctx context.Context, p x402.PaymentPayload, r x402.PaymentRequirements) (VerifyResult, error) {
 	ex, err := c.post(ctx, "/verify", p, r, c.verifyTimeout)
 	if err != nil {
-		return VerifyResult{}, fmt.Errorf("verify: %w", err)
+		return VerifyResult{}, fmt.Errorf("verify: %w", unavailable(err))
 	}
 	if err := ex.statusUsable(); err != nil {
 		return VerifyResult{}, fmt.Errorf("verify: %w", err)
@@ -146,7 +149,7 @@ func (c *HTTPClient) Supported(ctx context.Context) (SupportedResult, error) {
 func (c *HTTPClient) supported(ctx context.Context) (SupportedResult, error) {
 	ex, err := c.do(ctx, http.MethodGet, "/supported", nil, c.supportedTimeout)
 	if err != nil {
-		return SupportedResult{}, fmt.Errorf("supported: %w", err)
+		return SupportedResult{}, fmt.Errorf("supported: %w", unavailable(err))
 	}
 	if err := ex.statusUsable(); err != nil {
 		return SupportedResult{}, fmt.Errorf("supported: %w", err)
@@ -196,21 +199,24 @@ func (c *HTTPClient) post(ctx context.Context, path string, p x402.PaymentPayloa
 	return c.do(ctx, http.MethodPost, path, body, timeout)
 }
 
-// do runs one request under its own deadline. Its errors match ErrUnavailable (plus ErrTimeout)
-// for transport failures and ErrBadResponse for an oversized or unreadable body; when the
-// request may have reached the server they also match errMaybeSent.
+// do runs one request under its own deadline. A transport failure is a *transportError and an
+// oversized body is ErrBadResponse. Neither matches ErrUnavailable yet: whether a failure means
+// "unavailable" or "outcome unknown" is the caller's call (see Settle).
 func (c *HTTPClient) do(ctx context.Context, method, path string, body []byte, timeout time.Duration) (exchange, error) {
+	if err := ctx.Err(); err != nil {
+		// The caller gave up before we started: nothing can have been sent.
+		return exchange{}, &transportError{err: err, notSent: true}
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var connected atomic.Bool
-	// Once a connection is in hand the request bytes may be on the wire. Before that, nothing
-	// was sent and the facilitator cannot have acted on it.
+	// Once a connection is in hand the request bytes may be on the wire.
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 	})
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
 	if err != nil {
-		return exchange{}, fmt.Errorf("build request: %w", err)
+		return exchange{}, fmt.Errorf("build request: %w: %w", errNotSent, err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -218,33 +224,78 @@ func (c *HTTPClient) do(ctx context.Context, method, path string, body []byte, t
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return exchange{}, transportErr(err, connected.Load())
+		// D-17: "not sent" must be proven. Only a failure to set up the connection (no GotConn,
+		// and a dial, DNS or TLS-handshake error) proves it; anything else may have reached
+		// the facilitator.
+		return exchange{}, &transportError{err: err, notSent: !connected.Load() && isConnectError(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	if err != nil {
-		return exchange{}, transportErr(err, true)
+		return exchange{}, &transportError{err: err}
 	}
 	if len(raw) > MaxResponseBytes {
-		return exchange{}, fmt.Errorf("%w: %w: body over %d bytes", errMaybeSent, ErrBadResponse, MaxResponseBytes)
+		return exchange{}, fmt.Errorf("%w: body over %d bytes", ErrBadResponse, MaxResponseBytes)
 	}
 	return exchange{status: resp.StatusCode, body: raw}, nil
 }
 
-// errMaybeSent marks an error from a request that may have reached the facilitator. It stays
-// inside the package: Settle turns it into ErrOutcomeUnknown.
-var errMaybeSent = errors.New("request may have been received")
+// errNotSent marks an error proven to have happened before any request byte could reach the
+// facilitator. Callers test it with NotSent.
+var errNotSent = errors.New("request not sent")
 
-func transportErr(err error, maybeSent bool) error {
-	kind := ErrUnavailable
+// NotSent reports whether err proves the request never reached the facilitator: the caller's
+// context was already done, the connection could not be set up (dial, DNS, TLS handshake), or
+// the request could not even be built. It is the one test a caller may use before releasing a
+// reservation after a failed Settle (D-17); every other Settle error is ErrOutcomeUnknown.
+func NotSent(err error) bool { return errors.Is(err, errNotSent) }
+
+// transportError is a failed round trip. It matches ErrTimeout and ErrCanceled when they apply,
+// and errNotSent only when notSent was proven.
+type transportError struct {
+	err     error
+	notSent bool
+}
+
+func (e *transportError) Error() string { return e.err.Error() }
+
+func (e *transportError) Unwrap() []error {
+	errs := []error{e.err}
 	var ne net.Error
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
-		err = fmt.Errorf("%w: %w", ErrTimeout, err)
+	if errors.Is(e.err, context.DeadlineExceeded) || (errors.As(e.err, &ne) && ne.Timeout()) {
+		errs = append(errs, ErrTimeout)
 	}
-	if maybeSent {
-		return fmt.Errorf("%w: %w: %w", errMaybeSent, kind, err)
+	if errors.Is(e.err, context.Canceled) {
+		errs = append(errs, ErrCanceled)
 	}
-	return fmt.Errorf("%w: %w", kind, err)
+	if e.notSent {
+		errs = append(errs, errNotSent)
+	}
+	return errs
+}
+
+// isConnectError reports whether err comes from setting up the connection: dialing, resolving
+// the host or the TLS handshake. Any other shape returns false (assume sent).
+func isConnectError(err error) bool {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return true
+	}
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var rec tls.RecordHeaderError
+	var alert tls.AlertError
+	return errors.As(err, &dns) || errors.As(err, &cert) || errors.As(err, &rec) || errors.As(err, &alert)
+}
+
+// unavailable tags a transport failure of a read-only call (Verify, Supported) as
+// ErrUnavailable: nothing happened there, whether it was sent or not.
+func unavailable(err error) error {
+	var te *transportError
+	if errors.As(err, &te) {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return err
 }
 
 // samePayer: a facilitator that names a payer must name the authorization's signer.

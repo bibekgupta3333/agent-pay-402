@@ -11,14 +11,17 @@ import (
 // Facilitator verifies and settles x402 payments (D-04). It lives here, with its implementations,
 // because the gateway, the reconciler and cmd/mockfacilitator all use it (D-30 exception).
 //
-// A definite answer from the facilitator is a value: VerifyResult.IsValid == false or
-// SettlementResponse.Success == false, with the facilitator's reason. An error means there was no
-// usable answer; see ErrUnavailable, ErrTimeout, ErrBadResponse and ErrOutcomeUnknown.
+// An answer from the facilitator is a value: a VerifyResult (IsValid false is a definite
+// rejection) or an x402.SettlementResponse. A settlement is a definite answer only when
+// SettlementResponse.Definite() is true: success=false with a transaction hash, or with reason
+// settlement_pending or unexpected_settle_error, leaves the outcome open (D-17, D-18). An error
+// means there was no usable answer; see ErrUnavailable, ErrTimeout, ErrCanceled, ErrBadResponse,
+// ErrOutcomeUnknown and NotSent.
 type Facilitator interface {
 	// Verify asks whether p pays r. It is read-only (x402-protocol.md §5), so it is safe to retry.
 	Verify(ctx context.Context, p x402.PaymentPayload, r x402.PaymentRequirements) (VerifyResult, error)
-	// Settle submits the authorization on chain. An error that matches ErrOutcomeUnknown means
-	// the transfer may still land (D-17); it must never be treated as a failed payment.
+	// Settle submits the authorization on chain. After a Settle error, money may be released
+	// only when NotSent(err) is true; every other error matches ErrOutcomeUnknown (D-17).
 	Settle(ctx context.Context, p x402.PaymentPayload, r x402.PaymentRequirements) (x402.SettlementResponse, error)
 	// Supported lists the (version, scheme, network) kinds the facilitator handles.
 	Supported(ctx context.Context) (SupportedResult, error)
@@ -26,19 +29,23 @@ type Facilitator interface {
 
 // Errors returned (wrapped) by HTTPClient. Match them with errors.Is; one error can match several.
 var (
-	// ErrUnavailable: the facilitator could not be reached or answered 5xx/429. On Verify and
-	// Supported nothing happened and a retry is safe. On Settle it is returned alone only when
-	// the request never left this process; otherwise it comes with ErrOutcomeUnknown.
+	// ErrUnavailable: no answer from the facilitator. On Verify and Supported: a transport
+	// failure, 5xx or 429; nothing happened and a retry is safe. On Settle it is returned only
+	// together with NotSent(err) == true, and never together with ErrOutcomeUnknown.
 	ErrUnavailable = errors.New("facilitator: unavailable")
-	// ErrTimeout: the per-call deadline or the caller's deadline expired. Always paired with
-	// ErrUnavailable (Verify, Supported, or Settle before sending) or ErrOutcomeUnknown (Settle).
+	// ErrTimeout: the per-call deadline, the caller's deadline or a network timeout expired.
+	// Paired with ErrUnavailable or ErrOutcomeUnknown.
 	ErrTimeout = errors.New("facilitator: timeout")
+	// ErrCanceled: the caller's context was canceled. Paired with ErrUnavailable or
+	// ErrOutcomeUnknown, like ErrTimeout.
+	ErrCanceled = errors.New("facilitator: canceled")
 	// ErrBadResponse: the facilitator answered with something we cannot trust: an unexpected
 	// status, a body over MaxResponseBytes, malformed or ambiguous JSON, or a failed check.
+	// On Settle it is paired with ErrOutcomeUnknown.
 	ErrBadResponse = errors.New("facilitator: bad response")
-	// ErrOutcomeUnknown: a /settle request may have reached the facilitator and no definite
-	// answer came back (timeout, dropped connection, 5xx, bad body). The authorization may still
-	// be settled: keep the reservation and let the reconciler decide (D-17, D-18).
+	// ErrOutcomeUnknown: a /settle request may have reached the facilitator and no answer we
+	// can trust came back (timeout, dropped connection, 5xx, bad body). The authorization may
+	// still be settled: keep the reservation and let the reconciler decide (D-17, D-18).
 	ErrOutcomeUnknown = errors.New("facilitator: settle outcome unknown")
 )
 

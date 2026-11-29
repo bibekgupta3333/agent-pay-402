@@ -61,6 +61,14 @@ func TestFacilitatorClient(t *testing.T) {
 		wantErr(t, err, []error{ErrUnavailable, ErrTimeout}, ErrOutcomeUnknown)
 	})
 
+	t.Run("verify with a done context is unavailable and canceled", func(t *testing.T) {
+		c := newClient(t, reply(200, `{"isValid":true}`), HTTPClientOptions{})
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := c.Verify(cctx, fixturePayload(), fixtureRequirements())
+		wantErr(t, err, []error{ErrUnavailable, ErrCanceled}, ErrOutcomeUnknown)
+	})
+
 	t.Run("verify connection refused is unavailable", func(t *testing.T) {
 		c := newClientFor(t, closedURL(t), HTTPClientOptions{})
 		_, err := c.Verify(ctx, fixturePayload(), fixtureRequirements())
