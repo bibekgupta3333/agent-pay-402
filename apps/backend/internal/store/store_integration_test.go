@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"runtime"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -144,6 +145,30 @@ func TestWithTxCommitsAndRollsBack(t *testing.T) {
 		// The pool must still be usable: the panicked tx's connection was returned cleanly.
 		if err := s.WithTx(ctx, insert(4)); err != nil {
 			t.Fatalf("tx after panic: %v", err)
+		}
+	})
+
+	t.Run("goexit rolls back", func(t *testing.T) {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = s.WithTx(ctx, func(tx pgx.Tx) error {
+				if err := insert(5)(tx); err != nil {
+					return err
+				}
+				runtime.Goexit() // what t.FailNow does inside a transaction
+				return nil
+			})
+		}()
+		<-done
+		if n := count(t, pool, "SELECT count(*) FROM t WHERE id = 5"); n != 0 {
+			t.Fatalf("rows after Goexit = %d, want 0", n)
+		}
+		// Uncommitted rows are invisible anyway; the real proof is that no session is left holding
+		// the transaction open.
+		if n := count(t, pool, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND state = 'idle in transaction'`); n != 0 {
+			t.Fatalf("%d sessions left idle in transaction after Goexit", n)
 		}
 	})
 }

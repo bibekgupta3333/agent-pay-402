@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -26,6 +27,13 @@ var ErrChecksumMismatch = errors.New("applied migration was edited")
 
 // ErrBadMigrationName means a .sql file does not follow NNNN_name.sql or a version is duplicated.
 var ErrBadMigrationName = errors.New("bad migration file name")
+
+// ErrMigrationGap means the embedded versions are not exactly 1..N.
+var ErrMigrationGap = errors.New("migration versions are not contiguous from 1")
+
+// ErrOutOfOrder means a pending migration has a lower version than one already applied, so applying it
+// now would run files out of order (and make max(version) a false readiness signal).
+var ErrOutOfOrder = errors.New("pending migration is older than an applied one")
 
 const createSchemaMigrations = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -58,8 +66,8 @@ func ParseName(file string) (version int, name string, err error) {
 	return version, m[2], nil
 }
 
-// LoadMigrations reads every *.sql file at the root of fsys, sorted by version.
-// Non-.sql files (README.md, embed.go) are ignored.
+// LoadMigrations reads every *.sql file at the root of fsys, sorted by version. Versions must be
+// exactly 1..N with no gaps. Non-.sql files (README.md, embed.go) are ignored.
 func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -85,7 +93,12 @@ func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 		}
 		out = append(out, Migration{Version: version, Name: name, SQL: string(body), Checksum: sha256.Sum256(body)})
 	}
-	slices.SortFunc(out, func(a, b Migration) int { return a.Version - b.Version })
+	slices.SortFunc(out, func(a, b Migration) int { return cmp.Compare(a.Version, b.Version) })
+	for i, m := range out {
+		if m.Version != i+1 {
+			return nil, fmt.Errorf("expected %04d, found %04d_%s.sql: %w", i+1, m.Version, m.Name, ErrMigrationGap)
+		}
+	}
 	return out, nil
 }
 
@@ -115,8 +128,8 @@ func (m *Migrator) LatestVersion() (int, error) {
 
 // Migrate applies every pending migration in version order, each in its own transaction together with
 // its schema_migrations row, while holding a session advisory lock so concurrent instances serialise.
-// Applied files are skipped; an applied file whose checksum changed is refused with ErrChecksumMismatch
-// before anything new is applied. It returns how many migrations it applied.
+// Applied files are skipped. Before anything new is applied it refuses an applied file whose name or
+// checksum changed (ErrChecksumMismatch) and a pending file older than an applied one (ErrOutOfOrder). It returns how many migrations it applied.
 func (m *Migrator) Migrate(ctx context.Context) (int, error) {
 	ms, err := LoadMigrations(m.fsys)
 	if err != nil {
@@ -141,7 +154,7 @@ func (m *Migrator) Migrate(ctx context.Context) (int, error) {
 	if _, err := conn.Exec(ctx, createSchemaMigrations); err != nil {
 		return 0, fmt.Errorf("create schema_migrations: %w", err)
 	}
-	applied, err := appliedChecksums(ctx, conn.Conn())
+	applied, err := appliedMigrations(ctx, conn.Conn())
 	if err != nil {
 		return 0, err
 	}
@@ -163,30 +176,50 @@ func (m *Migrator) Migrate(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// verifyApplied refuses to run if any applied file in ms has been edited. Pure.
-func verifyApplied(ms []Migration, applied map[int][]byte) error {
+// appliedRow is one schema_migrations row.
+type appliedRow struct {
+	name     string
+	checksum []byte
+}
+
+// verifyApplied is pure. It refuses to run if an applied file in ms was renamed or edited, or if a
+// pending file has a lower version than the highest applied version this binary knows.
+func verifyApplied(ms []Migration, applied map[int]appliedRow) error {
+	maxApplied := 0
 	for _, mig := range ms {
-		sum, ok := applied[mig.Version]
-		if ok && !bytes.Equal(sum, mig.Checksum[:]) {
-			return fmt.Errorf("%04d_%s.sql: checksum %s, applied %s (add a new migration instead): %w",
-				mig.Version, mig.Name, hex.EncodeToString(mig.Checksum[:8]), hex.EncodeToString(sum[:min(8, len(sum))]), ErrChecksumMismatch)
+		row, ok := applied[mig.Version]
+		if !ok {
+			continue
+		}
+		maxApplied = mig.Version
+		if row.name != mig.Name || !bytes.Equal(row.checksum, mig.Checksum[:]) {
+			return fmt.Errorf("%04d_%s.sql (applied as %04d_%s.sql): checksum %s, applied %s (add a new migration instead): %w",
+				mig.Version, mig.Name, mig.Version, row.name,
+				hex.EncodeToString(mig.Checksum[:8]), hex.EncodeToString(row.checksum[:min(8, len(row.checksum))]),
+				ErrChecksumMismatch)
+		}
+	}
+	for _, mig := range ms {
+		if _, ok := applied[mig.Version]; !ok && mig.Version < maxApplied {
+			return fmt.Errorf("%04d_%s.sql is pending but %04d is applied: %w", mig.Version, mig.Name, maxApplied, ErrOutOfOrder)
 		}
 	}
 	return nil
 }
 
-func appliedChecksums(ctx context.Context, conn *pgx.Conn) (map[int][]byte, error) {
-	rows, err := conn.Query(ctx, "SELECT version, checksum FROM schema_migrations")
+func appliedMigrations(ctx context.Context, conn *pgx.Conn) (map[int]appliedRow, error) {
+	rows, err := conn.Query(ctx, "SELECT version, name, checksum FROM schema_migrations")
 	if err != nil {
 		return nil, fmt.Errorf("read schema_migrations: %w", err)
 	}
-	out := map[int][]byte{}
+	out := map[int]appliedRow{}
 	var (
 		version int
+		name    string
 		sum     []byte
 	)
-	_, err = pgx.ForEachRow(rows, []any{&version, &sum}, func() error {
-		out[version] = slices.Clone(sum)
+	_, err = pgx.ForEachRow(rows, []any{&version, &name, &sum}, func() error {
+		out[version] = appliedRow{name: name, checksum: slices.Clone(sum)}
 		return nil
 	})
 	if err != nil {
@@ -219,6 +252,9 @@ type Querier interface {
 
 // SchemaVersion returns the highest applied migration version, or 0 if schema_migrations does not
 // exist yet. Pods are ready only when this is at or above their LatestVersion (D-44).
+//
+// max(version) is a valid readiness signal because files are contiguous from 1 (ErrMigrationGap)
+// and are only ever applied in order (ErrOutOfOrder): if N is applied, so is every version below N.
 func SchemaVersion(ctx context.Context, q Querier) (int, error) {
 	// Two queries: a missing table cannot be referenced even in an untaken CASE branch.
 	var exists bool

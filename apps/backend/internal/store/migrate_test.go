@@ -65,15 +65,51 @@ func TestLoadMigrationsRejectsDuplicatesAndBadNames(t *testing.T) {
 	}
 }
 
-func TestVerifyAppliedDetectsEdit(t *testing.T) {
-	ms := []Migration{{Version: 1, Name: "a", Checksum: sha256.Sum256([]byte("new"))}}
-	old := sha256.Sum256([]byte("old"))
-	if err := verifyApplied(ms, map[int][]byte{1: old[:]}); !errors.Is(err, ErrChecksumMismatch) {
-		t.Fatalf("err = %v, want ErrChecksumMismatch", err)
+func TestLoadMigrationsRejectsGaps(t *testing.T) {
+	for name, fsys := range map[string]fstest.MapFS{
+		"gap":           {"0001_a.sql": {Data: []byte("x")}, "0003_c.sql": {Data: []byte("y")}},
+		"missing first": {"0002_b.sql": {Data: []byte("x")}},
+	} {
+		if _, err := LoadMigrations(fsys); !errors.Is(err, ErrMigrationGap) {
+			t.Errorf("%s: err = %v, want ErrMigrationGap", name, err)
+		}
 	}
-	same := ms[0].Checksum
-	if err := verifyApplied(ms, map[int][]byte{1: same[:]}); err != nil {
+}
+
+func applied(ms ...Migration) map[int]appliedRow {
+	out := map[int]appliedRow{}
+	for _, m := range ms {
+		out[m.Version] = appliedRow{name: m.Name, checksum: m.Checksum[:]}
+	}
+	return out
+}
+
+func mig(v int, name, body string) Migration {
+	return Migration{Version: v, Name: name, SQL: body, Checksum: sha256.Sum256([]byte(body))}
+}
+
+func TestVerifyAppliedDetectsEdit(t *testing.T) {
+	orig := mig(1, "a", "old")
+	if err := verifyApplied([]Migration{mig(1, "a", "new")}, applied(orig)); !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("edited body: err = %v, want ErrChecksumMismatch", err)
+	}
+	if err := verifyApplied([]Migration{mig(1, "renamed", "old")}, applied(orig)); !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("renamed file: err = %v, want ErrChecksumMismatch", err)
+	}
+	if err := verifyApplied([]Migration{orig, mig(2, "b", "x")}, applied(orig)); err != nil {
 		t.Fatalf("unchanged file refused: %v", err)
+	}
+}
+
+func TestVerifyAppliedRefusesOutOfOrder(t *testing.T) {
+	m1, m2, m3 := mig(1, "a", "1"), mig(2, "b", "2"), mig(3, "c", "3")
+	// 0001 and 0003 applied (e.g. by another branch's binary), 0002 pending: refuse.
+	if err := verifyApplied([]Migration{m1, m2, m3}, applied(m1, m3)); !errors.Is(err, ErrOutOfOrder) {
+		t.Fatalf("err = %v, want ErrOutOfOrder", err)
+	}
+	// Applied versions this binary does not know (a newer release) are fine: expand/contract (D-44).
+	if err := verifyApplied([]Migration{m1, m2}, applied(m1, m2, m3)); err != nil {
+		t.Fatalf("newer schema refused: %v", err)
 	}
 }
 
