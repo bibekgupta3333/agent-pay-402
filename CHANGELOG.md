@@ -7,6 +7,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Changed
 
+- Deployment target is a real AWS account with **Argo CD GitOps** (D-50): Terraform bootstraps a minimal Argo CD
+  and an app-of-apps; the Helm chart is split into `agentpay-platform` (Postgres, Redis, NATS) and `agentpay` (app)
+  so migrations run as a normal PreSync hook (D-44); secrets come from SSM Parameter Store (D-48); releases are
+  version-bump PRs and CI holds no AWS credentials (D-37); required AWS Budgets alarm and S3 remote state (D-46).
+  M6 is now 1.5 weeks.
+
 - Scope: Redis (rate limits, caches; never money state), NATS JetStream fed by the outbox, one image with three
   modes (`api`, `gateway`, `worker`), an umbrella Helm chart published to an OCI store on GHCR, and a minimal EKS
   cluster via Terraform (1 × t4g.medium Spot, no NAT). New decisions D-42..D-49 (incl. worker singleton + pod lifecycle); D-01, D-07, D-12, D-25, D-26,

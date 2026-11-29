@@ -4,7 +4,7 @@
 > Behaviour (flows, state machine, crash matrix, ledger postings): [`system-design.md`](system-design.md).
 > API shapes: [`api-design.md`](api-design.md). Tables: [`data-model.md`](data-model.md). Wire format:
 > [`x402-protocol.md`](x402-protocol.md). Tests: [`testing.md`](testing.md). Tasks: [`../WBS.md`](../WBS.md).
-> UI: [`wireframes.md`](wireframes.md). Helm chart, EKS and Terraform details: [`deployment.md`](deployment.md).
+> UI: [`wireframes.md`](wireframes.md). Helm charts, Argo CD, EKS and Terraform details: [`deployment.md`](deployment.md).
 >
 > AgentPay is a learning project on **testnet only** (D-06). Numbers below are defaults or test targets, not measured results.
 
@@ -24,7 +24,7 @@
 | G6 | A double-entry ledger that always balances and always matches the budget counters | D-09, D-10, D-11 |
 | G7 | Spending rules are data, evaluated by pure functions, with a human approval step | D-22, D-23 |
 | G8 | Reliable domain events and webhooks: outbox → NATS JetStream, each event seen once per `event_id` by consumers, webhooks at least once | D-25, D-26, D-43 |
-| G9 | One image, three modes (`api`, `gateway`, `worker`), one database; `docker compose up` locally, one Helm chart on kind and EKS | D-01, D-36, D-44 |
+| G9 | One image, three modes (`api`, `gateway`, `worker`), one database; `docker compose up` locally, two Helm charts (platform + app) on kind and EKS, deployed to EKS by Argo CD | D-01, D-36, D-44, D-50 |
 | G10 | **Redis and NATS are never on the money-correctness path.** Either can be down and purchases still reserve, settle and balance correctly | D-12, D-42, D-43 |
 | G11 | Minimal footprint: one replica per mode, one small Spot node, the whole stack destroyed after a demo | D-46 |
 
@@ -247,9 +247,7 @@ flowchart BT
 
 ## 5. Deployment
 
-### 5.1 Local (docker compose, D-36)
-
-Two loops run the same image and the same schema (D-36). Full chart, values, Terraform and runbook:
+Two loops run the same image and the same schema (D-36). Full charts, values, Argo CD layout, Terraform and runbook:
 [`deployment.md`](deployment.md); this section only shows the shape.
 
 ### 5.1 Local (docker compose, D-36)
@@ -291,7 +289,7 @@ flowchart LR
 | `web` | 3000 | `web/` | Calls `:8080/v1/admin` with the admin token (D-28) |
 | `grafana` (+ Tempo, Prometheus) | 3001 | upstream images | M7 only (D-34) |
 
-### 5.2 Kubernetes: kind and minimal EKS (D-44..D-48, M6)
+### 5.2 Kubernetes: kind and minimal EKS (D-44..D-50, M6)
 
 ```mermaid
 flowchart LR
@@ -304,10 +302,14 @@ flowchart LR
         PGS[("Postgres StatefulSet<br/>gp3 5 GiB (or RDS, D-47)")]
         RDS2[("Redis, no volume")]
         NTS[("NATS (official chart)<br/>gp3 1 GiB")]
-        MIG["hook Job:<br/>agentpayd migrate"]
+        MIG["PreSync hook Job:<br/>agentpayd migrate"]
+        ARGO["Argo CD (minimal, D-50)<br/>root app → platform (wave 0) → app (wave 1)"]
     end
+    SSM["SSM Parameter Store<br/>SecureString (D-48)"]
+    TF["Terraform<br/>(EKS, Argo CD, Secret)"]
     SEC["Secret agentpay-secrets (D-48)"]
-    OCI["GHCR: images + OCI chart (D-45)"]
+    OCI["GHCR: images + 2 OCI charts (D-45)"]
+    GIT["git: deploy/gitops/eks +<br/>values-eks.yaml"]
 
     API -->|"x402 over HTTP"| GWD
     GWD --> DMD
@@ -316,16 +318,23 @@ flowchart LR
     WKD --> NTS
     WEBD --> API
     MIG --> PGS
+    SSM -.-> TF
+    TF -. "creates" .-> SEC & ARGO
     SEC -.-> API & GWD & WKD
-    OCI -. "helm upgrade --install --version X.Y.Z" .-> Node
+    OCI -. "pinned chart X.Y.Z" .-> ARGO
+    GIT -. "values, Applications" .-> ARGO
 ```
 
-- One umbrella chart `deploy/helm/agentpay`; the three `agentpayd` modes are separate Deployments of the **same image**
-  with a different `args` (D-01, D-44). Each sets requests/limits, liveness (`/livez`, process only) and readiness
+- Two charts (D-44): `agentpay-platform` (Postgres, Redis, NATS; installed first, changes rarely) and `agentpay`
+  (the app; its migrate Job is a `pre-install,pre-upgrade` hook, run by Argo CD as PreSync). The three `agentpayd`
+  modes are separate Deployments of the **same image** with a different `args` (D-01, D-44). Each sets requests/limits, liveness (`/livez`, process only) and readiness
   (`/readyz`, Postgres only: a Redis or NATS outage must not pull pods out of service).
 - `worker` is `replicas: 1`. During a rolling update two worker pods can overlap, so leadership work is guarded by a
   Postgres advisory lock (§6), not by the replica count.
-- No load balancer by default: `kubectl port-forward` (D-46). No ECS, no NAT gateway, no Secrets Manager.
+- On EKS, **Argo CD** (installed by Terraform) syncs both charts from GHCR at a pinned version with values from git;
+  a release is a merged version-bump PR, a rollback is `git revert` (D-37, D-50). CI never touches AWS or the cluster.
+- No load balancer by default: `kubectl port-forward` for the app and the Argo CD UI (D-46). No ECS, no NAT gateway,
+  no Secrets Manager: secret values live in SSM Parameter Store and reach the cluster only through Terraform (D-48).
 
 Money safety does not depend on replica counts: every transition is a conditional `UPDATE ... WHERE state = $current`,
 so a second instance can only lose races, not corrupt state.
@@ -395,6 +404,8 @@ Anything cut off harder than this (SIGKILL at the grace deadline, OOM kill, node
 | Network | `config.Validate` rejects any chain other than `eip155:84532` | D-06 |
 | Logs | `slog` JSON with IDs only; signatures, keys and webhook secrets are redacted types | D-34 |
 | Redis, NATS, Postgres | Reachable only inside the compose network / as ClusterIP Services; never exposed; secrets come from `agentpay-secrets` | D-46, D-48 |
+| Secrets on EKS | Values in SSM Parameter Store SecureString (`/agentpay/<env>/*`); Terraform creates `agentpay-secrets`; nothing secret in git, so Argo CD never sees one. Values are in Terraform state, so the S3 state bucket is private, SSE-KMS, versioned and policy-restricted. Details: [`deployment.md`](deployment.md) | D-46, D-48 |
+| Deploy path | GitOps pull: Argo CD (ClusterIP, port-forward only, no SSO, admin password rotated once) pulls public GHCR charts and git; CI holds no AWS or cluster credentials | D-37, D-50 |
 
 ---
 

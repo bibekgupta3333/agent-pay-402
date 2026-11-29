@@ -60,7 +60,7 @@ The pitch is good but too big for a one-person, ~6-week project. Each item was k
 | PostgreSQL | **Keep** (D-31) | Does ledger, idempotency, locking, outbox |
 | Redis | **Keep, narrow job** (D-42, revised 2026-11-28) | Rate limits and caches only; budgets stay a Postgres conditional `UPDATE` (D-12) |
 | SQS / EventBridge | **Replaced by NATS JetStream** (D-43) | Same behaviour in compose/kind/EKS, ~30 MiB RAM, official Helm chart; fed by the transactional outbox (D-25) |
-| ECS Fargate + Terraform | **Replaced by EKS + Helm** (D-44..D-46) | One umbrella chart from an OCI store; one Spot Graviton node, no NAT, destroyed after demos |
+| ECS Fargate + Terraform | **Replaced by EKS + Helm + Argo CD** (D-44..D-50) | Real AWS deploy; two charts from an OCI store delivered by GitOps; one Spot Graviton node, no NAT, destroyed after demos |
 | KMS / Secrets Manager | **Defer** behind `Signer` (D-21) | AES-GCM-encrypted keys in Postgres for the sandbox |
 | OpenTelemetry + Grafana | **Keep**, late (D-34) | Logs and metrics first; tracing in M6 |
 | Twelve modules | **Keep, as packages** | Not services |

@@ -45,13 +45,13 @@ enforcement, verification and accounting; the agent only does research.
 | Agent governance | Pure-function policy engine: per-tx max, daily limit, allowlists, approval threshold (D-22) |
 | Reliable events | Transactional outbox → NATS JetStream → idempotent consumers; signed, retried webhooks (D-25, D-26, D-43) |
 | Abuse control | Per-agent Redis token bucket, failing open so money safety never depends on Redis (D-42) |
-| Cheap, real deployment | One Helm chart from an OCI store onto a 1-node Spot Graviton EKS cluster, destroyed after demos (D-44..D-46) |
+| Cheap, real deployment | Two Helm charts from an OCI store, delivered by Argo CD (GitOps) onto a 1-node Spot Graviton EKS cluster on AWS, destroyed after demos (D-44..D-50) |
 
 ## Tech stack
 
 Go 1.26 (stdlib `net/http`, `pgx`, `go-ethereum` crypto) · Python 3.12 agent · Next.js + TypeScript dashboard (own
 components) · PostgreSQL 16 · Redis 7 · NATS JetStream · x402 V2 · USDC on Base Sepolia · Docker Compose · Helm
-(umbrella chart, OCI store on GHCR) · Terraform → EKS (1 × t4g.medium Spot) · GitHub Actions · OpenTelemetry +
+(platform + app charts, OCI store on GHCR) · Argo CD (GitOps) · Terraform → AWS EKS (1 × t4g.medium Spot) · GitHub Actions · OpenTelemetry +
 Grafana (M7).
 
 ## Documentation
@@ -65,7 +65,7 @@ Grafana (M7).
 | [docs/api-design.md](docs/api-design.md) | REST API, gateway, webhooks, MCP tools |
 | [docs/data-model.md](docs/data-model.md) | PostgreSQL schema and key queries |
 | [docs/x402-protocol.md](docs/x402-protocol.md) | x402 V2 wire format and EIP-3009 notes |
-| [docs/deployment.md](docs/deployment.md) | Helm chart, OCI chart store, kind, minimal EKS, costs |
+| [docs/deployment.md](docs/deployment.md) | Helm charts, OCI chart store, Argo CD GitOps, kind, minimal AWS EKS, costs |
 | [docs/coding-standards.md](docs/coding-standards.md) | 70 % OOP / 30 % functional, own-framework rule |
 | [docs/testing.md](docs/testing.md) | Test pyramid, fault injection, invariants |
 | [docs/wireframes.md](docs/wireframes.md) | Dashboard wireframes ([clickable](docs/wireframes/index.html)) |

@@ -4,8 +4,8 @@ Instructions for AI coding agents (Claude Code, Codex, etc.) working in this rep
 
 AgentPay is a **learning and portfolio project**: x402 V2 payment infrastructure for autonomous AI agents, on testnet
 (USDC, Base Sepolia). It must stay **simple**: one Go monolith (one image, three modes), Postgres, Redis, NATS
-JetStream, a Python agent, a Next.js dashboard; docker compose locally, one Helm chart on kind and a minimal EKS
-cluster. Correctness of money handling matters more than features or speed.
+JetStream, a Python agent, a Next.js dashboard; docker compose locally; Helm charts delivered by Argo CD to kind and a
+minimal AWS EKS cluster. Correctness of money handling matters more than features or speed.
 
 ## Current phase
 
@@ -28,6 +28,8 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
   Postgres. Redis fails open; every NATS consumer is idempotent on `event_id`; events reach NATS only via the outbox.
 - **Minimum resources (D-46).** Every pod has small requests/limits; don't add replicas, nodes, NAT, load balancers or
   operators without a decision row. Destroy EKS after demos.
+- **GitOps (D-50).** Never `helm install` or `kubectl apply` app resources on EKS by hand; change `deploy/gitops/` and
+  merge. Argo CD self-heal reverts manual drift. Secrets never go into git (D-48).
 - **Stay inside D-07.** No Kafka, service mesh, mainnet, or new services without a decision row.
 - **Own framework (D-29):** stdlib first; no web frameworks, ORMs, DI containers, UI kits or agent frameworks.
 - **70 % OOP / 30 % functional (D-30):** objects for I/O and orchestration, pure functions for money rules. See
@@ -56,7 +58,9 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
 - `make up` / `make down`: docker compose stack (Postgres, Redis, NATS, agentpayd, demo-merchant, mockfacilitator, web)
 - `make helm-lint` / `make kind-up` / `make deploy-kind` / `make kind-down`: Helm chart on kind
 - `make chart-push`: package and push the chart to `oci://ghcr.io/bibekgupta3333/charts`
-- `make eks-up` / `make deploy-eks` / `make eks-down`: minimal EKS (always `eks-down` after a demo)
+- `make kind-argocd`: rehearse the Argo CD GitOps layout on kind
+- `make eks-up` / `make argocd-ui` / `make eks-down`: minimal AWS EKS with Argo CD (always `eks-down` after a demo);
+  deploying = merging the version-bump PR in `deploy/gitops/eks/`
 - `make migrate`: apply migrations
 - `make audit`: run the ledger/budget invariant queries (INV-1..INV-6)
 - `make agent-demo`: run the Python research agent against the local stack

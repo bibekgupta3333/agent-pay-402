@@ -3,7 +3,7 @@
 Status: **Planned** (nothing is built yet). This document says how AgentPay is tested and how we show that money is
 safe. It expands **D-35** (testing) and **D-37** (CI) from [design-decisions.md](design-decisions.md), which is
 binding. Milestones and exit criteria are in [implementation-roadmap.md](implementation-roadmap.md); the task list is
-[WBS.md](../WBS.md); how the chart, kind and EKS are run is in [deployment.md](deployment.md).
+[WBS.md](../WBS.md); how the charts, kind, Argo CD and EKS are run is in [deployment.md](deployment.md).
 
 AgentPay is a learning project. The goal of testing is not coverage numbers; it is evidence for five promises:
 
@@ -48,7 +48,7 @@ flowchart TB
     I["Integration (real Postgres, Redis, NATS via compose, build tag integration)<br/>store · migrations · ledger · budgets · idempotency · orchestrator · API · limiter · outbox relay · consumers"]
     C["Concurrency<br/>1,000-goroutine reservation · same-key idempotency · relay claims"]
     F["Fault injection<br/>mockfacilitator scenarios · failpoint process kills · Redis/NATS outages"]
-    K["Kubernetes<br/>helm lint · kubeconform · helm test · kind smoke · pod kills"]
+    K["Kubernetes and GitOps<br/>helm lint · kubeconform · helm test · kind smoke · Argo CD wave order · drift · rollback · PostSync smoke · pod kills"]
     A["Invariant audit (make audit, INV-1..INV-6)"]
     L["Load (k6 against kind, nightly/manual) · Testnet smoke (manual)"]
     U --> I --> C --> F --> K --> L
@@ -67,8 +67,10 @@ flowchart TB
 | Dependency outage | `test/outage/` (`integration` tag) | Redis or NATS container stopped and restarted mid-test (§5.3) | Every PR (single-outage tests); under load nightly |
 | Fault | `test/faults/` (`integration` tag) | `mockfacilitator` scenarios, slow upstream, retry storm | Nightly; short subset on PR |
 | Process kill | `test/faults/kill_test.go` (`integration,failpoint` tags) | `agentpayd` killed at each crash point, restart, invariants | Nightly |
-| Chart | `deploy/helm/agentpay` | `helm lint`, `helm template` + `kubeconform`, schema rejects bad values (§5.4) | Every PR |
+| Chart | `deploy/helm/agentpay-platform`, `deploy/helm/agentpay` | `helm lint`, `helm template` + `kubeconform`, schema rejects bad values (§5.4) | Every PR |
+| GitOps manifests | `deploy/gitops/{kind,eks}` | `kubeconform` with Argo CD CRD schemas, pinned-version and wave check (§5.6) | Every PR |
 | kind | `test/k8s/` (`k8s` tag) | Chart install, `helm test`, smoke purchase, pod kills (§5.4, §5.5) | Nightly |
+| Argo CD on kind | `test/k8s/argo_*_test.go` (`k8s` tag), `make kind-argocd` | Wave order, drift self-heal, rollback by revert, PostSync smoke (§5.6) | Nightly (wave order, drift); manual (rollback) |
 | Audit | `agentpayd audit` / `make audit` | INV-1..INV-6 over the live database | After every suite above |
 | Python | `agent/tests/` (pytest) | Client, research agent, webhook consumer | Every PR |
 | Web | `web/**/*.test.ts(x)` | Lint, build, a few component tests | Every PR |
@@ -228,13 +230,14 @@ The chart is tested at three levels, cheapest first. Commands are in [deployment
 
 | Level | What runs | Catches | Runs |
 |---|---|---|---|
-| Lint | `helm lint deploy/helm/agentpay -f <values>` for `values.yaml`, `values-kind.yaml`, `values-eks.yaml`; `values.schema.json` validates every values file | Template syntax errors, missing required values, wrong types (planted `replicas: "two"` must fail) | Every PR |
-| Render + schema | `helm template agentpay deploy/helm/agentpay -f <values> \| kubeconform -strict -summary -kubernetes-version <EKS version>` for the kind and EKS values | Invalid Kubernetes objects, wrong API versions, typos in field names; a script also asserts every container sets requests/limits, both probes and `runAsNonRoot`, and that summed requests fit ~1.2 vCPU / 2 GiB (D-44, D-46) | Every PR |
-| `helm test` | A hook pod (`helm.sh/hook: test`, non-root `curl`) that calls `/readyz` on the api and gateway Services and exits non-zero on anything but `200` | Pods that start but are not ready: wrong `DATABASE_URL`, migrations not applied, missing Secret | kind nightly; once per EKS install |
+| Lint | `helm lint deploy/helm/<chart> -f <values>` for both charts (`agentpay-platform`, `agentpay`) and each of `values.yaml`, `values-kind.yaml`, `values-eks.yaml`; each chart's `values.schema.json` validates every values file | Template syntax errors, missing required values, wrong types (planted `replicas: "two"` must fail) | Every PR |
+| Render + schema | `helm template <chart> deploy/helm/<chart> -f <values> \| kubeconform -strict -summary -kubernetes-version <EKS version>` for both charts with the kind and EKS values | Invalid Kubernetes objects, wrong API versions, typos in field names; a script also asserts every container sets requests/limits, both probes and `runAsNonRoot`, that the migrate Job is a `pre-install,pre-upgrade` hook (D-44), and prints the summed requests of both charts plus the Argo CD values against one `t4g.medium`'s allocatable (D-46) | Every PR |
+| `helm test` | A hook pod (`helm.sh/hook: test`, non-root `curl`) that calls `/readyz` on the api and gateway Services and exits non-zero on anything but `200` | Pods that start but are not ready: wrong `DATABASE_URL`, migrations not applied, missing Secret | kind nightly (plain Helm path). Argo CD does not run `helm test` hooks; under Argo CD the PostSync smoke Job does this job (§5.6) |
 
 **kind smoke test** (`make kind-up`, `test/k8s/smoke_test.go`, build tag `k8s`): create a kind cluster, load the
-locally built images, `make k8s-secrets` with test values, `helm upgrade --install` with `values-kind.yaml`, wait for
-the migrate hook Job and all Deployments, run `helm test agentpay`, then over `kubectl port-forward` create an agent,
+locally built images, `make k8s-secrets` with test values, `helm upgrade --install` of `agentpay-platform` and then
+`agentpay` with `values-kind.yaml` on a **fresh** cluster, wait for the migrate hook Job and all Deployments, run
+`helm test agentpay`, then over `kubectl port-forward` create an agent,
 top it up and make one purchase through `mockfacilitator`, and finally run `agentpayd audit` inside the cluster
 (`kubectl exec deploy/agentpay-api -- agentpayd audit`). Pass: `helm test` green, the purchase is `SETTLED`, the
 webhook test receiver got `payment.settled`, audit exits 0. Test name: `TestKindSmoke`.
@@ -258,6 +261,26 @@ a purchase loop (10 agents) runs while the test deletes one pod at a time with
 Pass condition after the last pod is back and the reconciler has run: every payment terminal, `mockfacilitator`
 settle count per nonce ≤ 1, outbox backlog 0, every event delivered, `agentpayd audit` exits 0. One manual run on EKS
 (same script, `KUBECONTEXT=eks`) is recorded in memory.md (WBS 7.1.5); it is never part of CI.
+
+### 5.6 GitOps checks (Argo CD, D-50)
+
+On EKS nothing is installed by hand: Argo CD syncs `deploy/gitops/eks/` (D-50). These checks prove the GitOps layout
+itself works, cheapest first, and they all run on kind before the same steps are repeated once on EKS (WBS 6.3, 6.5).
+Rehearsals that need a git change (a bump or a revert) point the kind root Application at a throwaway branch
+(`make kind-argocd REVISION=rehearsal/<date>`), so `main`'s history is only changed by real releases.
+
+| Check | What runs | Catches | Runs |
+|---|---|---|---|
+| Manifest schema | `kubeconform -strict -summary` on `deploy/gitops/**` with the Argo CD CRD JSON schemas (`Application`), plus a script asserting every `targetRevision` of an OCI chart source is an exact SemVer, both env folders list the same Applications, sync waves are `0` (platform) and `1` (app), and nothing under `deploy/gitops/` is a `Secret` | Typos in Application fields, a floating or missing chart version (D-45), a wave swapped, a secret committed (D-48) | Every PR (chart job) |
+| Diff / dry run | In the kind rehearsal, `argocd app diff agentpay --revision <bump commit>` (and `argocd app sync --dry-run`) before the bump is merged | A bump that changes more than versions, an unexpected prune, a values change that would recreate the Postgres StatefulSet | Kind rehearsal; before any EKS bump that touches the platform chart |
+| Wave order | `TestArgoWaveOrder` (`test/k8s/`, `k8s` tag) on `make kind-argocd`: from the Applications' `status.operationState` and the Job's timestamps, asserts `agentpay-platform` reached Healthy **before** `agentpay` started syncing, and the PreSync migrate Job completed **before** any app Deployment rolled | Migrate running before Postgres exists, a missing `sync-wave` annotation, a hook mapped to the wrong phase | Nightly (kind); once on EKS (manual) |
+| Drift self-heal | `TestArgoDriftSelfHeal`: `kubectl scale deploy/agentpay-api --replicas=0`, then wait (bounded, 3 min) for Argo CD to restore the git value without anyone running a sync; the Application goes OutOfSync → Synced | `selfHeal` off, `ServerSideApply` field-ownership conflicts, a field ignored by mistake | Nightly (kind); once on EKS (manual, WBS 6.5.3) |
+| Rollback | `TestArgoRollbackByRevert`: on the rehearsal branch, bump to version N+1, wait for Synced/Healthy, `git revert` the bump, wait for Synced/Healthy at version N; a mock purchase works after both moves and `agentpayd audit` exits 0 | A rollback that needs manual steps, an app version that refuses the schema left by a newer migrate (D-44 readiness gate), lost data | Kind rehearsal (manual, needs a branch push); once on EKS (manual, WBS 6.5.4) |
+| Post-sync smoke | A Job annotated `argocd.argoproj.io/hook: PostSync` in the `agentpay` chart (`smoke.enabled`): checks `/readyz` on api and gateway and, on kind (`values-kind.yaml`, mockfacilitator), makes one purchase and expects `SETTLED`. A failed Job fails the sync. On EKS it only checks `/readyz` (a purchase would spend testnet USDC on every sync; `make testnet-smoke` covers EKS). Argo CD does not run `helm test` hooks, so the `helm test` pod (§5.4) covers the plain Helm path and this Job covers the GitOps path | A sync that is "Healthy" but cannot serve a purchase: wrong Service names between charts, missing Secret keys, migrations behind the app | Every Argo CD sync (kind and EKS) |
+
+Pass for the kind rehearsal (`make kind-argocd`): root, `agentpay-platform` and `agentpay` Synced/Healthy, the four
+`TestArgo*`/PostSync checks above green, `agentpayd audit` exits 0. The EKS run of the same checks is manual and
+recorded as M6 evidence (an `argocd app list` screenshot, Application history for drift and rollback).
 
 ---
 
@@ -309,6 +332,10 @@ test-only hook) so it never ships. The rule is checked when the check is written
 | D-25 payment path never waits on NATS | Publish synchronously inside the purchase transaction | `TestOutboxDrainsAfterNatsOutage` (purchases fail while NATS is down) |
 | D-44 chart schema | `replicas: "two"` in a test values file | `helm lint` with `values.schema.json` |
 | D-44 pod hardening | Remove `runAsNonRoot` from one template | chart render-check script in the PR chart job |
+| D-45 pinned chart versions | `targetRevision: "*"` (or `1.x`) in a test copy of an Application | gitops check script in the PR chart job (§5.6) |
+| D-50 sync waves | Swap the waves of the two Applications on the rehearsal branch | `TestArgoWaveOrder` (app syncs before the platform is Healthy; migrate fails or runs first) |
+| D-50 self-heal | `selfHeal: false` on the rehearsal branch | `TestArgoDriftSelfHeal` (times out with the drift still in place) |
+| D-50 post-sync smoke | `smoke.enabled` with a wrong api Service name | PostSync Job fails and the Application sync is marked failed |
 
 ---
 
@@ -357,7 +384,7 @@ pass or fail.
   agent buys market data ($0.05).
 - **Evidence = the tx hash.** Paste it into the milestone's exit evidence and CHANGELOG; sepolia.basescan.org must show
   a 50,000-unit USDC transfer from the agent's address to the service's `payTo`.
-- Run in M1 (first real payment), on EKS in M6 (over `kubectl port-forward`, WBS 6.3.5) and on the v1.0 release
+- Run in M1 (first real payment), on EKS in M6 (over `kubectl port-forward`, WBS 6.5.2) and on the v1.0 release
   candidate. Never part of CI: it needs secrets, faucet funds
   and a third-party service (risks in the roadmap §4).
 - The daily reconciliation report (D-18) run against Base Sepolia after a smoke test must show 0 mismatches.
@@ -373,18 +400,20 @@ pass or fail.
 | `make test-integration` | `go test -tags integration ./...` against compose Postgres, Redis and NATS |
 | `make outage` | `go test -tags integration -p 1 ./test/outage/...` (§5.3) |
 | `make faults` | `go test -tags integration,failpoint -p 1 ./test/faults/...` |
-| `make helm-check` | `helm lint` + `helm template \| kubeconform` for each values file + render-check script (§5.4) |
-| `make kind-up` / `kind-down` | Create kind, load images, install the chart, run `TestKindSmoke` / delete the cluster |
+| `make helm-check` | `helm lint` + `helm template \| kubeconform` for both charts and each values file + render-check script (§5.4) + `kubeconform` and the gitops check on `deploy/gitops/` (§5.6) |
+| `make kind-up` / `kind-down` | Create kind, load images, install both charts with plain Helm, run `TestKindSmoke` / delete the cluster |
+| `make kind-argocd` | Create kind, install Argo CD (same pinned chart and minimal values as Terraform), `make k8s-secrets`, apply the kind root Application (`REVISION=` to track a rehearsal branch), run `TestArgoWaveOrder` and `TestArgoDriftSelfHeal` (§5.6) |
 | `make pod-kill` | `TestPodKillKind` against the current kube context (§5.5) |
-| `make k8s-secrets` | Create `agentpay-secrets` from `.env` (D-48) |
-| `make eks-up` / `eks-down` | `terraform apply` / `destroy` in `deploy/terraform/eks` (manual, costs money while up) |
+| `make k8s-secrets` | Create `agentpay-secrets` from `.env` on kind (D-48; on EKS Terraform creates it from SSM) |
+| `make eks-up` / `eks-down` | `terraform apply` in `deploy/terraform/eks` (cluster, Argo CD, root Application) / the verified teardown order: delete the root Application with cascade, delete leftover PVCs and wait for their EBS volumes, then `terraform destroy` (manual, costs money while up) |
 | `make audit` | `agentpayd audit` (INV-1..INV-6) |
 | `make load` | seed + k6 profile (§10) |
 | `make testnet-smoke` | §11 (manual) |
 | `make all` | `fmt-check lint test build` |
 
 Three workflows (D-37). `pr.yml` must stay fast (target under 15 minutes); anything slow or stateful runs nightly; the
-tag workflow only builds and publishes what nightly already proved.
+tag workflow only builds and publishes what nightly already proved, then opens the version-bump PR. **Merging that PR
+is the deploy** (D-50): Argo CD in the cluster pulls it. CI never holds AWS or cluster credentials (D-37, D-46).
 
 | Check | `pr.yml` (every PR and push to `main`) | `nightly.yml` | `release.yml` (tag `v*`) | Manual |
 |---|---|---|---|---|
@@ -400,15 +429,20 @@ tag workflow only builds and publishes what nightly already proved.
 | Planted-failure checks (§7) | yes (each plant build expected to fail) | | | |
 | Python (ruff, pytest unit) | yes | integration marker | | |
 | Web (lint, build, component tests) | yes | | yes | |
-| `helm lint` + `kubeconform` + render check (§5.4) | yes | | yes | |
+| `helm lint` + `kubeconform` + render check, both charts (§5.4) | yes | | yes | |
+| `kubeconform` + gitops check on `deploy/gitops/` (§5.6) | yes | | yes | |
 | Multi-arch image build (amd64 + arm64) | build only, amd64 (cache warm) | | build + push to GHCR | |
-| Chart package + push to `oci://ghcr.io/.../charts` (D-45) | | | yes | |
+| Package + push both charts to `oci://ghcr.io/.../charts` (D-45) | | | yes | |
+| Open the version-bump PR in `deploy/gitops/{kind,eks}` (D-37, D-50) | | | yes (`GITHUB_TOKEN` only) | |
+| Merge the bump PR → Argo CD syncs (release) | | | | yes (a human merges; the bump PR's own `pr.yml` run must be green) |
 | kind smoke test, `helm test` (§5.4) | | yes | | |
 | Pod-kill on kind (§5.5) | | yes | | |
+| Argo CD on kind: `TestArgoWaveOrder`, `TestArgoDriftSelfHeal`, PostSync smoke (§5.6) | | yes | | |
+| `argocd app diff`, `TestArgoRollbackByRevert` on kind (§5.6) | | | | yes (rehearsal branch) |
 | k6 load against kind (§10) | | weekly or on demand (M7) | | yes |
 | Testnet smoke (§11) | | | | yes, evidence = tx hash |
 | Terraform `fmt -check`, `validate` (D-46) | yes (no AWS credentials needed) | | | |
-| Terraform `plan` / `apply` / `destroy`, EKS install, `helm test` on EKS, pod-kill on EKS | | | | yes (costs money; `make eks-down` after) |
+| Terraform `plan` / `apply` / `destroy`, Argo CD sync on EKS, drift and rollback on EKS, pod-kill on EKS | | | | yes (costs money; `make eks-down` after) |
 
 ## 13. What "passing" means
 

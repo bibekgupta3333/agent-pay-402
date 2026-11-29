@@ -2,6 +2,21 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-28 — Real AWS deploy + Argo CD
+
+- **The user will deploy to AWS for real and wants Argo CD.** So: required Budgets alarm, S3 remote state
+  (`use_lockfile`, no DynamoDB), IRSA instead of the Pod Identity agent (one less DaemonSet), and CI with **no AWS
+  credentials** — CI pushes images and charts to GHCR and opens a version-bump PR; Argo CD pulls (D-37, D-50).
+- **Why the chart was split in two (D-44):** Argo CD maps Helm hooks to its own phases and can't tell install from
+  upgrade, so the earlier `post-install,pre-upgrade` migrate trick would misbehave. With Postgres/Redis/NATS in an
+  `agentpay-platform` chart synced in wave 0, the app chart's migrate Job can be a normal PreSync hook — the database
+  always exists first. It also matches how stateful infra and apps release at different speeds.
+- **Minimal Argo CD:** dex, notifications and applicationset off; one replica of controller, repo-server, server and
+  its own redis; UI by port-forward. Terraform installs Argo CD and the root app; Argo owns everything else except the
+  Secret, which comes from SSM Parameter Store via Terraform so nothing secret is ever in git.
+- **Teardown order matters:** delete the root Application first (lets PVCs/ALB clean up), then `terraform destroy`,
+  or orphaned EBS volumes/ALBs keep billing.
+
 ## 2026-11-28 — Scope change: Redis, NATS, EKS + Helm
 
 - **The user asked for Redis, a message queue and EKS with Helm charts and a chart store, at minimum resources.** This
