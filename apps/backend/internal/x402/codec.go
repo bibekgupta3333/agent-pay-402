@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 )
 
@@ -106,6 +107,10 @@ func decode(header string, v any) error {
 	}
 	if err != nil {
 		return fmt.Errorf("%w: base64: %v", ErrMalformed, err)
+	}
+	// Reject repeated and case-variant keys before encoding/json resolves them its own way.
+	if err := checkKeys(raw, reflect.TypeOf(v).Elem()); err != nil {
+		return err
 	}
 	if err := json.Unmarshal(raw, v); err != nil {
 		return fmt.Errorf("%w: json: %v", ErrMalformed, err)

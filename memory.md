@@ -34,6 +34,10 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 
 ## 2026-11-29 — x402 codec (M1)
 
+- **`encoding/json` matches keys case-insensitively and the last duplicate wins.** `{"value":"1","VALUE":"10000"}`
+  decodes as 10000 in Go but may read as 1 in another parser (a facilitator in TypeScript, say): a parser differential
+  on the money path. `x402.decode` walks the tokens first and rejects repeated keys anywhere and case variants of
+  declared fields (`ErrAmbiguousKey`). Extension payloads stay opaque, so only exact repeats are refused there.
 - **The reference seller deep-compares `accepted` with what it advertised** (`FindMatchingRequirements`), and every
   advertised `extra` key must come back. A typed struct that drops unknown keys (a facilitator's `feePayer`, say)
   makes a correct payment fail to match. `PaymentRequirements` and `Extra` keep unknown keys in `Unknown` and

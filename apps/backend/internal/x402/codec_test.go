@@ -306,6 +306,39 @@ func TestDecodeSettlementRejects(t *testing.T) {
 	}
 }
 
+// TestDecodeAmbiguousKeys: encoding/json is case-insensitive and last-wins, so repeated and
+// case-variant keys could make us read a different amount than another parser (D-35).
+func TestDecodeAmbiguousKeys(t *testing.T) {
+	tests := []struct {
+		name, old, new string
+		want           error
+	}{
+		{"case-variant duplicate value", `"value": "10000"`, `"value":"1","VALUE":"10000"`, ErrAmbiguousKey},
+		{"case-variant only", `"value": "10000"`, `"VALUE": "10000"`, ErrAmbiguousKey},
+		{"repeated value", `"value": "10000"`, `"value":"1","value":"10000"`, ErrAmbiguousKey},
+		{"case-variant version", `"x402Version": 2`, `"X402Version": 2`, ErrAmbiguousKey},
+		{"case-variant extra.name", `"name": "USDC"`, `"NAME": "USDC"`, ErrAmbiguousKey},
+		{"repeated key in extensions", `"x402Version": 2`, `"x402Version": 2, "extensions":{"a":1,"a":2}`, ErrAmbiguousKey},
+		{"case variants inside extensions are opaque", `"x402Version": 2`, `"x402Version": 2, "extensions":{"a":{"Value":1,"value":2}}`, nil},
+		{"unknown key allowed", `"name": "USDC"`, `"name": "USDC", "feePayer": "0x01"`, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(specPayloadJSON, tc.old) {
+				t.Fatalf("fixture lacks %s", tc.old)
+			}
+			doc := strings.Replace(specPayloadJSON, tc.old, tc.new, 1)
+			_, err := DecodePayload(base64.StdEncoding.EncodeToString([]byte(doc)), USDCBaseSepolia)
+			if tc.want == nil && err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestDecodeMalformed(t *testing.T) {
 	tests := map[string]struct {
 		header string
