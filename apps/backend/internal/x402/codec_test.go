@@ -284,6 +284,23 @@ func TestDecodeRequiredAssetCaseInsensitive(t *testing.T) {
 	}
 }
 
+// TestDecodeSettlementPending: a non-terminal settlement_pending failure carries the broadcast
+// tx hash and must decode, so the reconciler can look it up (x402-protocol.md §6).
+func TestDecodeSettlementPending(t *testing.T) {
+	want := SettlementResponse{ErrorReason: "settlement_pending", Transaction: fixtureTx, Network: NetworkBaseSepolia, Payer: fixturePayer}
+	h, err := EncodeSettlement(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeSettlement(h)
+	if err != nil {
+		t.Fatalf("DecodeSettlement: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded %+v, want %+v", got, want)
+	}
+}
+
 func TestDecodeSettlementRejects(t *testing.T) {
 	tests := []struct {
 		name   string
