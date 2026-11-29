@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [0.0.1] - 2026-11-29
+
+First milestone (M0): the planning docs, the monorepo, tooling and CI, the local stack (Postgres, Redis, NATS), the
+money type, storage and migrations, config, and the `agentpayd` run modes. Everything listed below shipped in this tag.
+
 ### Added
 
 - `agentpayd` run modes (D-01): `api`, `gateway`, `worker`, `all`, `migrate`, `--version`, `--help`; Gin servers
@@ -87,3 +92,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   (D-10), withheld body on settle failure / rule G-1 (D-05), in-flight idempotency `409` (D-15), x402 gotchas
   (USDC domain name, canceled nonces, `eth_getLogs` limit) in D-18/D-21.
 - Project hygiene: `Agent.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `memory.md`, this changelog.
+
+[Unreleased]: https://github.com/bibekgupta3333/agent-pay-402/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/bibekgupta3333/agent-pay-402/releases/tag/v0.0.1

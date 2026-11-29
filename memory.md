@@ -2,6 +2,20 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — M0 exit (`v0.0.1`)
+
+- **Independent review earned its keep.** Every M0 PR got a reviewer agent that saw only the diff and the binding
+  docs. It found: a secrets leak through `fmt` (#4), URL credentials surviving `url.Redacted()` in three forms (#4),
+  a money JSON format that could not read back its own negative output and a fuzz test with no oracle (#2), a dev
+  master key that would have failed config validation and a lint exemption that broke D-32 (#3), and shutdown/panic
+  logging gaps (#5). None were caught by the authors' own tests. Keep reviews independent and adversarial.
+- **Squash-merge commits show the GitHub display name** ("Bibek Gupta") with the same email; branch commits carry
+  `bibekgupta3333`. Both are the owner's address (D-40).
+- **Merge order matters with a stricter linter:** merging the lint PR first made the later PRs fail until they were
+  rebased and fixed (gosec G115 in money, G101 in config tests). Land tooling first, then rebase everything.
+- **Docs-only commits run the workflow but skip the backend job** (path filters), so the check is green without the
+  Go tests running. Before merging, make sure the last *code* commit's backend job is green.
+
 ## 2026-11-29 — First docs sync against the code
 
 - **Docs named tests that were never written** (`TestAmountJSONIsString`, `TestReadyzFailsWithoutDB`) and a package
