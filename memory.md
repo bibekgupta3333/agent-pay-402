@@ -2,6 +2,20 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — Python client: idempotency keys on errors, bool-is-int
+
+- **Every exception the client raises carries `idempotency_key`.** `purchase()` generates the key when the caller
+  gives none, so if an error dropped it the caller could only retry with a *new* key, which is a new payment
+  (D-15). The dangerous cases are the ones where the outcome is unknown: a timeout, or a reply the client can't use.
+  Catching only `httpx.TransportError` missed `DecodingError` and `TooManyRedirects` (both `RequestError`, not
+  `TransportError`); review of PR #13 caught it. Catch `httpx.RequestError`.
+- **`retryable` comes from the problem `code` only**, never the status: a bare 503 from a proxy with no problem body
+  is not marked retryable. Retrying always means the same key.
+- **`bool` is a subclass of `int` in Python.** `isinstance(True, int)` is true, so a money check that only tests
+  `int` lets `True` through as one atomic unit. `money.py` rejects `bool` explicitly, and `parse_units` takes only
+  `str` so a JSON number (`int` or `float`) can never become money. Also use `[0-9]` and `re.fullmatch`, not `\d`
+  and `$`: `\d` matches non-ASCII digits that `int()` accepts, and `$` matches before a trailing newline.
+
 ## 2026-11-29 — Commit granularity and merge strategy
 
 - **User asked for large changes to be broken into multiple logical commits.** Squash-merge (used for M0) collapses

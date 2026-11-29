@@ -12,6 +12,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   results and errors for safe retries (D-15), problem+json codes mapped to typed exceptions (D-33), and a redacted
   API key (D-20); `make agent-venv agent-fmt agent-lint agent-test`, and the PR workflow's Python job now runs
   `ruff check`, `ruff format --check` and `pytest`.
+- Python client errors: `PriceExceedsMax`, and `ApiError.retryable` derived from the problem code (`not_ready`,
+  `internal`, `request_in_progress`, `rate_limited` retry with the same key; everything else is final). Every
+  httpx request error, including decoding and redirect errors, now carries the `Idempotency-Key`, and a payment with
+  a zero or negative amount is rejected as a protocol error.
 
 ### Changed
 
