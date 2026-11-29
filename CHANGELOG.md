@@ -7,6 +7,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- `cmd/mockfacilitator` and `internal/mockfac` (D-04, D-35): a Gin mock x402 facilitator on `MOCKFAC_ADDR` (`:9002`).
+  `/supported` lists v2 `exact` on `eip155:84532`; `/verify` runs the real checks (x402 shape, `Match`: exact amount,
+  recipient, window with the 6 s margin; the Base Sepolia USDC EIP-712 domain; the signature recovering to
+  `authorization.from`; nonce unused) on an injected clock and answers with the reference reason codes; `/settle`
+  re-verifies and records `(payer, nonce)` in one critical section, so a reused authorization fails with
+  `invalid_exact_evm_nonce_already_used` like the USDC contract, with a deterministic fake tx hash
+  `keccak256(payer ‖ nonce)`. `POST /_scenario` (only `ok` so far) is bound only with `MOCKFAC_SCENARIOS=true`.
+  `POST /rpc` is the fake chain view: `eth_call` of USDC `authorizationState` and `eth_chainId` from the same record
+  (receipts and blocks come with the reconciler). `x402.CheckPayload`/`CheckRequirements` are exported for JSON
+  bodies. Compose now runs `mockfacilitator` on host port 19002 with scenarios enabled.
 - `internal/evm` and `internal/signer` (D-16, D-19, D-21): EIP-712 domain and EIP-3009 `TransferWithAuthorization`
   digest hand-rolled on go-ethereum `crypto` (golden vector: live Base Sepolia `DOMAIN_SEPARATOR` and the x402 spec
   signature recovering to its payer), signature recovery (v 27/28, low-s), a cached RPC `DomainReader`, pure

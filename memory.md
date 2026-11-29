@@ -2,6 +2,23 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — Mock facilitator
+
+- **`/_scenario` is guarded by not existing.** It is bound only when `MOCKFAC_SCENARIOS=true` (compose sets it).
+  A shared token was the alternative, but a token would have to be distributed to every fault test and the demo
+  runner; an env flag keeps deployed mocks (kind/EKS) unswitchable with no secret to manage. The docs used to say
+  `POST /_faults`; testing.md §5.1 already said `/_scenario {"name","count"}`, so the other docs now match it.
+- **Check and record in one critical section.** `/settle` re-runs the stateless checks, then tests and inserts
+  `(payer, nonce)` under one lock; a 50-goroutine test proves only one settle wins. `/verify` writes nothing
+  (SPEC §7.1). A rejected settle never records the nonce.
+- **The fake tx hash is `keccak256(payer ‖ nonce)`**, so tests can predict it and the M3 receipt lookup can be
+  served from the same record without a second map.
+- **JSON-RPC errors are HTTP 200** with an `error` object, as nodes do; go-ethereum's `rpc.Client` turns them into
+  errors. A call to anything but USDC `authorizationState` is an error, never a made-up `false`, so a reconciler bug
+  fails loudly. geth clients may send calldata as `input` instead of `data`; both are read.
+- The mock has no balances and no simulation step, so `insufficient_funds` cannot happen in mock mode until a
+  scenario scripts it.
+
 ## 2026-11-29 — EIP-712 / signer
 
 - **The x402 doc truncates the spec signature** (`0x2d6a7588...148b571c`). The full value is in
