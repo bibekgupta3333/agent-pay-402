@@ -53,9 +53,7 @@ func (f *Facilitator) Scenario() (Scenario, int) {
 // in a fault test fails loudly instead of running the happy path.
 func (h *handler) setScenario(c *gin.Context) {
 	var req ScenarioRequest
-	dec := jsonDecoder(c)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeJSON(c, &req, true); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body", "message": err.Error()})
 		return
 	}

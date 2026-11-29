@@ -2,6 +2,8 @@ package mockfac
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -90,13 +92,27 @@ func (h *handler) settle(c *gin.Context) {
 // decodeRequest reads a /verify or /settle body.
 func decodeRequest(c *gin.Context) (Request, error) {
 	var req Request
-	if err := jsonDecoder(c).Decode(&req); err != nil {
+	if err := decodeJSON(c, &req, false); err != nil {
 		return Request{}, err
 	}
 	return req, nil
 }
 
-// jsonDecoder reads the request body as JSON, bounded by MaxBodyBytes.
-func jsonDecoder(c *gin.Context) *json.Decoder {
-	return json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, MaxBodyBytes))
+// errTrailingData is returned by decodeJSON for a body with anything but whitespace after the JSON value.
+var errTrailingData = errors.New("unexpected data after the JSON body")
+
+// decodeJSON reads the request body as exactly one JSON value into v, bounded by MaxBodyBytes. strict also
+// refuses unknown keys.
+func decodeJSON(c *gin.Context, v any, strict bool) error {
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, MaxBodyBytes))
+	if strict {
+		dec.DisallowUnknownFields()
+	}
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errTrailingData
+	}
+	return nil
 }

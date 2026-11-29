@@ -83,6 +83,8 @@ func TestRPCRejects(t *testing.T) {
 	wrongTo := authStateCall(testPayTo, payer, nonce)
 	shortData := authStateCall(x402.USDCBaseSepolia, payer, nonce)
 	shortData["params"].([]any)[0].(map[string]any)["data"] = "0xe94a0102"
+	conflicting := authStateCall(x402.USDCBaseSepolia, payer, nonce)
+	conflicting["params"].([]any)[0].(map[string]any)["input"] = "0x70a08231" + strings.Repeat("00", 64)
 	balanceOf := authStateCall(x402.USDCBaseSepolia, payer, nonce)
 	balanceOf["params"].([]any)[0].(map[string]any)["data"] = "0x70a08231" + strings.Repeat("00", 64)
 	tests := []struct {
@@ -93,6 +95,9 @@ func TestRPCRejects(t *testing.T) {
 		{"not USDC", wrongTo, -32000},
 		{"short calldata", shortData, -32000},
 		{"other selector", balanceOf, -32000},
+		{"data and input differ", conflicting, -32602},
+		{"not json", []byte(`{"jsonrpc":`), -32700},
+		{"trailing data", []byte(`{"jsonrpc":"2.0","id":1,"method":"eth_chainId"} x`), -32700},
 		{"no params", map[string]any{"jsonrpc": "2.0", "id": 2, "method": "eth_call"}, -32602},
 		{"receipt not yet", map[string]any{"jsonrpc": "2.0", "id": 3, "method": "eth_getTransactionReceipt", "params": []any{"0x00"}}, -32601},
 		{"block not yet", map[string]any{"jsonrpc": "2.0", "id": 4, "method": "eth_getBlockByNumber", "params": []any{"latest", false}}, -32601},

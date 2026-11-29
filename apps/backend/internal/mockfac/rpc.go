@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 
 // JSON-RPC 2.0 error codes.
 const (
+	rpcParseError     = -32700
 	rpcInvalidRequest = -32600
 	rpcMethodNotFound = -32601
 	rpcInvalidParams  = -32602
@@ -87,9 +89,12 @@ type callArgs struct {
 // the JSON-RPC body. Batches are not supported.
 func (h *handler) rpc(c *gin.Context) {
 	var req rpcRequest
-	if err := jsonDecoder(c).Decode(&req); err != nil || req.JSONRPC != "2.0" || req.Method == "" {
-		c.JSON(http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("null"),
-			Error: &rpcError{Code: rpcInvalidRequest, Message: "invalid JSON-RPC 2.0 request (batches are not supported)"}})
+	if err := decodeJSON(c, &req, false); err != nil || req.JSONRPC != "2.0" || req.Method == "" {
+		e := &rpcError{Code: rpcInvalidRequest, Message: "invalid JSON-RPC 2.0 request (batches are not supported)"}
+		if isParseError(err) {
+			e = &rpcError{Code: rpcParseError, Message: "parse error: " + err.Error()}
+		}
+		c.JSON(http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: e})
 		return
 	}
 	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
@@ -103,6 +108,14 @@ func (h *handler) rpc(c *gin.Context) {
 		resp.Result = result
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+// isParseError reports whether the body was not one JSON value at all (-32700), as opposed to valid JSON of
+// the wrong shape, such as a batch array (-32600).
+func isParseError(err error) bool {
+	var syn *json.SyntaxError
+	return errors.As(err, &syn) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, errTrailingData)
 }
 
 func (h *handler) dispatch(req rpcRequest) (any, *rpcError) {
@@ -133,8 +146,12 @@ func (h *handler) ethCall(params []json.RawMessage) (any, *rpcError) {
 		return nil, &rpcError{Code: rpcExecution, Message: fmt.Sprintf("execution reverted: the mock only serves USDC %s", evm.BaseSepoliaUSDC)}
 	}
 	data := args.Input
-	if len(data) == 0 {
+	switch {
+	case len(data) == 0:
 		data = args.Data
+	case len(args.Data) > 0 && !bytes.Equal(args.Data, args.Input):
+		// geth refuses this too: which calldata would the node run?
+		return nil, &rpcError{Code: rpcInvalidParams, Message: "eth_call: both data and input set with different values"}
 	}
 	payer, nonce, err := DecodeAuthorizationStateCall(data)
 	if err != nil {

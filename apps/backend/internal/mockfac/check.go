@@ -168,6 +168,8 @@ func reasonFor(err error, def string) string {
 		return ReasonValueMismatch
 	case errors.Is(err, x402.ErrNotYetValid):
 		return ReasonValidAfter
+	// ErrWindowTooLong is a validBefore further out than maxTimeoutSeconds (+ skew) allows: still a
+	// validBefore problem, and the reference has no separate code for it.
 	case errors.Is(err, x402.ErrExpired), errors.Is(err, x402.ErrWindowTooLong):
 		return ReasonValidBefore
 	}

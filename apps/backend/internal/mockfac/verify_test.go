@@ -132,7 +132,9 @@ func TestVerifyRejects(t *testing.T) {
 
 func TestVerifyMalformedBodyIs400(t *testing.T) {
 	r, _, _ := newTestRouter(t)
-	for _, body := range [][]byte{[]byte("{"), []byte(`{"paymentPayload":{"payload":{"authorization":{"value":"1.5"}}}}`)} {
+	for _, body := range [][]byte{[]byte("{"), []byte(`{"paymentPayload":{"payload":{"authorization":{"value":"1.5"}}}}`),
+		[]byte(`{"x402Version":2}{"x402Version":2}`),
+	} {
 		var got mockfac.VerifyResponse
 		if code := do(t, r, http.MethodPost, "/verify", body, &got); code != http.StatusBadRequest {
 			t.Fatalf("%s: status %d, want 400", body, code)

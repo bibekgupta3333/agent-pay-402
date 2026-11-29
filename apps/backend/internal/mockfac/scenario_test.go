@@ -24,6 +24,7 @@ func TestScenarioEndpointValidates(t *testing.T) {
 		{"negative count", []byte(`{"name":"ok","count":-1}`), http.StatusBadRequest},
 		{"unknown key", []byte(`{"name":"ok","scenario":"ok"}`), http.StatusBadRequest},
 		{"not json", []byte(`ok`), http.StatusBadRequest},
+		{"trailing data", []byte(`{"name":"ok"} {"name":"ok"}`), http.StatusBadRequest},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
