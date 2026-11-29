@@ -64,7 +64,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 ## 0. M0 — Repo setup, tooling, skeleton, local stack
 
 - [ ] **0.1 Repository skeleton**
-  - [ ] 0.1.1 Monorepo skeleton per D-52: `apps/{backend,agent,web}`, `infra/`, `test/`, `docs/`; `go mod init github.com/bibekgupta3333/agentpay` in `apps/backend` and `…/agentpay/test` in `test/`, joined by a root `go.work` (Go 1.26, D-39); root `Makefile` delegates to each app → `go build ./...` passes in both modules; `make help` lists app and infra targets
+  - [ ] 0.1.1 Monorepo skeleton per D-52: `apps/{backend,agent,web}`, `infra/`, `test/`, `docs/`; `go mod init github.com/bibekgupta3333/agent-pay-402/apps/backend` in `apps/backend` and `…/agent-pay-402/test` in `test/`, joined by a root `go.work` (Go 1.26, D-39); root `Makefile` delegates to each app → `go build ./...` passes in both modules; `make help` lists app and infra targets
   - [ ] 0.1.2 Directory layout from design-decisions.md (a `doc.go` per package) and stub mains for `agentpayd`, `demo-merchant`, `mockfacilitator` with version stamped via `-ldflags` → `go vet ./...` passes, `agentpayd --version` prints version and git SHA
   - [ ] 0.1.3 README (pitch, testnet-only warning per D-06, doc links), CONTRIBUTING.md (Conventional Commits, author per D-40, WBS ticking rule), `.gitignore`, `.editorconfig`, PR template with a "WBS items ticked" checklist → render on GitHub
   - [ ] 0.1.4 `CHANGELOG.md` (Keep a Changelog, `Unreleased`) and `memory.md` (decisions, gotchas, how-tos) → files exist with headings
@@ -108,7 +108,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 1.4.3 Gateway: request without `PAYMENT-SIGNATURE` → `402` with `PAYMENT-REQUIRED` built from the catalog → `TestGateway402Golden`
   - [ ] 1.4.4 Gateway paid path in D-05 order: decode → `verify` → forward → `settle` only on upstream 2xx → `PAYMENT-RESPONSE` → `TestGatewaySettlesAfterUpstream`, `TestGatewayNoSettleOnUpstreamFailure`
 - [ ] **1.5 Buyer side: agents and minimal purchase path**
-  - [ ] 1.5.1 `internal/httpapi` skeleton: `net/http` routing, bearer auth (agent key) and admin-token middleware (D-20), problem+json errors (D-33), slog JSON with request ID, `/livez`, `/readyz` (Postgres ping + migrations applied), `/metrics` (D-34) → handler tests incl. `TestProblemJSONShape`, `TestReadyzFailsWithoutDB`
+  - [ ] 1.5.1 `internal/httpapi` skeleton: Gin router, bearer auth (agent key) and admin-token middleware (D-20), problem+json errors (D-33), slog JSON with request ID, `/livez`, `/readyz` (Postgres ping + migrations applied), `/metrics` (D-34) → handler tests incl. `TestProblemJSONShape`, `TestReadyzFailsWithoutDB`
   - [ ] 1.5.2 `agents`, `api_keys` (SHA-256), `wallets` (address, encrypted key) migrations; `POST /v1/admin/agents` creates agent + EOA and returns the key once (D-20, D-21) → `TestCreateAgentShowsKeyOnce` (integration)
   - [ ] 1.5.3 Minimal `POST /v1/purchases {service_id}`: call gateway → 402 → match → sign → retry with `PAYMENT-SIGNATURE` → return upstream body and settlement; payment row written at the end (no ledger or state machine yet, that is M2) → `TestMinimalPurchaseMock` (integration, mockfacilitator)
   - [ ] 1.5.4 Compose adds `agentpayd all`, `demo-merchant`, `mockfacilitator`; `FACILITATOR=mock|public` switch (D-36) → `make up`, then one `curl` purchase returns 200 with a `PAYMENT-RESPONSE`

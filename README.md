@@ -50,7 +50,7 @@ enforcement, verification and accounting; the agent only does research.
 
 ## Tech stack
 
-Go 1.26 (stdlib `net/http`, `pgx`, `go-ethereum` crypto) · Python 3.12 agent · Next.js + TypeScript dashboard (own
+Go 1.26 (Gin, `pgx`, `go-ethereum` crypto) · Python 3.12 agent · Next.js + TypeScript dashboard (own
 components) · PostgreSQL 16 · Redis 7 · NATS JetStream · x402 V2 · USDC on Base Sepolia · Docker Compose · Helm
 (platform + app charts, OCI store on GHCR) · Argo CD (GitOps) · Terraform → AWS EKS (1 × t4g.medium Spot) · GitHub Actions.
 
