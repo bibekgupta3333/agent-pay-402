@@ -89,6 +89,19 @@ func CheckPayload(p PaymentPayload, expectedAsset string) error {
 	return checkPayload(p, expectedAsset)
 }
 
+// ParseSettlement parses a facilitator /settle response body (plain JSON, not base64) with the
+// checks of DecodeSettlement, so a body the gateway will echo in PAYMENT-RESPONSE is valid there.
+func ParseSettlement(body []byte) (SettlementResponse, error) {
+	var s SettlementResponse
+	if err := DecodeJSON(body, &s); err != nil {
+		return SettlementResponse{}, err
+	}
+	if err := checkSettlement(s); err != nil {
+		return SettlementResponse{}, fmt.Errorf("parse settlement: %w", err)
+	}
+	return s, nil
+}
+
 // encode is JSON, then standard base64 with padding, as the reference implementation does
 // (x402-protocol.md §2).
 func encode(v any) (string, error) {
@@ -120,6 +133,13 @@ func decode(header string, v any) error {
 	if err != nil {
 		return fmt.Errorf("%w: base64: %v", ErrMalformed, err)
 	}
+	return DecodeJSON(raw, v)
+}
+
+// DecodeJSON parses one JSON document into v (a pointer) with the rules the header decoders use:
+// repeated keys, keys that differ from a declared field only by case, and trailing data are
+// ErrMalformed. Facilitator response bodies go through it too (internal/facilitator).
+func DecodeJSON(raw []byte, v any) error {
 	// Reject repeated and case-variant keys before encoding/json resolves them its own way.
 	if err := checkKeys(raw, reflect.TypeOf(v).Elem()); err != nil {
 		return err
