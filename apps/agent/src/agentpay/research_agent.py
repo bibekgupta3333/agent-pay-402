@@ -35,6 +35,10 @@ FAILED = "FAILED"  # 502 upstream_failed / payment_failed; the reservation was r
 SKIPPED = "SKIPPED"  # never sent (not in the catalog)
 ERROR = "ERROR"  # anything else, including retries running out; the key is kept for a later retry
 
+# Answers where the server stored nothing, so a retry with the same key is safe even before the server honours
+# Idempotency-Key: 429 is returned before idempotency runs, 409 request_in_progress means the first request
+# still runs, and 503 not_ready means the request was never accepted.
+NOTHING_STORED_CODES = frozenset({"rate_limited", "request_in_progress", "not_ready"})
 _DENIAL_CODES = frozenset({"insufficient_budget", "policy_denied", "price_exceeds_max"})
 _FAILURE_CODES = frozenset({"upstream_failed", "payment_failed"})
 
@@ -105,6 +109,19 @@ def retry_delay(err: AgentPayError, attempt: int) -> float:
     return min(0.25 * 2 ** (attempt - 1), MAX_RETRY_DELAY)
 
 
+def should_retry(err: AgentPayError, *, retry_unknown: bool) -> bool:
+    """The agent's retry policy, narrower than the library's ``retryable`` flag.
+
+    Always retried: answers where nothing was stored (``NOTHING_STORED_CODES``). A lost response
+    (``TransportFailure``) or a 500 ``internal`` may have created a payment; retrying it is safe only once the
+    server stores idempotency keys and replays the first payment (D-15). Until then the agent leaves it alone
+    unless ``retry_unknown`` is set. TODO: default ``retry_unknown`` to True once the idempotency store lands.
+    """
+    if not err.retryable:
+        return False
+    return err.code in NOTHING_STORED_CODES or retry_unknown
+
+
 def outcome_of(err: AgentPayError) -> tuple[str, str]:
     """Map a final error to ``(status, reason)``. Switches on ``code`` only (api-design §1.7)."""
     code = err.code or type(err).__name__
@@ -138,7 +155,7 @@ def format_report(report: Report) -> str:
 
 
 class ResearchAgent:
-    """Buys every planned item cheapest first, retrying only ``retryable`` errors with the same key, reports
+    """Buys every planned item cheapest first, retrying per :func:`should_retry` with the same key, reports
     each server answer (settled, denied, failed) and writes the report to ``out``."""
 
     def __init__(
@@ -150,6 +167,7 @@ class ResearchAgent:
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
         sleep: Callable[[float], None] = time.sleep,
         new_key: Callable[[], str] = lambda: str(uuid.uuid4()),
+        retry_unknown: bool = False,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
@@ -159,6 +177,7 @@ class ResearchAgent:
         self._max_attempts = max_attempts
         self._sleep = sleep
         self._new_key = new_key
+        self._retry_unknown = retry_unknown
 
     def run(self, ticker: str) -> Report:
         catalog = self._client.list_services()
@@ -188,11 +207,12 @@ class ResearchAgent:
                 # max_amount = catalog price: a seller quoting more is refused, not paid (price_exceeds_max).
                 purchase = self._client.purchase(service.id, request, key, max_amount=service.price)
             except AgentPayError as err:
-                if err.retryable and attempt < self._max_attempts:
+                retry = should_retry(err, retry_unknown=self._retry_unknown)
+                if retry and attempt < self._max_attempts:
                     self._sleep(retry_delay(err, attempt))
                     continue
                 status, reason = outcome_of(err)
-                if err.retryable:
+                if retry:
                     reason = f"{reason}, gave up after {attempt} attempts"
                 item = ItemResult(kind, status, service.price, 0, reason, attempt, key, err.payment_id)
                 return item, None
@@ -230,6 +250,12 @@ def _parse_args(argv: Sequence[str] | None, env: Mapping[str, str]) -> argparse.
         help="comma-separated gateway paths to buy; a short name means /paid/<name> "
         f"(default: {','.join(DEFAULT_KINDS)})",
     )
+    parser.add_argument(
+        "--retry-unknown",
+        action="store_true",
+        help="also retry lost responses and 500 internal with the same key (off: safe only once the server "
+        "stores idempotency keys)",
+    )
     return parser.parse_args(argv)
 
 
@@ -257,7 +283,8 @@ def main(
         return 2
     try:
         with AgentPayClient(args.base_url, api_key, transport=transport) as client:
-            agent = ResearchAgent(client, ServicePlanner(kinds), out, sleep=sleep)
+            planner = ServicePlanner(kinds)
+            agent = ResearchAgent(client, planner, out, sleep=sleep, retry_unknown=args.retry_unknown)
             report = agent.run(args.ticker)
     except (AgentPayError, ValueError) as failure:
         # Messages carry the server's code and detail, never the key (D-20).

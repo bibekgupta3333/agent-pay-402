@@ -42,18 +42,23 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   column with no CHECK) to prove it.
 - **The compose project is shared by every worktree.** Another session's `make down V=1` took the stack away
   mid-run; if integration tests suddenly get "connection refused", run `make up` again.
-## 2026-11-29 — Research agent: planning vs policy, retryable transport errors
+## 2026-11-29 — Research agent: the server decides, retry only what was not stored
 
-- **The planner cannot see the per-purchase max.** `GET /v1/budget` exposes `available` but not the policy, so
-  `choose_services` only respects the budget; `per_tx_max` is the server's call (D-22) and comes back as a final
-  `policy_denied`. A side effect: with $1.00 and the demo order, the premium report ($0.80) does not fit after the
-  $0.22 trio, so the planner skips it as `over_budget` before the server can refuse it. The tests use a $2.00 budget
-  to exercise the server denial.
-- **Services are matched by the last `gateway_url` segment** (`market-data`, `news`, `sentiment`). The catalog has
-  no slug field; the gateway path is fixed by the seed migration, while names and prices may change.
-- **`TransportFailure.retryable` is True** so the agent can follow one rule ("retry only `retryable`, same key").
-  A lost response is exactly the case D-15 exists for: the same key replays the first payment instead of paying
-  twice. `ProtocolError` stays non-retryable.
+- **The planner does not judge budget or policy.** A first version skipped items that did not fit the remaining
+  budget and stopped after `insufficient_budget`. With $1.00 that skipped the $0.80 premium report as
+  `over_budget`, hiding the server's `DENIED per_tx_max` that the demo exists to show (D-22, D-51). Now the planner
+  only resolves keys, de-duplicates, reports `not_in_catalog` and orders cheapest first; every item is sent and each
+  server answer (D-12 reservation, policy) is reported.
+- **Services match on the full gateway path** (`/paid/news`, from `urlsplit(gateway_url).path`). The catalog has
+  no slug field; the path is fixed by the seed migration, names and prices may change. `--services news` means
+  `/paid/news`.
+- **Retry policy vs `retryable`.** `TransportFailure.retryable` is True in the library (semantically the same key is
+  the way to ask again, D-15). But the server will only honour `Idempotency-Key` once the idempotency store lands
+  (M2); until then a retry after a lost response or a 500 `internal` could be a second payment. So the agent by
+  default retries only answers where nothing was stored (`rate_limited`, `request_in_progress`, `not_ready`);
+  `--retry-unknown` opts into the rest. Turn it on by default once the server stores keys.
+- **A transport give-up is "outcome unknown", not a failure** (D-17): it is reported with its key and counted under
+  Pending, never as charged 0.
 
 ## 2026-11-29 — Python client: idempotency keys on errors, bool-is-int
 

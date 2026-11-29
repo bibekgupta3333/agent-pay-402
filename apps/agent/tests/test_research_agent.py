@@ -9,7 +9,16 @@ from typing import Any
 import httpx
 import pytest
 
-from agentpay import AgentPayClient
+from agentpay import (
+    AgentPayClient,
+    AgentPayError,
+    ApiError,
+    PolicyDenied,
+    ProtocolError,
+    RateLimited,
+    RequestInProgress,
+    TransportFailure,
+)
 from agentpay.planning import ServicePlanner
 from agentpay.research_agent import (
     DENIED,
@@ -24,6 +33,7 @@ from agentpay.research_agent import (
     format_report,
     main,
     retry_delay,
+    should_retry,
 )
 from catalog import CATALOG_JSON
 
@@ -148,12 +158,18 @@ class Sleeps:
 
 
 def run(
-    client: AgentPayClient, kinds: tuple[str, ...] | None = None, max_attempts: int = 4
+    client: AgentPayClient,
+    kinds: tuple[str, ...] | None = None,
+    max_attempts: int = 4,
+    *,
+    retry_unknown: bool = False,
 ) -> tuple[Report, str, Sleeps]:
     out = io.StringIO()
     sleeps = Sleeps()
     planner = ServicePlanner(kinds) if kinds else ServicePlanner()
-    report = ResearchAgent(client, planner, out, sleep=sleeps, max_attempts=max_attempts).run("ETH")
+    report = ResearchAgent(
+        client, planner, out, sleep=sleeps, max_attempts=max_attempts, retry_unknown=retry_unknown
+    ).run("ETH")
     return report, out.getvalue(), sleeps
 
 
@@ -205,10 +221,9 @@ def test_each_item_has_its_own_key_ticker_and_max_amount(api: FakeAgentApi, clie
         (httpx.Response(429, json=problem(429, "rate_limited"), headers={"Retry-After": "2"}), 2.0),
         (httpx.Response(503, json=problem(503, "not_ready")), 0.25),
         (httpx.Response(409, json=problem(409, "request_in_progress"), headers={"Retry-After": "1"}), 1.0),
-        (httpx.Response(500, json=problem(500, "internal")), 0.25),
     ],
 )
-def test_retryable_error_is_retried_with_the_same_key(
+def test_nothing_stored_answer_is_retried_with_the_same_key(
     api: FakeAgentApi, client: AgentPayClient, first: httpx.Response, expected_sleep: float
 ) -> None:
     api.faults["news"] = lambda _req, attempt: first if attempt == 1 else None
@@ -225,20 +240,45 @@ def test_retryable_error_is_retried_with_the_same_key(
     assert report.spent == 220_000
 
 
-def test_transport_failure_is_retried_with_the_same_key(api: FakeAgentApi, client: AgentPayClient) -> None:
-    def drop_first(req: httpx.Request, attempt: int) -> httpx.Response | None:
-        if attempt == 1:
-            raise httpx.ReadTimeout("lost", request=req)
-        return None
+def drop_first(req: httpx.Request, attempt: int) -> httpx.Response | None:
+    if attempt == 1:
+        raise httpx.ReadTimeout("lost", request=req)
+    return None
 
-    api.faults["market-data"] = drop_first
 
-    report, _, _ = run(client)
+def internal_first(_req: httpx.Request, attempt: int) -> httpx.Response | None:
+    return httpx.Response(500, json=problem(500, "internal")) if attempt == 1 else None
 
-    keys = {r.headers["Idempotency-Key"] for r in api.attempts("market-data")}
-    assert len(api.attempts("market-data")) == 2
-    assert len(keys) == 1
+
+@pytest.mark.parametrize("fault", [drop_first, internal_first], ids=["transport", "internal"])
+def test_unknown_outcome_is_not_retried_by_default(
+    api: FakeAgentApi, client: AgentPayClient, fault: Fault
+) -> None:
+    # The server does not store Idempotency-Key yet (M2): a retry could become a second payment.
+    api.faults["market-data"] = fault
+
+    report, _, sleeps = run(client)
+
+    assert len(api.attempts("market-data")) == 1
+    assert by_kind(report)["market-data"].status != SETTLED
+    assert sleeps.calls == []
+    assert not report.ok
+
+
+@pytest.mark.parametrize("fault", [drop_first, internal_first], ids=["transport", "internal"])
+def test_retry_unknown_retries_with_the_same_key(
+    api: FakeAgentApi, client: AgentPayClient, fault: Fault
+) -> None:
+    api.faults["market-data"] = fault
+
+    report, _, sleeps = run(client, retry_unknown=True)
+
+    attempts = api.attempts("market-data")
+    assert len(attempts) == 2
+    assert len({r.headers["Idempotency-Key"] for r in attempts}) == 1
+    assert attempts[0].content == attempts[1].content
     assert by_kind(report)["market-data"].status == SETTLED
+    assert sleeps.calls == [0.25]
 
 
 def test_retries_are_bounded_and_keep_the_key(api: FakeAgentApi, client: AgentPayClient) -> None:
@@ -390,12 +430,29 @@ def test_report_formats_money_with_integer_helpers() -> None:
 
 
 def test_retry_delay_caps_retry_after() -> None:
-    from agentpay import RateLimited
-
     assert retry_delay(RateLimited("x", retry_after=3600), 1) == 30.0
     assert retry_delay(RateLimited("x"), 1) == 0.25
     assert retry_delay(RateLimited("x"), 3) == 1.0
     assert retry_delay(RateLimited("x"), 20) == 30.0
+
+
+@pytest.mark.parametrize(
+    ("err", "retry_unknown", "expected"),
+    [
+        (RateLimited("x", code="rate_limited"), False, True),
+        (RequestInProgress("x", code="request_in_progress"), False, True),
+        (ApiError("x", code="not_ready"), False, True),
+        (ApiError("x", code="internal"), False, False),
+        (ApiError("x", code="internal"), True, True),
+        (TransportFailure("x"), False, False),
+        (TransportFailure("x"), True, True),
+        (ProtocolError("x"), True, False),
+        (ApiError("x", code="insufficient_budget"), True, False),
+        (PolicyDenied("x", code="policy_denied"), True, False),
+    ],
+)
+def test_should_retry(err: AgentPayError, retry_unknown: bool, expected: bool) -> None:
+    assert should_retry(err, retry_unknown=retry_unknown) is expected
 
 
 def test_max_attempts_must_be_positive(client: AgentPayClient) -> None:
@@ -421,6 +478,19 @@ def test_cli_runs_the_default_trio(api: FakeAgentApi) -> None:
     assert err == ""
     assert all(r.url.host == "localhost" and r.url.port == 18080 for r in api.requests)
     assert all(r.headers["Authorization"] == f"Bearer {API_KEY}" for r in api.requests)
+
+
+def test_cli_retry_unknown_flag(api: FakeAgentApi) -> None:
+    api.faults["news"] = drop_first
+    env = {"AGENTPAY_API_KEY": API_KEY}
+
+    assert cli(api, ["--base-url", BASE_URL], env)[0] == 1
+    assert len(api.attempts("news")) == 1
+
+    retried = FakeAgentApi()
+    retried.faults["news"] = drop_first
+    assert cli(retried, ["--base-url", BASE_URL, "--retry-unknown"], env)[0] == 0
+    assert len(retried.attempts("news")) == 2
 
 
 def test_cli_base_url_and_services(api: FakeAgentApi) -> None:
