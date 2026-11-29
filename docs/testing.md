@@ -90,7 +90,7 @@ Table-driven, no I/O, no clock, no goroutines unless the unit is about concurren
 
 | Package | What is tested | Tests |
 |---|---|---|
-| `internal/money` (D-08) | Add/Sub overflow, compare, parse/format round trip, >6 decimals rejected, JSON as decimal string | `TestAmountArithmetic`, `TestParseFormatRoundTrip`, `TestAmountJSONIsString`, `FuzzParse` |
+| `internal/money` (D-08) | Add/Sub overflow, compare, parse/format round trip, >6 decimals rejected, JSON as a string of atomic units (`"50000"`) | `TestAmountArithmetic`, `TestParseFormatRoundTrip`, `TestJSONMarshal`, `TestJSONRoundTrip`, `TestJSONUnmarshalRejects`, `FuzzParse`, `FuzzUnmarshalJSON` |
 | `internal/x402` (D-03) | Encode/decode of the three headers against **golden files** in `internal/x402/testdata/` (`payment_required.golden`, `payment_signature.golden`, `payment_response.golden`); strict rejection of wrong version, scheme, network; `Match` mismatches | `TestCodecGolden` (`-update` flag regenerates goldens, reviewed in the diff), `TestDecodeRejects`, `TestMatch`, `FuzzDecodePaymentSignature` |
 | `internal/evm` (D-16) | EIP-712 domain and `TransferWithAuthorization` hash against a vector from an independent implementation; signature recovers to the signer; authorization builder | `TestTypedDataHashVector`, `TestSignatureRecoversToSigner`, `TestBuildAuthorization` |
 | `internal/signer` (D-21) | AES-GCM round trip, wrong master key fails, no key material in logs | `TestEncryptedSignerRoundTrip`, `TestWrongMasterKeyFails`, `TestSignerNeverLogsKey` |
@@ -98,7 +98,11 @@ Table-driven, no I/O, no clock, no goroutines unless the unit is about concurren
 | `internal/policy` (D-22) | The two rules plus agent status, each alone with boundaries (`= limit` allowed, `limit + 1 unit` denied, paused agent); evaluation order (first failure wins); reason codes | `TestRuleStatus`, `TestRulePerPurchaseMax`, `TestRuleDailyLimit`, `TestEvaluateOrder` |
 | `internal/ledger` builders (D-09, D-10) | `Fund`, `Reserve`, `Settle`, `Release` produce postings that **sum to zero** and hit exactly the D-10 accounts | `TestBuildersSumToZero`, `TestBuilderAccounts` |
 | `internal/ratelimit` (D-42) | Limiter middleware with the in-memory fake: `429 rate_limited` + `Retry-After`; a failing client allows the request and bumps the fail-open counter | `TestRateLimited429NoPaymentRow`, `TestLimiterFailsOpen` |
-| `cmd/agentpayd` modes (D-01) | `api|gateway|worker|all|migrate` dispatch; unknown mode exits 2 | `TestModeDispatch` |
+| `internal/config` (D-06, D-48) | Defaults and overrides; required vars; mainnet and bad values refused, all errors reported together; secrets and URL passwords never printed (`fmt`, `slog`) | `TestConfigDefaults`, `TestConfigOverrides`, `TestConfigRejectsMainnet`, `TestConfigRequiresMasterKey`, `TestConfigRequiresDatabaseURLAndAdminToken`, `TestConfigRejectsBadValues`, `TestConfigReportsParseAndValidateErrorsTogether`, `TestConfigNeverPrintsSecrets`, `TestRedactURL`, `TestRedactURLHidesWholeUserinfo` |
+| `internal/clock` (D-32) | `Fake` set/advance (also concurrently); `System` returns UTC | `TestFakeSetAndAdvance`, `TestFakeConcurrentAdvance`, `TestSystemIsUTC` |
+| `internal/store` (D-29, D-44) | Migration names, ordering, gaps and duplicates; an edited or out-of-order applied migration refused; embedded files parse; connect timeout capped and a black-holed host fails fast | `TestParseName`, `TestLoadMigrationsSortsAndIgnoresNonSQL`, `TestLoadMigrationsRejectsDuplicatesAndBadNames`, `TestLoadMigrationsRejectsGaps`, `TestVerifyAppliedDetectsEdit`, `TestVerifyAppliedRefusesOutOfOrder`, `TestEmbeddedMigrationsParse`, `TestPoolConfigCapsConnectTimeout`, `TestNewPoolFailsFastOnBlackholedHost` |
+| `internal/httpapi` (D-29, D-33) | `/livez`; `/readyz` 503 while draining or while the check fails, generic body; request ID echoed or generated, invalid IDs replaced; a panic becomes a logged problem+json 500; missing deps panic | `TestLivez`, `TestReadyz`, `TestReadyzRunsCheck`, `TestRequestIDEcho`, `TestValidRequestID`, `TestRecoveryReturnsProblemAndLogs`, `TestNewRouterPanicsOnMissingDeps` |
+| `internal/app` modes (D-01, D-44, D-49) | `api|gateway|worker|all|migrate` argument parsing and dispatch (an unknown mode is `ErrUsage`; `main` exits 2); `/readyz` goes 503 before the HTTP drain; not ready while the schema is behind | `TestModeDispatch`, `TestRunUnknownMode`, `TestAllGracefulShutdown`, `TestReadinessFailsFirst`, `TestSchemaBehindNotReady`, `TestSchemaReady` |
 | `internal/reconcile` (D-18) | Decision function over (used?, `validBefore`, now): settle / fail+release / wait | `TestReconcileBranches` |
 | `internal/gateway` (D-05) | Order of calls with fake facilitator and fake upstream: no settle on upstream failure | `TestGatewaySettlesAfterUpstream`, `TestGatewayNoSettleOnUpstreamFailure`, `TestGateway402Golden` |
 | `internal/payment` orchestrator (D-14) | With recording fakes for store, signer and seller: the state commit happens **before** each side effect | `TestCommitBeforeSideEffect`, `TestRetryReusesAuthorization` |
@@ -114,9 +118,11 @@ under `testdata/fuzz/<Target>/`.
 ### 4.1 Integration (real Postgres)
 
 - Build tag `integration`. `make test-integration` runs `go test -tags integration ./...` against the compose Postgres,
-  Redis and NATS (`make up`); CI uses `postgres:16`, `redis:7` and `nats` (JetStream enabled) service containers.
-- Each test gets a fresh schema: the harness creates `test_<random>` schema, runs the migration runner into it, and
-  drops it afterwards, so tests can run in parallel and never see each other's rows.
+  Redis and NATS (`make up`); CI uses `postgres:16` and `redis:7` service containers plus `nats:2.15.3-alpine -js -m 8222`
+  started with `docker run` (service containers can't take command args), on the same host ports as compose
+  (15432, 16379, 14222, 18222).
+- Each test gets a fresh database: the harness creates `store_test_<hex>`, runs the migration runner into it, and
+  drops it afterwards (`DROP DATABASE … WITH (FORCE)`), so tests can run in parallel and never see each other's rows.
 - Covered: migrations (`TestMigrateFresh`, `TestMigrateIdempotent`, `TestMigrateRefusesEditedFile`), `WithTx`,
   append-only postings (`TestPostingsAreAppendOnly`), the deferred zero-sum trigger
   (`TestUnbalancedEntryFailsAtCommit`), budgets (`TestTopUpUpdatesCounterAndLedger`, `TestReserveInsufficientBudget`,
@@ -125,8 +131,8 @@ under `testdata/fuzz/<Target>/`.
   `TestMissingIdempotencyKey400`), policy (`TestPolicyDeniedWritesNoLedger`, `TestPausedAgentDenied`), outbox
   (`TestOutboxSameTransaction`), the HTTP API (`TestCreateAgentShowsKeyOnce`, `TestStatsOverview`,
   `TestPaymentsCursorPagination`), and the end-to-end purchase with `mockfacilitator` and `demo-merchant` started
-  in-process (`TestMinimalPurchaseMock`, `TestSettledPurchaseLedger`), and the mode skeleton
-  (`TestReadyzFailsWithoutDB`).
+  in-process (`TestMinimalPurchaseMock`, `TestSettledPurchaseLedger`). The M0 suite is `TestWithTxCommitsAndRollsBack`
+  and the migration tests above; the mode skeleton's readiness is unit-tested with a fake schema check (§3).
 - Every integration test package ends with an audit check (`audit.MustBeClean(t, db)`), the same queries as §6.
 
 ### 4.2 Integration (real Redis and NATS)
@@ -400,26 +406,35 @@ The demo never runs on testnet: the real Base Sepolia payment is shown separatel
 
 ## 12. Make targets and CI matrix
 
+Targets marked *(added in M<n>)* are planned and not in the Makefile yet; `make help` lists what exists.
+
 | Make target | Runs |
 |---|---|
-| `make fmt` / `fmt-check` | `gofmt`/`goimports` write / check |
-| `make lint` | `golangci-lint run` (incl. the forbidigo `time.Now` rule) |
-| `make test` | `go test ./...` (unit + fuzz seed corpora) |
+| `make help` | List targets |
+| `make fmt` / `fmt-check` | `golangci-lint fmt` (gofmt + goimports formatters) write / `--diff` check, in both Go modules |
+| `make vet` | `go vet ./...` |
+| `make lint` | `golangci-lint run` (incl. the forbidigo `time.Now` rule); golangci-lint is pinned by the `tool` directive in `apps/backend/go.mod` |
+| `make test` | `go test ./...` in `apps/backend` and `test` (unit + fuzz seed corpora) |
 | `make race` | `go test -race ./...` |
-| `make test-integration` | `go test -tags integration ./...` against compose Postgres, Redis and NATS |
-| `make outage` | `go test -tags integration -p 1 ./test/outage/...` (§5.3) |
-| `make faults` | `go test -tags integration,failpoint -p 1 ./test/faults/...` |
-| `make helm-check` | `helm lint` + `helm template \| kubeconform` for both charts and each values file + render-check script (§5.4) + `kubeconform` and the gitops check on `infra/gitops/` (§5.6) |
-| `make kind-up` / `kind-down` | Create kind, load images, install both charts with plain Helm, run `TestKindSmoke` / delete the cluster |
-| `make kind-argocd` | Create kind, install Argo CD (same pinned chart and minimal values as Terraform), `make k8s-secrets`, apply the kind root Application (`REVISION=` to track a rehearsal branch), run `TestArgoWaveOrder` and `TestArgoDriftSelfHeal` (§5.6) |
-| `make k8s-secrets` | Create `agentpay-secrets` from `.env` on kind (D-48; on EKS Terraform creates it from SSM) |
-| `make eks-up` / `eks-down` | `terraform apply` in `infra/terraform/eks` (cluster, Argo CD, root Application) / the verified teardown order: delete the root Application with cascade, delete leftover PVCs and wait for their EBS volumes, then `terraform destroy` (manual, costs money while up) |
-| `make audit` | `agentpayd audit` (INV-1..INV-6) |
-| `make demo` | Reset and run the four demo scenarios against a running stack; non-zero exit on any failed check (§10) |
-| `make testnet-smoke` | §11 (manual) |
-| `make all` | `fmt-check lint test build` |
+| `make test-integration` | `go test -tags integration -count=1 ./...` against compose Postgres, Redis and NATS (`make up` first) |
+| `make build` | `agentpayd`, `demo-merchant`, `mockfacilitator` into `bin/`, version and commit stamped via `-ldflags` |
+| `make up` / `down` | `docker compose up -d --wait` (Postgres, Redis, NATS) / `docker compose down` (`V=1` also deletes volumes) |
+| `make migrate` | `go run ./cmd/agentpayd migrate` against the compose Postgres |
+| `make clean` | Remove `bin/` |
+| `make outage` | `go test -tags integration -p 1 ./test/outage/...` (§5.3) *(added in M3)* |
+| `make faults` | `go test -tags integration,failpoint -p 1 ./test/faults/...` *(added in M3, WBS 3.3)* |
+| `make helm-check` | `helm lint` + `helm template \| kubeconform` for both charts and each values file + render-check script (§5.4) + `kubeconform` and the gitops check on `infra/gitops/` (§5.6) *(added in M6)* |
+| `make kind-up` / `kind-down` | Create kind, load images, install both charts with plain Helm, run `TestKindSmoke` / delete the cluster *(added in M6)* |
+| `make kind-argocd` | Create kind, install Argo CD (same pinned chart and minimal values as Terraform), `make k8s-secrets`, apply the kind root Application (`REVISION=` to track a rehearsal branch), run `TestArgoWaveOrder` and `TestArgoDriftSelfHeal` (§5.6) *(added in M6)* |
+| `make k8s-secrets` | Create `agentpay-secrets` from `.env` on kind (D-48; on EKS Terraform creates it from SSM) *(added in M6)* |
+| `make eks-up` / `eks-down` | `terraform apply` in `infra/terraform/eks` (cluster, Argo CD, root Application) / the verified teardown order: delete the root Application with cascade, delete leftover PVCs and wait for their EBS volumes, then `terraform destroy` (manual, costs money while up) *(added in M6)* |
+| `make audit` | `agentpayd audit` (INV-1..INV-6); today a stub that prints "not yet implemented" *(real in M2)* |
+| `make demo` | Reset and run the four demo scenarios against a running stack; non-zero exit on any failed check (§10) *(added in M5)* |
+| `make testnet-smoke` | §11 (manual) *(added in M1)* |
+| `make all` | `fmt-check vet lint test build` |
 
-Three workflows (D-37). `pr.yml` must stay fast (target under 15 minutes); anything slow or stateful runs nightly; the
+Three workflows (D-37); only `pr.yml` exists today, and its Go job runs `fmt-check`, `vet`, `lint`, `test`, `race`,
+`test-integration` and `build` (the Python and web jobs skip until their apps have a project file). `pr.yml` must stay fast (target under 15 minutes); anything slow or stateful runs nightly; the
 tag workflow only builds and publishes what nightly already proved, then opens the version-bump PR. **Merging that PR
 is the deploy** (D-50): Argo CD in the cluster pulls it. CI never holds AWS or cluster credentials (D-37, D-46).
 

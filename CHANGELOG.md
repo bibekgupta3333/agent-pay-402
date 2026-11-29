@@ -26,6 +26,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   `agentpayd`, `demo-merchant` and `mockfacilitator`, build version stamping, a `test/` module joined by `go.work`,
   placeholders for `apps/agent`, `apps/web` and `infra/`; Apache-2.0 `LICENSE` (D-41); PR template.
 
+### Docs
+
+- Synced the design docs with the code on `main` after the first milestone: repository layout, Make targets
+  (planned ones marked "added in M<n>"), compose images and host ports, config env vars, `agentpayd` modes, exit
+  codes and `/livez`/`/readyz`, the package table, and the M0 unit-test rows. D-36's row gains a status note (M0
+  ships Postgres, Redis and NATS; app services in M1, dashboard in M5); the decision itself is unchanged.
+
 ### Fixed
 
 - Flaky CI port binds: host ports for Postgres, Redis, NATS and NATS monitoring move out of the Linux ephemeral

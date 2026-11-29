@@ -4,8 +4,9 @@
 agents discover, buy and consume paid APIs on their own, inside budgets and spending policies, with idempotent payment
 processing, a double-entry ledger and settlement reconciliation. Testnet only: USDC on Base Sepolia.
 
-> **Status: planning complete, implementation starting (M0).** Nothing below is built yet. Targets are test targets,
-> not achieved benchmarks.
+> **Status: M0 skeleton on `main`** (money type, Postgres store and migrations, config, `agentpayd` modes with
+> `/livez` and `/readyz`, local Postgres/Redis/NATS via `make up`). Nothing else below is built yet. Targets are test
+> targets, not achieved benchmarks.
 
 ## Why
 

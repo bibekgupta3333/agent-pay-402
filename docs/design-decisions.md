@@ -93,7 +93,7 @@ Task-level breakdown: [`../WBS.md`](../WBS.md). Goals, exit criteria and schedul
 | D-33 | Errors and API | Decided | REST + JSON, `application/problem+json` (RFC 9457) errors with a stable `code` (`insufficient_budget`, `policy_denied`, `idempotency_conflict`, …). Wire money as decimal strings of atomic units. | M1 |
 | D-34 | Observability | Decided | `slog` JSON logs with `payment_id`, `agent_id`, `request_id`, and Prometheus `/metrics`. That's all for v1: OpenTelemetry tracing, Grafana and Tempo are **post-1.0** (removed 2026-11-29). | M1 |
 | D-35 | Testing | Decided | Unit tests for pure code; integration tests against real Postgres, Redis and NATS (compose); dependency-outage tests (Redis down ⇒ purchases still work; NATS down ⇒ outbox backs up and drains with no lost or duplicated event); `helm lint` + `kubeconform` + a kind smoke test; fault tests with `mockfacilitator` (timeouts, settle-then-crash, 5xx); concurrency test for D-12; the four demo scenarios (D-51) double as an end-to-end smoke test. Every safety check gets a planted failure to prove it can fail. Details: [`testing.md`](testing.md). | M1+ |
-| D-36 | Local run | Decided | Inner loop: `docker compose up` brings up Postgres, Redis, NATS, `agentpayd all`, `demo-merchant`, `mockfacilitator`, the dashboard. Cluster loop: `make kind-up` installs the same Helm chart on kind (D-44). Real-chain mode is a config switch (`FACILITATOR=public`). | M0 |
+| D-36 | Local run | Decided | Inner loop: `docker compose up` brings up Postgres, Redis, NATS, `agentpayd all`, `demo-merchant`, `mockfacilitator`, the dashboard (M0 ships Postgres, Redis and NATS on host ports 15432, 16379, 14222/18222; the app services join in M1, the dashboard in M5). Cluster loop: `make kind-up` installs the same Helm chart on kind (D-44). Real-chain mode is a config switch (`FACILITATOR=public`). | M0 |
 | D-37 | CI | Decided | GitHub Actions: Go fmt/vet/lint/test (+race) with Postgres, Redis and NATS services, Python lint/test, web lint/build, `helm lint` + `kubeconform` for both charts and the Argo CD manifests (M6). On a tag: build multi-arch (amd64 + arm64) images, package and push both charts to the OCI store (D-45), then **open a PR** (with a GitHub App installation token, because PRs opened with `GITHUB_TOKEN` don't trigger CI) that bumps `targetRevision`/image tags in `infra/gitops/` — merging it is the deploy (D-50). Nightly: kind smoke test. CI never talks to AWS or the cluster. | M0 / M6 |
 | D-38 | Cloud | Decided | **Superseded by D-46** (EKS instead of ECS Fargate, 2026-11-28). | — |
 | D-39 | Module path, versions | Decided | Go 1.26, modules `github.com/bibekgupta3333/agent-pay-402/apps/backend` and `github.com/bibekgupta3333/agent-pay-402/test` (match the GitHub repo `bibekgupta3333/agent-pay-402`). Python 3.12. Node 22. | M0 |
@@ -127,11 +127,12 @@ agent-pay-402/
 ├── apps/
 │   ├── backend/                # Go module …/agent-pay-402/apps/backend (D-39)
 │   │   ├── cmd/
-│   │   │   ├── agentpayd/      # the monolith: api | gateway | worker | all | migrate (D-01)
+│   │   │   ├── agentpayd/      # the monolith: api | gateway | worker | all | migrate (D-01); wiring only
 │   │   │   ├── demo-merchant/  # the five "paid" demo APIs
 │   │   │   └── mockfacilitator/ # facilitator fake + fake chain view (D-04)
 │   │   ├── internal/
-│   │   │   ├── money/  clock/  config/                  # basics (pure money, D-08, D-32)
+│   │   │   ├── money/  clock/  config/  version/        # basics (pure money, D-08, D-32); build version stamp
+│   │   │   ├── app/                                     # run modes, servers, worker loop, D-49 shutdown, D-44 schema readiness
 │   │   │   ├── x402/  evm/  signer/  facilitator/       # protocol + crypto (D-03, D-04, D-16, D-21)
 │   │   │   ├── agent/  catalog/  policy/                # agents + budgets, seeded catalog, two-rule policy
 │   │   │   ├── payment/  idempotency/  ledger/          # state machine, D-15, double-entry (D-09..D-17)
@@ -141,13 +142,14 @@ agent-pay-402/
 │   │   │   ├── ratelimit/  cache/                       # Redis, never money (D-42)
 │   │   │   ├── demo/                                    # sandbox demo runner (D-51)
 │   │   │   └── httpapi/  store/                         # REST handlers, pgx + WithTx + migrator
-│   │   ├── migrations/         # numbered SQL, embedded
-│   │   ├── Dockerfile          # multi-arch; `--build-arg CMD=agentpayd|demo-merchant|mockfacilitator`
-│   │   └── go.mod
-│   ├── agent/                  # Python 3.12: AgentPay client + research agent (pyproject.toml, tests/)
-│   └── web/                    # Next.js dashboard (D-28)
-├── infra/
-│   ├── compose/                # docker-compose.yml (local, D-36)
+│   │   ├── migrations/         # numbered SQL (NNNN_name.sql) + embed.go (`migrations.FS`) + README.md
+│   │   ├── Dockerfile          # multi-arch; `--build-arg CMD=agentpayd|demo-merchant|mockfacilitator` (dev version M1, hardened M6)
+│   │   ├── .golangci.yml       # lint + formatter config (forbidigo `time.Now` rule, D-32)
+│   │   └── go.mod  go.sum      # golangci-lint pinned via the `tool` directive
+│   ├── agent/                  # Python 3.12: AgentPay client + research agent (pyproject.toml, tests/); .gitkeep until M1
+│   └── web/                    # Next.js dashboard (D-28); .gitkeep until M5
+├── infra/                      # helm/, gitops/, terraform/ are .gitkeep placeholders until M6
+│   ├── compose/                # docker-compose.yml (local, D-36) + .env.example (public local-dev values)
 │   ├── helm/
 │   │   ├── agentpay-platform/  # Postgres, Redis, NATS dep, pg_dump (D-44)
 │   │   └── agentpay/           # app modes, web, demo merchant, migrate hook (D-44)
@@ -156,16 +158,20 @@ agent-pay-402/
 │       ├── bootstrap/          # state bucket, Budgets alarm (kept, D-46)
 │       └── eks/                # EKS, node group, Argo CD bootstrap, secrets (D-46, D-48)
 ├── test/                       # Go module …/agent-pay-402/test: black-box tests against a running stack
+│   │                           # (today only doc.go + go.mod; the subdirectories below arrive with their milestones)
 │   ├── e2e/                    # demo scenarios + purchase flows over HTTP
 │   ├── concurrency/            # D-12 / D-15 races over HTTP, checked with SQL
 │   ├── outage/                 # Redis / NATS stopped mid-test
 │   ├── faults/                 # mockfacilitator faults, process kill at crash points
 │   └── k8s/                    # kind + Argo CD checks
-├── go.work                     # ties apps/backend and test together
+├── go.work  go.work.sum        # ties apps/backend and test together
 ├── docs/                       # design docs, wireframes, demo script
-├── .github/workflows/          # CI per app (path filters) + release
+├── .github/
+│   ├── workflows/              # pr.yml today (per-app path filters); nightly + release later (D-37)
+│   └── pull_request_template.md
 ├── Makefile                    # one entry point for every app and infra task
-└── Agent.md  CLAUDE.md  README.md  WBS.md  CHANGELOG.md  memory.md
+├── .editorconfig  .gitignore  LICENSE (Apache-2.0, D-41)
+└── Agent.md  CLAUDE.md  README.md  CONTRIBUTING.md  WBS.md  CHANGELOG.md  memory.md
 ```
 
 Unit and integration tests that need Go `internal/` packages stay next to the code in `apps/backend` (Go can't

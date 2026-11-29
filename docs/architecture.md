@@ -177,11 +177,20 @@ are used by `api` (`httpapi` caches `GET /v1/services` and stats responses; `cat
 the broker's price check and the gateway never see a stale price) and by the worker's stats consumer; `events` (NATS)
 only by the worker. `payment` writes outbox rows through `store`, never through `events`.
 
+**Command line (as built in M0, `internal/app`).** `agentpayd [-h | --help] [--version] <mode>` with exactly one mode:
+`api` (listens on `API_ADDR`, default `:8080`), `gateway` (`GATEWAY_ADDR`, default `:8081`), `worker`, `all` (both
+servers and the worker in one process, errgroup: the first failure stops the rest), or the one-shot `migrate`. Exit
+codes: `0` on a clean stop, `--help` or `--version` (prints `agentpayd <version> (<commit>)`); `1` on a config error,
+a failed DB connect or migration, or a runtime error; `2` on a bad command line (usage on stderr). Every mode except
+`worker` opens the Postgres pool at start; `api` and `gateway` are ready only when the schema version is at least the
+latest migration embedded in the binary (D-44). In M0 the routers serve only `/livez` and `/readyz`, and the worker
+only logs a heartbeat every 30 s.
+
 ### 3.1 Package responsibilities (D-30: ~70 % OOP, ~30 % functional)
 
 | Package | Responsibility | OOP types (structs / interfaces) | Pure functions |
 |---------|----------------|----------------------------------|----------------|
-| `money` | Atomic USDC amounts (D-08) | — | `Parse(s) (Amount, error)`, `Amount.String()`, `Add`, `Sub` (overflow-checked) |
+| `money` | Atomic USDC amounts (D-08) | — | `Parse(s)` (decimal USDC), `ParseUnits(s)` (canonical units), `ParsePositive`/`ParseUnitsPositive`, `Amount.String()` (units) / `Format()` (decimal), `Add`, `Sub`, `Neg`, `Sum` (overflow-checked), JSON as a units string |
 | `x402` | V2 wire types and header codec (D-03) | `PaymentRequired`, `PaymentRequirements`, `PaymentPayload`, `SettlementResponse` (value types) | `EncodeHeader(v)`, `DecodeHeader(s)`, `MatchRequirements(req, payload) error` |
 | `evm` | EIP-712 hashing, EIP-3009 authorization, USDC RPC (D-16, D-18) | `USDCClient` (struct; `AuthorizationState`, `FindAuthorizationUsed`, `HeaderByNumber`) | `TypedDataHash(auth, domain)`, `NewNonce(rand) [32]byte` (rand passed in) |
 | `facilitator` | Talk to `/verify`, `/settle`, `/supported` (D-04) | `Facilitator` interface; `HTTPClient` struct | `ClassifySettle(resp) Outcome` |
@@ -199,10 +208,12 @@ only by the worker. `payment` writes outbox rows through `store`, never through 
 | `ratelimit` | Per-agent token bucket (D-42) | `Limiter` interface; `RedisLimiter` (one Lua script), `FailOpen` decorator (Redis error ⇒ allow + metric), `Memory` fake | `TokenBucket(state, now, rate, burst) (next, allowed, retryAfter)`: same math as the Lua script, table-tested against it |
 | `cache` | Catalog and stats caches (D-42) | `Cache` interface; `RedisCache`, `Memory` fake; `ReadThrough` helper (miss or error ⇒ Postgres); `StatsRefresher` (the `stats` consumer: recomputes dashboard aggregates from Postgres into the cache) | `Key(parts...) string`, `TTLFor(kind) time.Duration` (catalog 60 s, stats 30 s) |
 | `demo` | Sandbox demo runner (D-51); api mode, `DEMO_MODE=true` only | `Runner` (resets the demo agent through `agent.Service`, drives `POST /v1/purchases` over HTTP with the demo key, scripts `mockfacilitator` faults, reads actual outcomes from Postgres, waits for the reconciler with a deadline) | `Scenario` step lists (`Scenarios() []Scenario`: `research-agent`, `duplicate-retry`, `concurrent-burst`, `settlement-timeout`), `Check(expected, actual) []CheckResult` |
-| `httpapi` | Routing, auth, problem+json (D-33) | `Server`, middleware structs | `Problem(code, detail)`, request validators |
-| `store` | pgx pool, `WithTx`, embedded migrations (D-31) | `DB`, `Tx`, `Migrator` | — |
-| `clock` | Injectable time (D-32) | `Clock` interface, `Real`, `Fake` | — |
-| `config` | Env parsing, run mode (`api\|gateway\|worker\|all`), `FACILITATOR=public\|mock`, Redis and NATS URLs, `DEMO_MODE` (D-51) | `Config` | `Validate(cfg) error` (rejects any non-testnet chain ID, D-06) |
+| `httpapi` | Gin routing, auth, problem+json (D-29, D-33) | `NewRouter(Deps)` (Gin engine shared by api and gateway), `HealthHandler` (`/livez`, `/readyz`), `Readiness` flag; middleware `RequestID`, `RequestLogger`, `Recovery` | `NewProblem(status, code, detail)`, `ValidRequestID`, request validators |
+| `store` | pgx pool, `WithTx`, embedded migrations (D-29, D-31, D-44) | `Store` (`WithTx`, `SchemaVersion`), `Migrator` (advisory lock, checksums); `NewPool` | `ParseName(file)`; `LoadMigrations(fs)` validates order and gaps |
+| `clock` | Injectable time (D-32) | `Clock` interface, `System` (UTC), `Fake` | — |
+| `config` | Env parsing: `DATABASE_URL`, `AGENTPAY_MASTER_KEY`, `AGENTPAY_ADMIN_TOKEN` (required); `REDIS_URL`, `NATS_URL`, `API_ADDR` (`:8080`), `GATEWAY_ADDR` (`:8081`), `NETWORK` (`eip155:84532`), `FACILITATOR=mock\|public` (`mock`), `DEMO_MODE` (`false`, D-51), `LOG_LEVEL` (`info`) | `Config`, `Secret` (never prints) | `Load(lookup)`, `Config.Validate()` (rejects any network but Base Sepolia, D-06), `RedactURL` |
+| `app` | Run modes (D-01) and process lifecycle: one HTTP server per api/gateway, the worker loop, D-49 shutdown order, D-44 schema readiness | `App`, `Server`, `Worker` | `ParseArgs(args) (Command, error)`, `SchemaReady(have, want)` |
+| `version` | Build stamp set by `-ldflags` (`Version`, `Commit`) | — | `String()` |
 
 The pure column is the ~30 %: no I/O, no clock, table-driven tests. Everything with I/O is a struct built by a constructor
 that takes its dependencies as small interfaces (D-30). There is no DI container: `cmd/agentpayd/main.go` wires it by hand.
@@ -292,15 +303,18 @@ flowchart LR
     APD -. "demo: POST /_faults" .-> MF
 ```
 
-| Service | Port | Image | Notes |
+| Service | Port (container → host) | Image | Notes |
 |---------|------|-------|-------|
-| `agentpayd` | 8080, 8081 | built from `cmd/agentpayd`, command `all` | Every mode in one process (D-01); migrations via `agentpayd migrate` before start; `/livez`, `/readyz`; `DEMO_MODE=true` (D-51) |
-| `demo-merchant` | 9001 | `cmd/demo-merchant` | Upstream only; never exposed to agents directly |
-| `mockfacilitator` | 9002 | `cmd/mockfacilitator` | Fault script via `POST /_faults` (D-04, D-35); fake chain view (JSON-RPC: USDC `authorizationState` via `eth_call`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`) so the reconciler runs unchanged in mock mode (D-04); used by `make demo` (D-51) |
-| `postgres` | 5432 | `postgres:16` | Named volume; the only source of truth |
-| `redis` | 6379 | `redis:7` | No persistence (D-42); stopping it is the Redis-outage test |
-| `nats` | 4222 | `nats` with `-js` | JetStream file storage on a named volume (D-43); stopping it is the NATS-outage test |
-| `web` | 3000 | `apps/web/` | Calls `:8080/v1/admin` with the admin token (D-28) |
+| `agentpayd` | 8080, 8081 | built from `cmd/agentpayd`, command `all` | *Added in M1* (`make build` / `go run` locally until then). Every mode in one process (D-01); migrations via `agentpayd migrate` before start; `/livez`, `/readyz`; `DEMO_MODE=true` (D-51) |
+| `demo-merchant` | 9001 | `cmd/demo-merchant` | *Added in M1.* Upstream only; never exposed to agents directly |
+| `mockfacilitator` | 9002 | `cmd/mockfacilitator` | *Added in M1.* Fault script via `POST /_faults` (D-04, D-35); fake chain view (JSON-RPC: USDC `authorizationState` via `eth_call`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`) so the reconciler runs unchanged in mock mode (D-04); used by `make demo` (D-51) |
+| `postgres` | 5432 → 15432 | `postgres:16` | Named volume `pgdata`; healthcheck `pg_isready`; the only source of truth |
+| `redis` | 6379 → 16379 | `redis:7` | No persistence (`--save "" --appendonly no`, D-42); stopping it is the Redis-outage test |
+| `nats` | 4222 → 14222, monitoring 8222 → 18222 | `nats:2.15.3-alpine` with `-js -sd /data -m 8222` | JetStream file storage on named volume `natsdata` (D-43); healthcheck `/healthz`; stopping it is the NATS-outage test |
+| `web` | 3000 | `apps/web/` | *Added in M5.* Calls `:8080/v1/admin` with the admin token (D-28) |
+
+Host ports sit below 32768 so they never collide with the Linux ephemeral range on CI runners; `pr.yml` maps the
+same host ports, and `config` defaults (`REDIS_URL`, `NATS_URL`) and `infra/compose/.env.example` point at them.
 
 ### 5.2 Kubernetes: kind and minimal EKS (D-44..D-50, M6)
 
@@ -368,7 +382,7 @@ so a second instance can only lose races, not corrupt state.
 | worker (leader) | Daily reporter | 1 (part of reconciler loop) | Once per UTC day: chain vs ledger report; purge expired idempotency keys | Advisory lock |
 | worker | Outbox relay | 1 | Every 1 s: claim unpublished rows (`FOR UPDATE SKIP LOCKED`, set a 30 s lease, commit), publish to JetStream with `Nats-Msg-Id = event_id` outside any tx, mark published in a second short tx (D-25) | Claim lease + `SKIP LOCKED` (safe with two pods during a rollout) |
 | worker | Consumers `reconcile-trigger`, `stats` | 1 each | Durable pull consumers, explicit ack, max 8 deliveries (D-43) | JetStream (one delivery in flight per message across pods) + idempotency on `event_id` |
-| all | Health/metrics | shares :8080 (worker: same port, health + `/metrics` only) | `/livez`, `/readyz`, `/metrics` | — |
+| api, gateway | Health/metrics | shares :8080 / :8081 (planned: worker serves health + `/metrics` on :8080; today worker mode has no HTTP listener) | `/livez`, `/readyz` (M0); `/metrics` added in M1 | — |
 
 `agentpayd all` starts every row in one process. Why one worker replica plus a lock: the sweep and reconciler are
 cheap and must not run twice at once (two sweeps could both mark the same `SUBMITTED` payment, harmlessly, but would
@@ -399,6 +413,9 @@ compose's `stop_grace_period` plays the same role.
 | 3 | Purchases still waiting at the deadline: request ctx cancels; a payment already `SUBMITTED` is written `UNKNOWN` with a detached context (`context.WithoutCancel`) | Flush relay: finish publishing and marking the current claimed batch, or leave it (the claim lease expires and it is retried); never claim a new one | within step 2 |
 | 4 | — | Reconciler/sweep finish the current item; release the advisory lock | 5 s |
 | 5 | Close the pgx pool, Redis and NATS clients, exit 0 | same | 2 s |
+
+As built in M0, `internal/app` implements steps 1, 2 and 5 for api/gateway (5 s drain delay, then a 20 s
+`http.Server.Shutdown`; the pool is closed on exit); the worker has no in-flight work yet and stops at once.
 
 Anything cut off harder than this (SIGKILL at the grace deadline, OOM kill, node loss) is the crash case, covered by
 [`system-design.md` §5](system-design.md#5-crash-and-failure-matrix).

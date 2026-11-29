@@ -30,6 +30,11 @@ cent (D-42, D-43).
 | Access | `localhost` ports | `kubectl port-forward` | `kubectl port-forward` (app and Argo CD UI); optional ALB (`ingress.enabled`) |
 | Cost | 0 | 0 | ≈ USD 0.12/h while it exists (§6.5) |
 
+**Compose as built in M0** (`infra/compose/docker-compose.yml`): only `postgres:16`, `redis:7` and
+`nats:2.15.3-alpine` (`-js -sd /data -m 8222`), on host ports 15432, 16379, 14222 and 18222 (NATS monitoring), with
+healthchecks so `make up` waits until all three are healthy. `agentpayd`, `demo-merchant` and `mockfacilitator` join
+in M1 and `web` in M5. Local env vars are documented in `infra/compose/.env.example` (copy to a git-ignored `.env`).
+
 ## 2. Kubernetes topology
 
 ```mermaid
@@ -246,7 +251,7 @@ token (`automountServiceAccountToken: false`); only Argo CD's own pods and the E
 
 **Worker is a singleton.** `replicas: 1` + `strategy: Recreate` keeps one pod. As a second guard the worker takes
 `pg_try_advisory_lock(hashtext('agentpay-worker'))` on a dedicated connection at start; without the lock it
-idles and `/readyz` reports `standby`. The lock dies with the connection, so a killed pod frees it at once. The
+idles and `/readyz` reports `standby` (planned). The lock dies with the connection, so a killed pod frees it at once. The
 relay and NATS consumers are safe with two instances anyway (`SKIP LOCKED`, dedupe on `event_id`); the lock
 protects the reconciler and restart sweep, which assume one owner (D-17, D-18, D-49).
 
@@ -816,6 +821,8 @@ No monitoring pods run in the cluster: that keeps the node at one `t4g.medium`. 
 tracing are post-1.0 (D-34).
 
 ## 10. Make targets
+
+Every target below is added in M6; the targets that exist today are listed in [`testing.md` §12](testing.md#12-make-targets-and-ci-matrix).
 
 | Target | Does |
 |--------|------|

@@ -139,9 +139,10 @@ criterion names the test, `make` target or artifact that proves it.
 with the full local dependency set (Postgres, Redis, NATS) running from day one.
 
 **What you build.** Go module (D-39), license (D-41), the directory layout from design-decisions.md with stub binaries,
-the `agentpayd` mode skeleton `api|gateway|worker|all|migrate` (D-01), Makefile (`help all fmt fmt-check lint test
-test-integration race build up down migrate audit clean`), golangci-lint with a `forbidigo` rule against `time.Now` in
-domain packages (D-30, D-32), `pr.yml` with Postgres, Redis and NATS service containers (D-37), docker compose with
+the `agentpayd` mode skeleton `api|gateway|worker|all|migrate` (D-01), Makefile (`help all fmt fmt-check vet lint
+test test-integration race build up down migrate audit clean`), golangci-lint with a `forbidigo` rule against `time.Now` in
+domain packages (D-30, D-32), `pr.yml` with Postgres and Redis service containers and NATS
+started by `docker run` (service containers can't take `-js`) (D-37), docker compose with
 Postgres 16, Redis 7 (no persistence) and NATS with JetStream (D-36), `store.WithTx` (D-31), our own embedded migration
 runner (D-29), `clock`, `config` (testnet only, D-06) and the `money` package (D-08). `CHANGELOG.md` and `memory.md`.
 
