@@ -15,13 +15,14 @@ ARG ALPINE_VERSION=3.22
 FROM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOWORK=off GOFLAGS=-mod=readonly
+# Fail fast, before copying the source, when CMD is missing.
+ARG CMD
+RUN test -n "${CMD}" || { echo "set --build-arg CMD=agentpayd|demo-merchant|mockfacilitator" >&2; exit 1; }
 # No separate `go mod download` layer: it would also fetch the golangci-lint tool
 # dependencies; the module cache mount below keeps rebuilds fast instead.
 COPY . .
-ARG CMD
 ARG VERSION=dev
 ARG COMMIT=unknown
-RUN test -n "${CMD}" || { echo "set --build-arg CMD=agentpayd|demo-merchant|mockfacilitator" >&2; exit 1; }
 RUN --mount=type=cache,target=/root/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath \

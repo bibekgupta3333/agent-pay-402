@@ -11,14 +11,6 @@
 #   18080 api        18081 gateway 19001 demo-merchant
 name: agentpay
 
-# Shared build and env for the agentpayd image (migrate and the long-running process use the same one, D-01).
-x-agentpayd-build: &agentpayd-build
-  context: ../../apps/backend
-  args:
-    CMD: agentpayd
-    VERSION: ${VERSION:-dev}
-    COMMIT: ${COMMIT:-unknown}
-
 # Dummy dev-only values (master key = base64 of 32 zero bytes), the same as the Makefile; never used
 # outside compose (D-48).
 x-agentpayd-env: &agentpayd-env
@@ -82,8 +74,14 @@ services:
   # One-shot: applies the embedded migrations, then exits 0. agentpayd starts only after it
   # succeeded, like the PreSync migrate Job on Kubernetes (D-44).
   migrate:
+    # The only service that builds the agentpayd image (D-01); agentpayd below reuses the tag.
     image: agentpay-agentpayd:dev
-    build: *agentpayd-build
+    build:
+      context: ../../apps/backend
+      args:
+        CMD: agentpayd
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
     command: ["migrate"]
     environment: *agentpayd-env
     restart: "no"
@@ -92,8 +90,9 @@ services:
         condition: service_healthy
 
   agentpayd:
+    # Built by the migrate service; never pulled (it exists only locally).
     image: agentpay-agentpayd:dev
-    build: *agentpayd-build
+    pull_policy: never
     command: ["all"]
     environment: *agentpayd-env
     ports:
