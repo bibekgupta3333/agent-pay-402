@@ -18,6 +18,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 )
 
 // Shutdown budget (D-49, architecture §6.1). Pods get terminationGracePeriodSeconds: 32,
@@ -63,6 +64,8 @@ type Deps struct {
 	Facilitator facilitator.Facilitator
 	// GatewayNonceClaims persist payer/nonce replay protection before forwarding paid requests.
 	GatewayNonceClaims gateway.NonceClaims
+	// Purchases serves POST /v1/purchases and GET /v1/purchases/:id on the api server.
+	Purchases *purchase.Service
 
 	// Optional; zero means the default above.
 	DrainDelay      time.Duration
@@ -193,6 +196,9 @@ func (a *App) apiServer() *Server {
 	return a.server("api", a.deps.Config.APIAddr, a.auth, func(rt *httpapi.Router) {
 		if a.deps.Catalog != nil {
 			catalog.NewHandler(a.deps.Catalog, a.deps.Config.GatewayPublicURL).Register(rt.Agent, rt.Admin)
+		}
+		if a.deps.Purchases != nil {
+			purchase.NewHandler(a.deps.Purchases).Register(rt.Agent)
 		}
 		if a.deps.Agents != nil {
 			agent.NewHandler(a.deps.Agents).Register(rt.Admin)

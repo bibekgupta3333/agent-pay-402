@@ -21,8 +21,9 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
-	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
-	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
+"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
+"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
+"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/version"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/migrations"
@@ -97,6 +98,11 @@ func run() int {
 		deps.Catalog = catalog.NewPostgresRepository(pool) // D-24: read-only, seeded by migration
 		if cmd.Mode == app.ModeGateway || cmd.Mode == app.ModeAll {
 			deps.GatewayNonceClaims = gateway.NewPostgresNonceClaims(pool)
+		}
+		if cmd.Mode == app.ModeAPI || cmd.Mode == app.ModeAll {
+			deps.Purchases = purchase.NewService(
+				purchase.NewPostgresRepository(pool), deps.Catalog, purchase.FakeProcessor{}, clock.System{}, rand.Reader,
+			)
 		}
 		agents := agent.NewPostgresRepository(pool)
 		deps.AgentKeys = agents // D-20: agent keys are looked up by sha256(key)
