@@ -55,8 +55,8 @@ func ParseStatus(s string) (Status, error) {
 // ValidateName mirrors the agents.name CHECK and also refuses control characters and
 // surrounding spaces, so names render and log cleanly. Pure.
 func ValidateName(name string) error {
-	if !utf8.ValidString(name) {
-		return fmt.Errorf("%w: not UTF-8", ErrInvalidName)
+	if err := checkRunes(name); err != nil {
+		return err
 	}
 	if n := utf8.RuneCountInString(name); n == 0 || n > MaxNameLen {
 		return fmt.Errorf("%w: want 1 to %d characters", ErrInvalidName, MaxNameLen)
@@ -66,7 +66,28 @@ func ValidateName(name string) error {
 	if unicode.IsSpace(first) || unicode.IsSpace(last) {
 		return fmt.Errorf("%w: leading or trailing space", ErrInvalidName)
 	}
-	for _, r := range name {
+	return nil
+}
+
+// ValidateNamePrefix checks a ?q= name-prefix filter: at most MaxNameLen characters of valid
+// UTF-8 without control characters (Postgres refuses NUL and invalid UTF-8 with an error, not
+// an empty result). Empty means no filter. Pure.
+func ValidateNamePrefix(q string) error {
+	if err := checkRunes(q); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(q) > MaxNameLen {
+		return fmt.Errorf("%w: at most %d characters", ErrInvalidName, MaxNameLen)
+	}
+	return nil
+}
+
+// checkRunes refuses invalid UTF-8 and control characters. Pure.
+func checkRunes(s string) error {
+	if !utf8.ValidString(s) {
+		return fmt.Errorf("%w: not UTF-8", ErrInvalidName)
+	}
+	for _, r := range s {
 		if unicode.IsControl(r) {
 			return fmt.Errorf("%w: control character", ErrInvalidName)
 		}

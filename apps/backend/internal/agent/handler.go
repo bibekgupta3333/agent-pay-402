@@ -197,8 +197,8 @@ func parseListQuery(c *gin.Context) (ListQuery, error) {
 		}
 		q.Status = st
 	}
-	if len([]rune(q.NamePrefix)) > MaxNameLen {
-		return ListQuery{}, fieldError("q", "at most 64 characters")
+	if err := ValidateNamePrefix(q.NamePrefix); err != nil {
+		return ListQuery{}, fieldError("q", "at most 64 characters of UTF-8 without control characters")
 	}
 	if v, ok := c.GetQuery("cursor"); ok {
 		cur, err := DecodeCursor(v)

@@ -247,10 +247,11 @@ func TestListHandler(t *testing.T) {
 		t.Fatalf("empty page body: %s", body)
 	}
 
-	for _, q := range []string{"limit=0", "limit=201", "limit=x", "status=deleted", "cursor=bm9wZQ", "q=" + strings.Repeat("a", 65)} {
+	for _, q := range []string{"limit=0", "limit=201", "limit=x", "status=deleted", "cursor=bm9wZQ", "q=" + strings.Repeat("a", 65), "q=%00", "q=%FF", "q=a%0Ab"} {
 		rec := do(h, http.MethodGet, "/v1/admin/agents?"+q, "")
-		if code, _ := problemCode(t, rec); rec.Code != 400 || code != httpapi.CodeInvalidRequest {
-			t.Errorf("?%s: %d %s", q, rec.Code, code)
+		code, fields := problemCode(t, rec)
+		if rec.Code != 400 || code != httpapi.CodeInvalidRequest || len(fields) != 1 || fields[0].Field != strings.SplitN(q, "=", 2)[0] {
+			t.Errorf("?%s: %d %s %+v", q, rec.Code, code, fields)
 		}
 	}
 }
