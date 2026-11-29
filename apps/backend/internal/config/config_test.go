@@ -194,3 +194,53 @@ func TestRedactURL(t *testing.T) {
 		}
 	}
 }
+
+// TestConfigFacilitatorURLDefaults: each facilitator gets its own default URL, and an explicit
+// FACILITATOR_URL wins.
+func TestConfigFacilitatorURLDefaults(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"mock default", nil, "http://mockfacilitator:9002"},
+		{"public default", map[string]string{"FACILITATOR": "public"}, "https://x402.org/facilitator"},
+		{"mock override", map[string]string{"FACILITATOR_URL": "http://localhost:19002"}, "http://localhost:19002"},
+		{"public override", map[string]string{"FACILITATOR": "public", "FACILITATOR_URL": "https://facilitator.example/x402"},
+			"https://facilitator.example/x402"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := Load(env(tc.env))
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if c.FacilitatorURL != tc.want {
+				t.Errorf("FacilitatorURL = %q, want %q", c.FacilitatorURL, tc.want)
+			}
+		})
+	}
+}
+
+// TestConfigRejectsBadFacilitatorURL: public is https only; the mock may be plain http, but every
+// URL must be a plain http(s) base without credentials.
+func TestConfigRejectsBadFacilitatorURL(t *testing.T) {
+	tests := []struct{ facilitator, url string }{
+		{"public", "http://x402.org/facilitator"},
+		{"public", "x402.org/facilitator"},
+		{"mock", "ftp://mockfacilitator:9002"},
+		{"mock", "mockfacilitator:9002"},
+		{"mock", "http://"},
+		{"mock", "http://user:pass@mockfacilitator:9002"},
+		{"mock", "http://mockfacilitator:9002/?x=1"},
+	}
+	for _, tc := range tests {
+		_, err := Load(env(map[string]string{"FACILITATOR": tc.facilitator, "FACILITATOR_URL": tc.url}))
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "FACILITATOR_URL") {
+			t.Errorf("%s %q: err = %v", tc.facilitator, tc.url, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "pass") {
+			t.Errorf("error leaks URL credentials: %v", err)
+		}
+	}
+}

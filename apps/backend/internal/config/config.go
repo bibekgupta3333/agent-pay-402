@@ -34,6 +34,11 @@ const (
 	// DefaultGatewayPublicURL is how agents reach the gateway locally; each service's
 	// gateway_url is built under it.
 	DefaultGatewayPublicURL = "http://localhost:8081"
+	// DefaultMockFacilitatorURL is cmd/mockfacilitator in the compose stack and the Helm chart.
+	DefaultMockFacilitatorURL = "http://mockfacilitator:9002"
+	// DefaultPublicFacilitatorURL is the public testnet facilitator; its /supported lists v2
+	// exact on eip155:84532 (validated live, docs/x402-protocol.md §5).
+	DefaultPublicFacilitatorURL = "https://x402.org/facilitator"
 )
 
 // Sentinel errors returned (wrapped) by Load and Validate.
@@ -62,8 +67,11 @@ type Config struct {
 	GatewayPublicURL string
 	Network          string
 	Facilitator      Facilitator
-	DemoMode         bool
-	LogLevel         slog.Level
+	// FacilitatorURL is the facilitator base URL (FACILITATOR_URL). The default depends on
+	// Facilitator; public must be https, mock may be any http(s) URL.
+	FacilitatorURL string
+	DemoMode       bool
+	LogLevel       slog.Level
 }
 
 // Load reads every variable through lookup, applies defaults and validates the result.
@@ -87,6 +95,12 @@ func Load(lookup LookupFunc) (Config, error) {
 		Network:          get("NETWORK", NetworkBaseSepolia),
 		Facilitator:      Facilitator(get("FACILITATOR", string(FacilitatorMock))),
 	}
+
+	def := DefaultMockFacilitatorURL
+	if c.Facilitator == FacilitatorPublic {
+		def = DefaultPublicFacilitatorURL
+	}
+	c.FacilitatorURL = get("FACILITATOR_URL", def)
 
 	var errs []error
 	skip := map[string]bool{}
@@ -145,6 +159,9 @@ func (c Config) validate(skip map[string]bool) []error {
 	if c.Facilitator != FacilitatorMock && c.Facilitator != FacilitatorPublic {
 		errs = append(errs, fmt.Errorf("FACILITATOR %q (want mock or public): %w", c.Facilitator, ErrInvalid))
 	}
+	if err := checkFacilitatorURL(c.Facilitator, c.FacilitatorURL); err != nil {
+		errs = append(errs, err)
+	}
 	return errs
 }
 
@@ -156,12 +173,24 @@ func isBaseURL(s string) bool {
 		u.User == nil && u.RawQuery == "" && u.Fragment == ""
 }
 
+// checkFacilitatorURL: the public facilitator is reached over https only (it settles real testnet
+// transfers); the mock runs inside the stack and may use plain http.
+func checkFacilitatorURL(f Facilitator, raw string) error {
+	if !isBaseURL(raw) {
+		return fmt.Errorf("FACILITATOR_URL %q (want http(s)://host[/path]): %w", RedactURL(raw), ErrInvalid)
+	}
+	if f == FacilitatorPublic && !strings.HasPrefix(raw, "https://") {
+		return fmt.Errorf("FACILITATOR_URL %q: public facilitator needs https: %w", RedactURL(raw), ErrInvalid)
+	}
+	return nil
+}
+
 // redactedView is what every printing path shows: secrets masked, URL passwords removed.
 func (c Config) redactedView() string {
 	return fmt.Sprintf("Config{DatabaseURL:%s RedisURL:%s NATSURL:%s MasterKey:%s AdminToken:%s "+
-		"APIAddr:%s GatewayAddr:%s GatewayPublicURL:%s Network:%s Facilitator:%s DemoMode:%t LogLevel:%s}",
+		"APIAddr:%s GatewayAddr:%s GatewayPublicURL:%s Network:%s Facilitator:%s FacilitatorURL:%s DemoMode:%t LogLevel:%s}",
 		RedactURL(c.DatabaseURL), RedactURL(c.RedisURL), RedactURL(c.NATSURL), redacted, redacted,
-		c.APIAddr, c.GatewayAddr, c.GatewayPublicURL, c.Network, c.Facilitator, c.DemoMode, c.LogLevel)
+		c.APIAddr, c.GatewayAddr, c.GatewayPublicURL, c.Network, c.Facilitator, RedactURL(c.FacilitatorURL), c.DemoMode, c.LogLevel)
 }
 
 // String returns the redacted view (used by %v and %+v).
@@ -181,6 +210,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("gateway_public_url", c.GatewayPublicURL),
 		slog.String("network", c.Network),
 		slog.String("facilitator", string(c.Facilitator)),
+		slog.String("facilitator_url", RedactURL(c.FacilitatorURL)),
 		slog.Bool("demo_mode", c.DemoMode),
 		slog.String("log_level", c.LogLevel.String()),
 	)
