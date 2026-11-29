@@ -15,7 +15,7 @@ var testKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, MasterKe
 // env returns a lookup over a minimal valid environment with overrides applied.
 // An override value of "<unset>" removes the key.
 func env(overrides map[string]string) LookupFunc {
-	m := map[string]string{
+	m := map[string]string{ //nolint:gosec // G101: fake local-dev credentials in a test fixture
 		"DATABASE_URL":         "postgres://agentpay:agentpay@localhost:55432/agentpay?sslmode=disable",
 		"AGENTPAY_MASTER_KEY":  testKey,
 		"AGENTPAY_ADMIN_TOKEN": "admin-secret",
@@ -132,7 +132,7 @@ func TestConfigReportsParseAndValidateErrorsTogether(t *testing.T) {
 }
 
 func TestConfigNeverPrintsSecrets(t *testing.T) {
-	c, err := Load(env(map[string]string{
+	c, err := Load(env(map[string]string{ //nolint:gosec // G101: fake passwords; the test asserts they never print
 		"DATABASE_URL": "postgres://agentpay:pgpass-xyz@db:5432/agentpay?sslmode=disable",
 		"REDIS_URL":    "redis://user:redispass-xyz@redis:6379/0",
 		"NATS_URL":     "nats://nats:natspass-xyz@nats:4222",
@@ -164,7 +164,7 @@ func TestConfigNeverPrintsSecrets(t *testing.T) {
 }
 
 func TestRedactURL(t *testing.T) {
-	cases := map[string]string{
+	cases := map[string]string{ //nolint:gosec // G101: fake userinfo; the test asserts it is redacted
 		"":                          "",
 		"redis://localhost:56379/0": "redis://localhost:56379/0",
 		"postgres://u:p@h/db":       "postgres://u:xxxxx@h/db",
