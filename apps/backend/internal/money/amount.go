@@ -116,19 +116,14 @@ func (a Amount) String() string { return strconv.FormatInt(int64(a), 10) }
 
 // Format returns the amount in USDC with exactly six decimals, e.g. "0.050000" or "-1.250000".
 func (a Amount) Format() string {
-	neg := a < 0
-	// A uint64 magnitude handles Min, whose absolute value does not fit in int64.
-	mag := uint64(a)
-	if neg {
-		mag = -mag
+	// Divide before negating: |Min/USDC| and |Min%USDC| both fit in int64, so Min needs no special case.
+	whole, frac := int64(a)/int64(USDC), int64(a)%int64(USDC)
+	sign := ""
+	if a < 0 {
+		sign, whole, frac = "-", -whole, -frac
 	}
-	whole := strconv.FormatUint(mag/uint64(USDC), 10)
-	frac := strconv.FormatUint(mag%uint64(USDC), 10)
-	frac = strings.Repeat("0", Decimals-len(frac)) + frac
-	if neg {
-		return "-" + whole + "." + frac
-	}
-	return whole + "." + frac
+	f := strconv.FormatInt(frac, 10)
+	return sign + strconv.FormatInt(whole, 10) + "." + strings.Repeat("0", Decimals-len(f)) + f
 }
 
 // Parse parses a non-negative decimal USDC string such as "0.05", "12" or "1.000001" into atomic units.
