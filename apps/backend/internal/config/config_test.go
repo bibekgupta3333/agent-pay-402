@@ -16,7 +16,7 @@ var testKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, MasterKe
 // An override value of "<unset>" removes the key.
 func env(overrides map[string]string) LookupFunc {
 	m := map[string]string{ //nolint:gosec // G101: fake local-dev credentials in a test fixture
-		"DATABASE_URL":         "postgres://agentpay:agentpay@localhost:55432/agentpay?sslmode=disable",
+		"DATABASE_URL":         "postgres://agentpay:agentpay@localhost:15432/agentpay?sslmode=disable",
 		"AGENTPAY_MASTER_KEY":  testKey,
 		"AGENTPAY_ADMIN_TOKEN": "admin-secret",
 	}
@@ -166,7 +166,7 @@ func TestConfigNeverPrintsSecrets(t *testing.T) {
 func TestRedactURL(t *testing.T) {
 	cases := map[string]string{ //nolint:gosec // G101: fake userinfo; the test asserts it is redacted
 		"":                          "",
-		"redis://localhost:56379/0": "redis://localhost:56379/0",
+		"redis://localhost:16379/0": "redis://localhost:16379/0",
 		"postgres://u:p@h/db":       "postgres://xxxxx@h/db",
 		"host=db user=u password=p": redacted,
 		"://bad":                    redacted,

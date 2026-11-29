@@ -2,6 +2,15 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — CI ports and fail-fast connect
+
+- **Never pick fixed host ports in 32768–60999.** That is Linux's ephemeral range on GitHub runners; outgoing
+  connections can already hold a port there, so `docker run -p 55432:5432` intermittently failed with "address
+  already in use". All host ports now sit below 32768 (15432, 16379, 14222, 18222).
+- **A ping with the caller's context isn't a timeout.** With `context.Background()` a black-holed DB host waited
+  for the OS TCP connect timeout (75 s+). `ConnConfig.ConnectTimeout` bounds each dial; the startup ping gets its
+  own deadline too.
+
 ## 2026-11-29 — Store, migrations, config (PR #4)
 
 - **Secrets need a type, not discipline.** `slog.LogValuer` alone left `fmt.Printf("%+v", cfg)` and panic dumps

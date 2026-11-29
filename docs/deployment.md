@@ -157,7 +157,7 @@ podSecurityContext: { runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, secc
 securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
 probes:                                   # agentpayd modes; web/demo-merchant use GET /
   liveness:  { httpGet: { path: /livez },  periodSeconds: 10, failureThreshold: 3 }
-  readiness: { httpGet: { path: /readyz }, periodSeconds: 5,  failureThreshold: 2 }
+  readiness: { httpGet: { path: /readyz }, periodSeconds: 5,  timeoutSeconds: 3, failureThreshold: 2 }   # > 2 s server check
 terminationGracePeriodSeconds: 32         # D-49
 
 api:     { replicas: 1, resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { cpu: 500m, memory: 256Mi } } }
@@ -252,7 +252,9 @@ protects the reconciler and restart sweep, which assume one owner (D-17, D-18, D
 
 **Probes and dependencies.** `/readyz` checks Postgres and applied migrations only. Redis is not in readiness
 (it fails open, D-42); NATS outage only grows the outbox (D-35), so the worker stays ready and exports
-`agentpay_outbox_lag_seconds`.
+`agentpay_outbox_lag_seconds`. The readiness probe's `timeoutSeconds: 3` sits above the 2 s server-side check
+(`httpapi.ReadyCheckTimeout`), so a slow database yields a 503 rather than a kubelet timeout; the default of 1 s would
+cut the check short.
 
 ## 4. Chart and image store (D-45)
 

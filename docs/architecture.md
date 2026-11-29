@@ -395,7 +395,7 @@ compose's `stop_grace_period` plays the same role.
 | Step | api / gateway | worker | Deadline |
 |------|---------------|--------|----------|
 | 1 | `/readyz` returns 503; keep serving while the Endpoints update propagates | (no traffic) | 5 s |
-| 2 | `http.Server.Shutdown`: stop accepting, drain in-flight requests (equal to the 20 s seller timeout) | Stop consumers: stop fetching, finish the current message, ack or nak it; unacked messages are redelivered after AckWait | 25 s |
+| 2 | `http.Server.Shutdown`: stop accepting, drain in-flight requests (equal to the 20 s seller timeout) | Stop consumers: stop fetching, finish the current message, ack or nak it; unacked messages are redelivered after AckWait | 20 s |
 | 3 | Purchases still waiting at the deadline: request ctx cancels; a payment already `SUBMITTED` is written `UNKNOWN` with a detached context (`context.WithoutCancel`) | Flush relay: finish publishing and marking the current claimed batch, or leave it (the claim lease expires and it is retried); never claim a new one | within step 2 |
 | 4 | — | Reconciler/sweep finish the current item; release the advisory lock | 5 s |
 | 5 | Close the pgx pool, Redis and NATS clients, exit 0 | same | 2 s |
