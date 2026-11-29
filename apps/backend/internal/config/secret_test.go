@@ -10,7 +10,7 @@ func TestRedactURLHidesWholeUserinfo(t *testing.T) {
 		"nats://s3cr3t-token@localhost:4222",
 		"redis://:pw@localhost:6379/0",
 		"postgres://agentpay:pw@localhost:5432/agentpay",
-		"postgres://h/db?password=s3cr3t-token&sslpassword=s3cr3t-token",
+		"postgres://h/db?password=s3cr3t-token&sslpassword=s3cr3t-token&pwd=s3cr3t-token",
 		"nats:s3cr3t-token@localhost:4222",
 		"nats://s3cr3t/token@localhost",
 		"redis://localhost:6379/0#s3cr3t-token",

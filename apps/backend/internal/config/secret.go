@@ -68,7 +68,7 @@ func RedactURL(raw string) string {
 // isSecretKey reports whether a query key names a credential (libpq accepts password and sslpassword).
 func isSecretKey(k string) bool {
 	k = strings.ToLower(k)
-	for _, s := range []string{"pass", "token", "secret", "key"} {
+	for _, s := range []string{"pass", "pwd", "token", "secret", "key", "auth", "cred"} {
 		if strings.Contains(k, s) {
 			return true
 		}
