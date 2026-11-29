@@ -11,9 +11,17 @@ import pytest
 
 from agentpay import (
     AgentPayClient,
+    AgentPayError,
     ApiError,
+    IdempotencyConflict,
+    InsufficientBudget,
+    NotFound,
+    PolicyDenied,
     ProtocolError,
+    RateLimited,
+    RequestInProgress,
     TransportFailure,
+    Unauthorized,
 )
 
 API_KEY = "apk_test_SECRETSECRETSECRET"
@@ -315,6 +323,116 @@ def test_non_problem_error_falls_back_to_api_error(api: FakeApi, client: AgentPa
 
     assert caught.value.status == 503
     assert caught.value.code is None
+
+
+# --- problem+json -> typed exceptions (D-33) ---------------------------------------------------------------
+
+
+def problem(status: int, code: str, **extra: object) -> dict[str, object]:
+    return {
+        "type": f"https://agentpay.dev/problems/{code}",
+        "title": code.replace("_", " ").capitalize(),
+        "status": status,
+        "code": code,
+        "detail": f"{code} detail",
+        "instance": "/v1/purchases",
+        "request_id": "7f3c9a1e-2b44-4d0e-9f51-0c8e2a6b1d77",
+        **extra,
+    }
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "exc"),
+    [
+        (422, "insufficient_budget", InsufficientBudget),
+        (422, "policy_denied", PolicyDenied),
+        (409, "idempotency_conflict", IdempotencyConflict),
+        (409, "request_in_progress", RequestInProgress),
+        (429, "rate_limited", RateLimited),
+        (404, "not_found", NotFound),
+        (401, "unauthenticated", Unauthorized),
+        (403, "forbidden", Unauthorized),
+        (422, "price_exceeds_max", ApiError),
+        (502, "upstream_failed", ApiError),
+        (502, "payment_failed", ApiError),
+        (400, "invalid_request", ApiError),
+        (500, "internal", ApiError),
+        (418, "brand_new_code", ApiError),
+    ],
+)
+def test_problem_code_maps_to_exception(
+    api: FakeApi, client: AgentPayClient, status: int, code: str, exc: type[ApiError]
+) -> None:
+    api.reply(
+        status,
+        problem(status, code, payment_id=PAYMENT["id"]),
+        headers={"Content-Type": "application/problem+json"},
+    )
+
+    with pytest.raises(AgentPayError) as caught:
+        client.purchase(SERVICE["id"], idempotency_key="key-1")
+
+    err = caught.value
+    assert type(err) is exc
+    assert isinstance(err, ApiError)
+    assert err.code == code
+    assert err.status == status
+    assert err.detail == f"{code} detail"
+    assert err.request_id == "7f3c9a1e-2b44-4d0e-9f51-0c8e2a6b1d77"
+    assert err.payment_id == PAYMENT["id"]
+    assert err.idempotency_key == "key-1"
+
+
+def test_mapping_uses_code_not_status(api: FakeApi, client: AgentPayClient) -> None:
+    api.reply(500, problem(500, "not_found"), headers={"Content-Type": "application/problem+json"})
+
+    with pytest.raises(NotFound):
+        client.get_budget()
+
+
+def test_policy_denied_exposes_reason(api: FakeApi, client: AgentPayClient) -> None:
+    api.reply(422, problem(422, "policy_denied", reason="daily_limit"))
+
+    with pytest.raises(PolicyDenied) as caught:
+        client.purchase(SERVICE["id"])
+
+    assert caught.value.reason == "daily_limit"
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "exc"),
+    [(409, "request_in_progress", RequestInProgress), (429, "rate_limited", RateLimited)],
+)
+def test_retry_after_is_parsed(
+    api: FakeApi, client: AgentPayClient, status: int, code: str, exc: type[ApiError]
+) -> None:
+    api.reply(status, problem(status, code), headers={"Retry-After": "2"})
+
+    with pytest.raises(exc) as caught:
+        client.purchase(SERVICE["id"], idempotency_key="key-2")
+
+    assert caught.value.retry_after == 2
+    assert caught.value.idempotency_key == "key-2"
+
+
+@pytest.mark.parametrize("header", ["", "soon", "-1", "1.5", "Wed, 21 Oct 2026 07:28:00 GMT"])
+def test_unusable_retry_after_is_none(api: FakeApi, client: AgentPayClient, header: str) -> None:
+    api.reply(429, problem(429, "rate_limited"), headers={"Retry-After": header})
+
+    with pytest.raises(RateLimited) as caught:
+        client.get_budget()
+
+    assert caught.value.retry_after is None
+
+
+def test_request_id_falls_back_to_header(api: FakeApi, client: AgentPayClient) -> None:
+    api.handler = lambda _req: httpx.Response(502, text="bad gateway", headers={"X-Request-Id": "req-9"})
+
+    with pytest.raises(ApiError) as caught:
+        client.get_budget()
+
+    assert caught.value.request_id == "req-9"
+    assert caught.value.problem == {}
 
 
 # --- secrets (D-20) ----------------------------------------------------------------------------------------

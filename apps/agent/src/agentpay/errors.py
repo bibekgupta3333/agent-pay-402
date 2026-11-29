@@ -27,6 +27,7 @@ class AgentPayError(Exception):
         payment_id: str | None = None,
         idempotency_key: str | None = None,
         problem: Mapping[str, Any] | None = None,
+        retry_after: int | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -37,10 +38,59 @@ class AgentPayError(Exception):
         self.payment_id = payment_id
         self.idempotency_key = idempotency_key
         self.problem: Mapping[str, Any] = problem or {}
+        self.retry_after = retry_after  # Retry-After in seconds, when the server sent one
 
 
 class ApiError(AgentPayError):
     """A non-2xx response; also the fallback for problem codes without a dedicated class."""
+
+
+class InsufficientBudget(ApiError):
+    """``422 insufficient_budget``: the D-12 reservation found too little budget. Final for the key."""
+
+
+class PolicyDenied(ApiError):
+    """``422 policy_denied``: ``reason`` is ``agent_paused``, ``per_tx_max`` or ``daily_limit`` (D-22)."""
+
+    @property
+    def reason(self) -> str | None:
+        reason = self.problem.get("reason")
+        return reason if isinstance(reason, str) else None
+
+
+class IdempotencyConflict(ApiError):
+    """``409 idempotency_conflict``: the key was already used with a different request body (D-15)."""
+
+
+class RequestInProgress(ApiError):
+    """``409 request_in_progress``: the first request with this key still holds its lease. Retry with the same
+    key after ``retry_after`` seconds (D-15)."""
+
+
+class RateLimited(ApiError):
+    """``429 rate_limited``: nothing was stored, so a retry with the same key after ``retry_after`` is safe
+    (D-42)."""
+
+
+class NotFound(ApiError):
+    """``404 not_found``: unknown ID, or one that belongs to another agent."""
+
+
+class Unauthorized(ApiError):
+    """``401 unauthenticated`` (missing, unknown or revoked key) or ``403 forbidden`` (wrong kind of key)."""
+
+
+# Clients switch on ``code``, never on status, title or detail (api-design §1.7).
+_BY_CODE: dict[str, type[ApiError]] = {
+    "insufficient_budget": InsufficientBudget,
+    "policy_denied": PolicyDenied,
+    "idempotency_conflict": IdempotencyConflict,
+    "request_in_progress": RequestInProgress,
+    "rate_limited": RateLimited,
+    "not_found": NotFound,
+    "unauthenticated": Unauthorized,
+    "forbidden": Unauthorized,
+}
 
 
 class TransportFailure(AgentPayError):
@@ -59,7 +109,8 @@ def error_from_response(response: httpx.Response, *, idempotency_key: str | None
     title = _opt_str(problem.get("title"))
     detail = _opt_str(problem.get("detail"))
     message = f"{response.status_code} {code or 'error'}: {detail or title or response.reason_phrase}"
-    return ApiError(
+    cls = _BY_CODE.get(code or "", ApiError)
+    return cls(
         message,
         status=response.status_code,
         code=code,
@@ -69,6 +120,7 @@ def error_from_response(response: httpx.Response, *, idempotency_key: str | None
         payment_id=_opt_str(problem.get("payment_id")),
         idempotency_key=idempotency_key,
         problem=problem,
+        retry_after=_retry_after(response.headers.get("Retry-After")),
     )
 
 
@@ -81,6 +133,13 @@ def _problem_body(response: httpx.Response) -> Mapping[str, Any]:
     except ValueError:
         return {}
     return body if isinstance(body, Mapping) else {}
+
+
+def _retry_after(value: str | None) -> int | None:
+    # Only the delay-seconds form; the API never sends an HTTP date.
+    if value is None or not value.strip().isascii() or not value.strip().isdigit():
+        return None
+    return int(value.strip())
 
 
 def _opt_str(value: object) -> str | None:
