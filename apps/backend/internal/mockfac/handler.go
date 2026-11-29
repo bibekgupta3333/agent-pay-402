@@ -42,6 +42,7 @@ func NewRouter(deps Deps) *gin.Engine {
 	r.GET("/supported", func(c *gin.Context) { c.JSON(http.StatusOK, Supported()) })
 	r.POST("/verify", h.verify)
 	r.POST("/settle", h.settle)
+	r.POST("/rpc", h.rpc)
 	if deps.Scenarios {
 		r.POST("/_scenario", h.setScenario)
 	}
