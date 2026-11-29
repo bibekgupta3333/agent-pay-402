@@ -147,7 +147,10 @@ func checkRequired(r PaymentRequired, expectedAsset string) (PaymentRequired, er
 	return r, nil
 }
 
-// checkRequirements enforces D-03/D-06 and the signing allowlist of x402-protocol.md §10.
+// checkRequirements enforces D-03/D-06 and the shape of the signing allowlist of x402-protocol.md §10.
+// It checks that extra.name/version are present, not their values: pinning the EIP-712 domain to
+// name "USDC", version "2" is the signer's job (D-21), so a 402 naming another domain still decodes
+// and is refused where we would sign it.
 func checkRequirements(r PaymentRequirements, expectedAsset string) error {
 	switch {
 	case r.Scheme != SchemeExact:
@@ -162,6 +165,8 @@ func checkRequirements(r PaymentRequirements, expectedAsset string) error {
 		return fmt.Errorf("%w: payTo %.64q", ErrInvalid, r.PayTo)
 	case r.MaxTimeoutSeconds <= 0:
 		return fmt.Errorf("%w: maxTimeoutSeconds %d", ErrInvalid, r.MaxTimeoutSeconds)
+	// extra.name/version are the EIP-712 domain, which exact on EVM with EIP-3009 requires
+	// (EXACT-EVM §1). Another scheme or transfer method would not need them.
 	case r.Extra.Name == "" || r.Extra.Version == "":
 		return fmt.Errorf("%w: extra.name and extra.version are required", ErrInvalid)
 	case r.Extra.AssetTransferMethod != "" && r.Extra.AssetTransferMethod != "eip3009":

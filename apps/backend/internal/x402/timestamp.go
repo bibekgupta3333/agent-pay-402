@@ -36,6 +36,9 @@ func (ts Timestamp) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON accepts only a JSON string matching ^"(0|[1-9][0-9]{0,17})"$, so every accepted
 // input re-marshals to the same bytes. Numbers, signs, leading zeros and null are rejected.
+// Rejecting leading zeros is interop-safe: the spec says "decimal string" and the reference
+// senders (Go strconv/big.Int, TypeScript BigInt/String) all emit canonical decimals, as does
+// money.Amount for amounts.
 func (ts *Timestamp) UnmarshalJSON(b []byte) error {
 	s := string(b)
 	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' || !isCanonicalUint(s[1:len(s)-1]) {

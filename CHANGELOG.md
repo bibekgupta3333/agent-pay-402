@@ -26,9 +26,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - `internal/x402` (D-03): x402 V2 wire types (`PaymentRequired`, `PaymentRequirements`, `PaymentPayload`,
   `SettlementResponse`) with `money.Amount` amounts and a strict string `Timestamp`; base64 JSON codec for
   `PAYMENT-REQUIRED`, `PAYMENT-SIGNATURE` and `PAYMENT-RESPONSE` that rejects any version but 2, any scheme but `exact`,
-  any network but `eip155:84532` and unexpected assets with typed errors (golden files, fuzz test); and pure
-  `Match(req, payload, now)` for amount, recipient, asset, network, scheme, EIP-712 domain and the validity window
-  (6 s minimum left, as the reference facilitator).
+  any network but `eip155:84532`, unexpected assets and repeated or case-variant JSON keys with typed errors, skips
+  `accepts` entries we cannot pay, and round-trips unknown keys so `accepted` echoes as advertised (golden files, fuzz
+  test); and pure `Match(req, payload, now)` for amount, recipient, asset, network, scheme, `maxTimeoutSeconds`, the
+  whole `extra` and the validity window (at least 6 s left as the reference facilitator requires, at most
+  `maxTimeoutSeconds` + 5 s, D-19).
 
 ### Changed
 
