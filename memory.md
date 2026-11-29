@@ -2,6 +2,16 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — Commit granularity and merge strategy
+
+- **User asked for large changes to be broken into multiple logical commits.** Squash-merge (used for M0) collapses
+  them, and GitHub's rebase button rewrites every commit with `GitHub <noreply@github.com>` as committer (review of
+  PR #11 caught this; all M0 squash commits on `main` already have it). So merges are local fast-forwards:
+  `git rebase origin/main && git rebase --exec 'make all' origin/main && git push origin HEAD:main`. CI only tests a
+  PR's head, so the `--exec` run is what proves each commit builds on its own.
+- **Dependabot PRs break D-40** (the commit author would be the bot). Reapply the bump as our own commit and close
+  the bot PR with a link.
+
 ## 2026-11-29 — M0 exit (`v0.0.1`)
 
 - **Independent review earned its keep.** Every M0 PR got a reviewer agent that saw only the diff and the binding

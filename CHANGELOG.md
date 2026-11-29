@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Changed
+
+- D-40: large changes are split into logical commits; PRs merge by fast-forwarding `main` locally (no GitHub
+  squash/rebase buttons) so author and committer stay the owner; bot PRs are reapplied as owner commits.
+
+### Security
+
+- Bump `github.com/quic-go/quic-go` to 0.59.1 (indirect, via Gin).
+
 ## [0.0.1] - 2026-11-29
 
 First milestone (M0): the planning docs, the monorepo, tooling and CI, the local stack (Postgres, Redis, NATS), the

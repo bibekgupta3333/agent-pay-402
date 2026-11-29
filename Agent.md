@@ -60,6 +60,13 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
 ## Git
 
 - Author and committer: `bibekgupta3333 <bibekgupta3333@gmail.com>` only. **No `Co-Authored-By` trailers** (D-40).
+- **Small, logical commits.** Split a large change into commits that each do one thing and build and pass tests on
+  their own (e.g. migration → repository → service → handler → docs). **Merging = fast-forward from the command line**,
+  never GitHub's squash/rebase buttons (they rewrite commits and set the committer to GitHub):
+  `git rebase origin/main && git rebase --exec 'make all' origin/main && git push origin HEAD:main`. GitHub then
+  marks the PR merged. Every commit on `main` keeps the owner as author *and* committer (D-40).
+- **Bot PRs (Dependabot) are never merged as-is:** reapply the change as our own commit and close the bot PR, so
+  every commit on `main` is authored by the owner (D-40).
 - Conventional Commits; branch `feat/<topic>`, `fix/<topic>`, `docs/<topic>`. **No WBS IDs in commit messages or PR
   titles.**
 
