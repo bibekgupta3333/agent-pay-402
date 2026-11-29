@@ -40,6 +40,7 @@ func TestConfigDefaults(t *testing.T) {
 		{"NATSURL", c.NATSURL, DefaultNATSURL},
 		{"APIAddr", c.APIAddr, ":8080"},
 		{"GatewayAddr", c.GatewayAddr, ":8081"},
+		{"GatewayPublicURL", c.GatewayPublicURL, "http://localhost:8081"},
 		{"Network", c.Network, "eip155:84532"},
 		{"Facilitator", string(c.Facilitator), "mock"},
 	}
@@ -117,6 +118,22 @@ func TestConfigRejectsBadValues(t *testing.T) {
 		_, err := Load(env(map[string]string{key: val}))
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), key) {
 			t.Errorf("%s=%q: err = %v", key, val, err)
+		}
+	}
+}
+
+func TestConfigGatewayPublicURL(t *testing.T) {
+	c, err := Load(env(map[string]string{"GATEWAY_PUBLIC_URL": "https://gw.example.test/"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.GatewayPublicURL != "https://gw.example.test" {
+		t.Errorf("trailing slash kept: %q", c.GatewayPublicURL)
+	}
+	for _, bad := range []string{"localhost:8081", "ftp://gw", "http://", "http://u:p@gw", "http://gw?x=1", "http://gw#f"} {
+		_, err := Load(env(map[string]string{"GATEWAY_PUBLIC_URL": bad}))
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "GATEWAY_PUBLIC_URL") {
+			t.Errorf("GATEWAY_PUBLIC_URL=%q: err = %v", bad, err)
 		}
 	}
 }

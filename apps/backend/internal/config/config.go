@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -30,6 +31,9 @@ const (
 	DefaultNATSURL     = "nats://localhost:14222"
 	DefaultAPIAddr     = ":8080"
 	DefaultGatewayAddr = ":8081"
+	// DefaultGatewayPublicURL is how agents reach the gateway locally; each service's
+	// gateway_url is built under it.
+	DefaultGatewayPublicURL = "http://localhost:8081"
 )
 
 // Sentinel errors returned (wrapped) by Load and Validate.
@@ -54,10 +58,12 @@ type Config struct {
 	AdminToken  Secret
 	APIAddr     string
 	GatewayAddr string
-	Network     string
-	Facilitator Facilitator
-	DemoMode    bool
-	LogLevel    slog.Level
+	// GatewayPublicURL is the gateway's base URL as agents reach it (GATEWAY_PUBLIC_URL).
+	GatewayPublicURL string
+	Network          string
+	Facilitator      Facilitator
+	DemoMode         bool
+	LogLevel         slog.Level
 }
 
 // Load reads every variable through lookup, applies defaults and validates the result.
@@ -71,14 +77,15 @@ func Load(lookup LookupFunc) (Config, error) {
 	}
 
 	c := Config{
-		DatabaseURL: get("DATABASE_URL", ""),
-		RedisURL:    get("REDIS_URL", DefaultRedisURL),
-		NATSURL:     get("NATS_URL", DefaultNATSURL),
-		AdminToken:  NewSecret([]byte(get("AGENTPAY_ADMIN_TOKEN", ""))),
-		APIAddr:     get("API_ADDR", DefaultAPIAddr),
-		GatewayAddr: get("GATEWAY_ADDR", DefaultGatewayAddr),
-		Network:     get("NETWORK", NetworkBaseSepolia),
-		Facilitator: Facilitator(get("FACILITATOR", string(FacilitatorMock))),
+		DatabaseURL:      get("DATABASE_URL", ""),
+		RedisURL:         get("REDIS_URL", DefaultRedisURL),
+		NATSURL:          get("NATS_URL", DefaultNATSURL),
+		AdminToken:       NewSecret([]byte(get("AGENTPAY_ADMIN_TOKEN", ""))),
+		APIAddr:          get("API_ADDR", DefaultAPIAddr),
+		GatewayAddr:      get("GATEWAY_ADDR", DefaultGatewayAddr),
+		GatewayPublicURL: strings.TrimRight(get("GATEWAY_PUBLIC_URL", DefaultGatewayPublicURL), "/"),
+		Network:          get("NETWORK", NetworkBaseSepolia),
+		Facilitator:      Facilitator(get("FACILITATOR", string(FacilitatorMock))),
 	}
 
 	var errs []error
@@ -131,18 +138,30 @@ func (c Config) validate(skip map[string]bool) []error {
 	if c.Network != NetworkBaseSepolia {
 		errs = append(errs, fmt.Errorf("NETWORK %q: %w", c.Network, ErrNetworkNotOK))
 	}
+	if !isBaseURL(c.GatewayPublicURL) {
+		// The value is not echoed: a malformed URL could carry credentials.
+		errs = append(errs, fmt.Errorf("GATEWAY_PUBLIC_URL: want an http(s) base URL without credentials, query or fragment: %w", ErrInvalid))
+	}
 	if c.Facilitator != FacilitatorMock && c.Facilitator != FacilitatorPublic {
 		errs = append(errs, fmt.Errorf("FACILITATOR %q (want mock or public): %w", c.Facilitator, ErrInvalid))
 	}
 	return errs
 }
 
+// isBaseURL reports whether s is an absolute http(s) URL with a host and no credentials,
+// query or fragment, so a path can be appended to it. Pure.
+func isBaseURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
+		u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
 // redactedView is what every printing path shows: secrets masked, URL passwords removed.
 func (c Config) redactedView() string {
 	return fmt.Sprintf("Config{DatabaseURL:%s RedisURL:%s NATSURL:%s MasterKey:%s AdminToken:%s "+
-		"APIAddr:%s GatewayAddr:%s Network:%s Facilitator:%s DemoMode:%t LogLevel:%s}",
+		"APIAddr:%s GatewayAddr:%s GatewayPublicURL:%s Network:%s Facilitator:%s DemoMode:%t LogLevel:%s}",
 		RedactURL(c.DatabaseURL), RedactURL(c.RedisURL), RedactURL(c.NATSURL), redacted, redacted,
-		c.APIAddr, c.GatewayAddr, c.Network, c.Facilitator, c.DemoMode, c.LogLevel)
+		c.APIAddr, c.GatewayAddr, c.GatewayPublicURL, c.Network, c.Facilitator, c.DemoMode, c.LogLevel)
 }
 
 // String returns the redacted view (used by %v and %+v).
@@ -159,6 +178,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("nats_url", RedactURL(c.NATSURL)),
 		slog.String("api_addr", c.APIAddr),
 		slog.String("gateway_addr", c.GatewayAddr),
+		slog.String("gateway_public_url", c.GatewayPublicURL),
 		slog.String("network", c.Network),
 		slog.String("facilitator", string(c.Facilitator)),
 		slog.Bool("demo_mode", c.DemoMode),
