@@ -58,6 +58,14 @@ func TestFacilitatorClientSettle(t *testing.T) {
 		}
 	})
 
+	t.Run("settled with the required amount", func(t *testing.T) {
+		c := newClient(t, reply(200, `{"success":true,"transaction":"`+fixtureTx+`","network":"eip155:84532","amount":"10000"}`), HTTPClientOptions{})
+		res, err := c.Settle(ctx, fixturePayload(), fixtureRequirements())
+		if err != nil || res.Amount == nil || *res.Amount != 10000 {
+			t.Fatalf("Settle = %+v, %v", res, err)
+		}
+	})
+
 	// D-18: settlement_pending and unexpected_settle_error are answers, but open ones.
 	t.Run("open failures are values that are not definite", func(t *testing.T) {
 		for _, body := range []string{pendingBody, openBody} {
@@ -165,6 +173,7 @@ func TestFacilitatorClientSettle(t *testing.T) {
 			"success on 4xx":     reply(400, settledBody),
 			"success on 202":     reply(202, settledBody),
 			"other payer":        reply(200, `{"success":true,"transaction":"`+fixtureTx+`","network":"eip155:84532","payer":"`+fixturePayTo+`"}`),
+			"other amount":       reply(200, `{"success":true,"transaction":"`+fixtureTx+`","network":"eip155:84532","amount":"10001"}`),
 			"redirect":           http.RedirectHandler("https://example.com/settle", http.StatusTemporaryRedirect).ServeHTTP,
 			"404 html":           reply(404, `<html>not found</html>`),
 			"empty 200":          reply(200, ``),

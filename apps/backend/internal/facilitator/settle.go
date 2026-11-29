@@ -48,6 +48,10 @@ func (c *HTTPClient) settle(ctx context.Context, p x402.PaymentPayload, r x402.P
 		return x402.SettlementResponse{}, unknown("%w: success with HTTP %d", ErrBadResponse, ex.status)
 	case res.Payer != "" && !samePayer(res.Payer, p):
 		return x402.SettlementResponse{}, unknown("%w: payer %.64q is not the authorization's from", ErrBadResponse, res.Payer)
+	// exact moves exactly the required amount (D-03, D-08); a success reporting anything else
+	// is not the transfer we asked for.
+	case res.Success && res.Amount != nil && *res.Amount != r.Amount:
+		return x402.SettlementResponse{}, unknown("%w: settled amount %s, required %s", ErrBadResponse, res.Amount, r.Amount)
 	}
 	return res, nil
 }
