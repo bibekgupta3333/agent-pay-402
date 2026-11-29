@@ -26,8 +26,8 @@ DATABASE_URL ?= postgres://agentpay:agentpay@localhost:55432/agentpay?sslmode=di
 REDIS_URL    ?= redis://localhost:56379/0
 NATS_URL     ?= nats://localhost:54222
 INFRA_ENV := DATABASE_URL='$(DATABASE_URL)' REDIS_URL='$(REDIS_URL)' NATS_URL='$(NATS_URL)'
-# Dummy dev-only secrets so config validation passes locally; never used outside compose (D-48).
-DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='0000000000000000000000000000000000000000000000000000000000000000' \
+# Dummy dev-only secrets (master key = base64 of 32 zero bytes) so config validation passes locally; never used outside compose (D-48).
+DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' \
 	AGENTPAY_ADMIN_TOKEN='dev-admin-token'
 
 .PHONY: help all fmt fmt-check lint vet test test-integration race build up down migrate audit clean
@@ -35,7 +35,7 @@ DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='0000000000000000000000000000000000000000
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-all: fmt-check lint test build ## fmt-check, lint, test, build
+all: fmt-check vet lint test build ## fmt-check, vet, lint, test, build
 
 fmt: ## Format Go code (gofmt + goimports)
 	@for m in $(GO_MODULES); do (cd $$m && $(GOLANGCI) fmt --config $(LINT_CONFIG) ./...) || exit 1; done
@@ -59,7 +59,7 @@ race: ## Run unit tests with the race detector
 	@for m in $(GO_MODULES); do (cd $$m && go test -race ./...) || exit 1; done
 
 test-integration: ## Run integration tests against Postgres, Redis and NATS (make up first)
-	cd $(BACKEND_DIR) && $(INFRA_ENV) go test -tags integration -count=1 ./...
+	@for m in $(GO_MODULES); do (cd $$m && $(INFRA_ENV) $(DEV_SECRETS_ENV) go test -tags integration -count=1 ./...) || exit 1; done
 
 build: ## Build agentpayd, demo-merchant, mockfacilitator into bin/
 	@mkdir -p $(BIN_DIR)

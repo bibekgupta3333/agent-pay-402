@@ -15,15 +15,13 @@ linters:
       # Match on the resolved package path, so an aliased import of "time" is caught too.
       analyze-types: true
       forbid:
-        - pattern: ^time\.Now$
-          msg: "D-32: take a clock.Clock (or a `now time.Time` parameter); time.Now is only allowed in internal/clock and cmd/"
+        - pattern: ^time\.(Now|Since|Until)$
+          msg: "D-32: take a clock.Clock (or a `now time.Time` parameter); wall-clock reads are only allowed in internal/clock"
   exclusions:
     generated: lax
     rules:
-      # D-32: the real clock and the composition roots may read wall time.
+      # D-32: only the real clock reads wall time; cmd/ wires in clock.System.
       - path: (^|/)internal/clock/
-        linters: [forbidigo]
-      - path: (^|/)cmd/
         linters: [forbidigo]
 
 formatters:
