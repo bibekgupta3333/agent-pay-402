@@ -3,15 +3,17 @@
 Status: **Planned** (nothing is built yet). This document says how AgentPay is tested and how we show that money is
 safe. It expands **D-35** (testing) and **D-37** (CI) from [design-decisions.md](design-decisions.md), which is
 binding. Milestones and exit criteria are in [implementation-roadmap.md](implementation-roadmap.md); the task list is
-[WBS.md](../WBS.md).
+[WBS.md](../WBS.md); how the chart, kind and EKS are run is in [deployment.md](deployment.md).
 
-AgentPay is a learning project. The goal of testing is not coverage numbers; it is evidence for four promises:
+AgentPay is a learning project. The goal of testing is not coverage numbers; it is evidence for five promises:
 
 1. **No overspend.** An agent never spends more than its budget, even with 1,000 requests at once (D-12).
 2. **No double payment.** A retried request never settles twice (D-15, D-16).
 3. **No lost money.** The ledger always balances and matches the budget counters (D-09, D-11).
 4. **No guessing.** A crash or timeout leaves a payment in a known state that is resumed or reconciled, never released
    on a guess (D-14, D-17, D-18).
+5. **Infrastructure can fail without touching money.** Redis down never blocks or corrupts a purchase; NATS down
+   never loses or duplicates an event; a killed pod behaves like a crash (D-42, D-43, D-44).
 
 Load numbers in §10 are **test targets, not achieved benchmarks**.
 
@@ -21,7 +23,8 @@ Load numbers in §10 are **test targets, not achieved benchmarks**.
 
 1. **Pure code gets table tests; I/O code gets real dependencies.** The ~30 % functional core (D-30) has no I/O and no
    clock, so it is tested with tables and golden files. Repositories and orchestrators are tested against real
-   Postgres, not mocks of SQL.
+   Postgres, Redis and NATS (compose services), not mocks of SQL or of the broker. Unit tests of callers use the
+   in-memory fakes behind `ratelimit.Limiter`, `cache.Cache` and the events publisher (D-42).
 2. **Time is injected.** Code takes a `clock.Clock` and pure functions take `now` (D-32). Tests never sleep to wait for
    a timeout; they advance a fake clock.
 3. **Every safety check must be able to fail.** Each one has a planted failure that proves the test catches the bug it
@@ -32,6 +35,8 @@ Load numbers in §10 are **test targets, not achieved benchmarks**.
    proven otherwise.
 6. **Testnet is for evidence, not for testing.** Every automated test runs against `mockfacilitator`. The real chain is
    touched only by the manual smoke test and the daily report (§11).
+7. **Kill the dependency, not a mock of it.** Outage tests stop the real Redis or NATS container (or delete the real
+   pod) and assert on the money invariants afterwards (§5.3, §5.5).
 
 ---
 
@@ -40,29 +45,34 @@ Load numbers in §10 are **test targets, not achieved benchmarks**.
 ```mermaid
 flowchart TB
     U["Unit (pure, table-driven, golden files, fuzz seeds)<br/>money · x402 · state machine · policy · ledger builders · HMAC · backoff"]
-    I["Integration (real Postgres via compose, build tag integration)<br/>store · migrations · ledger · budgets · idempotency · orchestrator · API"]
-    C["Concurrency<br/>1,000-goroutine reservation · same-key idempotency · dispatcher claims"]
-    F["Fault injection<br/>mockfacilitator scenarios · failpoint process kills"]
+    I["Integration (real Postgres, Redis, NATS via compose, build tag integration)<br/>store · migrations · ledger · budgets · idempotency · orchestrator · API · limiter · outbox relay · consumers"]
+    C["Concurrency<br/>1,000-goroutine reservation · same-key idempotency · relay claims"]
+    F["Fault injection<br/>mockfacilitator scenarios · failpoint process kills · Redis/NATS outages"]
+    K["Kubernetes<br/>helm lint · kubeconform · helm test · kind smoke · pod kills"]
     A["Invariant audit (make audit, INV-1..INV-6)"]
-    L["Load (k6, nightly/manual) · Testnet smoke (manual)"]
-    U --> I --> C --> F --> L
+    L["Load (k6 against kind, nightly/manual) · Testnet smoke (manual)"]
+    U --> I --> C --> F --> K --> L
     A -.-> I
     A -.-> C
     A -.-> F
+    A -.-> K
     A -.-> L
 ```
 
 | Layer | Location | What it covers | Runs |
 |---|---|---|---|
 | Unit | `internal/**/*_test.go` | Pure functions and small structs with fakes | Every PR, `-race` |
-| Integration | `internal/**/*_integration_test.go`, `//go:build integration` | Real Postgres: migrations, ledger, budgets, payments, idempotency, outbox, HTTP API | Every PR (Postgres service) |
+| Integration | `internal/**/*_integration_test.go`, `//go:build integration` | Real Postgres, Redis and NATS: migrations, ledger, budgets, payments, idempotency, rate limiter, caches, outbox relay, JetStream consumers, HTTP API | Every PR (Postgres, Redis, NATS services) |
 | Concurrency | `test/concurrency/` (`integration` tag) | D-12 reservation, D-15 same-key, D-25 `SKIP LOCKED` | Every PR; `-count=20` nightly |
+| Dependency outage | `test/outage/` (`integration` tag) | Redis or NATS container stopped and restarted mid-test (§5.3) | Every PR (single-outage tests); under load nightly |
 | Fault | `test/faults/` (`integration` tag) | `mockfacilitator` scenarios, slow upstream, retry storm | Nightly; short subset on PR |
 | Process kill | `test/faults/kill_test.go` (`integration,failpoint` tags) | `agentpayd` killed at each crash point, restart, invariants | Nightly |
+| Chart | `deploy/helm/agentpay` | `helm lint`, `helm template` + `kubeconform`, schema rejects bad values (§5.4) | Every PR |
+| kind | `test/k8s/` (`k8s` tag) | Chart install, `helm test`, smoke purchase, pod kills (§5.4, §5.5) | Nightly |
 | Audit | `agentpayd audit` / `make audit` | INV-1..INV-6 over the live database | After every suite above |
 | Python | `agent/tests/` (pytest) | Client, research agent, webhook consumer | Every PR |
 | Web | `web/**/*.test.ts(x)` | Lint, build, a few component tests | Every PR |
-| Load | `test/k6/` | 1,000 VUs, 100,000 payments | Manual / nightly (M6) |
+| Load | `test/k6/` | 1,000 VUs, 100,000 payments against the kind install | Manual / weekly (M7) |
 | Testnet smoke | `make testnet-smoke` | One real Base Sepolia payment | Manual, evidence = tx hash |
 
 ---
@@ -81,6 +91,8 @@ Table-driven, no I/O, no clock, no goroutines unless the unit is about concurren
 | `internal/policy` (D-22) | Each rule alone with boundaries (`= limit` allowed, `limit + 1 unit` denied, empty allowlist, paused agent); evaluation order (first failure wins); reason codes | `TestRuleStatus`, `TestRuleAllowlist`, `TestRulePerTxMax`, `TestRuleDailyLimit`, `TestRuleApprovalThreshold`, `TestEvaluateOrder` |
 | `internal/ledger` builders (D-09, D-10) | `Fund`, `Reserve`, `Settle`, `Release` produce postings that **sum to zero** and hit exactly the D-10 accounts | `TestBuildersSumToZero`, `TestBuilderAccounts` |
 | `internal/outbox` (D-26) | HMAC-SHA256 against a fixed vector; tamper detection; backoff schedule for attempts 1–8 then `dead` | `TestWebhookSignatureVector`, `TestVerifyRejectsTampered`, `TestBackoffSchedule` |
+| `internal/ratelimit` (D-42) | Limiter middleware with the in-memory fake: `429 rate_limited` + `Retry-After`; a failing client allows the request and bumps the fail-open counter | `TestRateLimited429NoPaymentRow`, `TestLimiterFailsOpen` |
+| `cmd/agentpayd` modes (D-01) | `api|gateway|worker|all|migrate` dispatch; unknown mode exits 2 | `TestModeDispatch` |
 | `internal/reconcile` (D-18) | Decision function over (used?, `validBefore`, now): settle / fail+release / wait | `TestReconcileBranches` |
 | `internal/gateway` (D-05) | Order of calls with fake facilitator and fake upstream: no settle on upstream failure | `TestGatewaySettlesAfterUpstream`, `TestGatewayNoSettleOnUpstreamFailure`, `TestGateway402Golden` |
 | `internal/payment` orchestrator (D-14) | With recording fakes for store, signer and seller: the state commit happens **before** each side effect | `TestCommitBeforeSideEffect`, `TestRetryReusesAuthorization` |
@@ -95,8 +107,8 @@ under `testdata/fuzz/<Target>/`.
 
 ### 4.1 Integration (real Postgres)
 
-- Build tag `integration`. `make test-integration` runs `go test -tags integration ./...` against the compose Postgres
-  (`make up`); CI uses a `postgres:16` service container.
+- Build tag `integration`. `make test-integration` runs `go test -tags integration ./...` against the compose Postgres,
+  Redis and NATS (`make up`); CI uses `postgres:16`, `redis:7` and `nats` (JetStream enabled) service containers.
 - Each test gets a fresh schema: the harness creates `test_<random>` schema, runs the migration runner into it, and
   drops it afterwards, so tests can run in parallel and never see each other's rows.
 - Covered: migrations (`TestMigrateFresh`, `TestMigrateIdempotent`, `TestMigrateRefusesEditedFile`), `WithTx`,
@@ -107,16 +119,37 @@ under `testdata/fuzz/<Target>/`.
   `TestMissingIdempotencyKey400`), policy (`TestPolicyDeniedWritesNoLedger`), approvals (`TestApprovalFlow`), outbox
   (`TestOutboxSameTransaction`), the HTTP API (`TestCreateAgentShowsKeyOnce`, `TestStatsOverview`,
   `TestPaymentsCursorPagination`), and the end-to-end purchase with `mockfacilitator` and `demo-merchant` started
-  in-process (`TestMinimalPurchaseMock`, `TestSettledPurchaseLedger`).
+  in-process (`TestMinimalPurchaseMock`, `TestSettledPurchaseLedger`), and the mode skeleton
+  (`TestReadyzFailsWithoutDB`).
 - Every integration test package ends with an audit check (`audit.MustBeClean(t, db)`), the same queries as §6.
 
-### 4.2 Concurrency
+### 4.2 Integration (real Redis and NATS)
+
+Redis and NATS tests use the compose services. Isolation: each Redis test uses a random key prefix
+(`test:<random>:`); each NATS test creates its own stream (`TEST_<random>`, subjects `test.<random>.>`) and deletes it
+afterwards, so tests run in parallel and never share messages. The stream config under test is the production one
+(D-43) apart from the name.
+
+| Test | Covers | Pass condition |
+|---|---|---|
+| `TestTokenBucketLua` (D-42) | The Lua token bucket with `now` passed in | Burst of N allowed, N+1 denied, one token back after `1/rate` seconds of passed-in time; one round trip per check |
+| `TestCatalogCacheInvalidatedOnWrite` (D-42) | 60 s catalog cache | A `POST /v1/services` is visible on the next `GET` without waiting for the TTL |
+| `TestCatalogFallsThroughWhenRedisDown` (D-42) | Cache miss path | With a closed Redis client, `GET /v1/services` is served from Postgres |
+| `TestEnsureStreamIdempotent` (D-43) | Stream setup on worker start | Second call changes nothing; limits, storage and duplicate window match D-43 |
+| `TestRelayPublishesAndMarks` (D-25) | Relay happy path | Each outbox row becomes one stream message with `Nats-Msg-Id = event_id`, then `published_at` is set |
+| `TestConsumersSurviveRestart` (D-43) | Durable consumers `webhooks`, `reconcile-trigger`, `stats` | Messages published while a consumer is stopped are processed after it restarts; none skipped |
+| `TestUnknownEventTriggersReconcile` (D-43, D-18) | `reconcile-trigger` | A `payment.unknown` event causes an immediate reconcile attempt; with the consumer stopped, the poller still resolves it |
+| `TestDeliveryGoesDeadAfter8` (D-26) | `webhooks` consumer backoff | After 8 failed deliveries the delivery is `dead` and the message is terminated, not redelivered forever |
+
+The duplicate-delivery and outage tests are in §5.3 because they kill or skip something on purpose.
+
+### 4.3 Concurrency
 
 | Test | Setup | Pass condition |
 |---|---|---|
 | `TestConcurrentReservationsNeverOverspend` (D-12) | One agent, limit $10.00. **1,000 goroutines** each call `Reserve($0.05)` at once (start barrier) | Exactly 200 succeed, 800 get `ErrInsufficientBudget`; `budgets.reserved = 10_000_000`; counter equals ledger balance; INV-1..INV-3 clean; green under `-race` |
 | `TestIdempotencyConcurrentSameKey` (D-15) | 50 goroutines send the same `Idempotency-Key` and body | One payment row, one settle call at `mockfacilitator`, 50 identical responses |
-| `TestTwoDispatchersNeverDoubleClaim` (D-25) | 2 dispatchers, 1,000 outbox rows | Every row delivered, none claimed twice (receiver counts by event ID) |
+| `TestTwoRelaysNeverDoubleClaim` (D-25) | 2 relays, 1,000 outbox rows | Every row published, none claimed twice (stream message count and consumer counts by event ID) |
 | `TestAgentsIsolated` | 3 agents purchasing in parallel | No posting touches another agent's accounts; each budget matches its own ledger |
 
 Nightly runs the concurrency package with `-count=20` to shake out rare interleavings.
@@ -158,7 +191,8 @@ point: no deferred cleanup, no graceful shutdown, like a real crash.
 | `purchase.after_submitted_commit` | `SUBMITTED` committed, before the HTTP call | `SUBMITTED` | Sweep → `UNKNOWN`; reconciler: nonce unused, `validBefore` passes → `FAILED` + release |
 | `gateway.after_settle_before_response` | Seller settled, response not yet written | buyer `SUBMITTED` | Sweep → `UNKNOWN`; reconciler: nonce used → `SETTLED` |
 | `purchase.after_response_before_commit` | Buyer got `PAYMENT-RESPONSE`, crash before committing `SETTLED` | `SUBMITTED` | Sweep → `UNKNOWN`; reconciler → `SETTLED` |
-| `outbox.after_deliver_before_mark` | Webhook delivered, not marked delivered | outbox row pending | Redelivered with the same event ID (at-least-once, D-26) |
+| `outbox.after_publish_before_mark` | Relay got the PubAck, crash before marking the row published | outbox row unpublished | Republished with the same `Nats-Msg-Id`; JetStream drops it inside the 2-minute duplicate window (D-43) |
+| `consumer.after_effect_before_ack` | Webhook delivered (or reconcile done), crash before ack | message unacked | Redelivered. `reconcile-trigger` and `stats` find `event_id` in `processed_events` and ack without repeating the effect; a webhook may reach the receiver twice with the same event ID, which is the at-least-once contract (D-26) |
 
 `TestKillAtEachCrashPoint` is a table over these rows. For each: start `agentpayd` (the `failpoint` build) with the
 env var, send one purchase, wait for the process to exit, restart without the env var, advance past `validBefore`
@@ -168,6 +202,62 @@ env var, send one purchase, wait for the process to exit, restart without the en
 - `mockfacilitator` settle count for its nonce ≤ 1;
 - `budgets.limit = available + reserved + spent` and the counters equal the ledger;
 - `make audit` exits 0.
+
+The two outbox/consumer rows assert on events instead of payments: the stream holds exactly one message per
+`event_id`, and every consumer's effect happened once (webhook receiver counts by event ID, allowing a repeat only for
+the webhook row).
+
+### 5.3 Dependency outages (Redis, NATS)
+
+Outage tests stop and start the **real** compose container (`docker compose stop redis` / `start`, driven from the
+test through a small helper) rather than injecting errors into a client. They run serially (`-p 1`) because the
+containers are shared. Each ends with the §6 audit.
+
+| Test | Setup | Pass condition |
+|---|---|---|
+| `TestPurchaseSucceedsWhenRedisDown` (D-42) | Stop Redis, run 20 purchases, start Redis | All 20 settle; no `429`; `agentpay_ratelimit_fail_open_total` ≥ 20; catalog served from Postgres; audit clean. Budget still caps spend: an agent with $0.10 left gets `insufficient_budget` on the third $0.05 purchase |
+| `TestOutboxDrainsAfterNatsOutage` (D-25, D-43) | Stop NATS, run 50 purchases, check `agentpay_outbox_pending` = 50, start NATS | All 50 purchases settle while NATS is down (the payment path never waits on NATS); after restart the backlog reaches 0 within 30 s; the webhook receiver sees each of the 50 event IDs **exactly once**; stream message count = 50 |
+| `TestRelayCrashAfterPublishNoDuplicateDelivery` (D-25, D-43) | Relay publishes a batch, the test stops it before the mark (hook), restart the relay | The rows are republished with the same `Nats-Msg-Id`; stream message count is unchanged; each consumer handles each event once |
+| `TestConsumerRedeliveryIsIdempotent` (D-43) | A consumer handles a message, the test withholds the ack, JetStream redelivers after `AckWait` | `processed_events` has one row per `(consumer, event_id)`; the effect (reconcile attempt, stats refresh) ran once; delivery count = 2 |
+| `TestFaultRedisOutageUnderLoad` (M7) | Purchase loop (20 agents, 2 min); Redis stopped for 30 s in the middle | No purchase fails because of Redis; fail-open metric > 0 during the gap and flat after; audit clean |
+| `TestFaultNatsOutageUnderLoad` (M7) | Same loop; NATS stopped for 60 s in the middle | No purchase fails; outbox backlog peaks then drains to 0; every event delivered once; audit clean |
+
+### 5.4 Helm chart and kind
+
+The chart is tested at three levels, cheapest first. Commands are in [deployment.md](deployment.md).
+
+| Level | What runs | Catches | Runs |
+|---|---|---|---|
+| Lint | `helm lint deploy/helm/agentpay -f <values>` for `values.yaml`, `values-kind.yaml`, `values-eks.yaml`; `values.schema.json` validates every values file | Template syntax errors, missing required values, wrong types (planted `replicas: "two"` must fail) | Every PR |
+| Render + schema | `helm template agentpay deploy/helm/agentpay -f <values> \| kubeconform -strict -summary -kubernetes-version <EKS version>` for the kind and EKS values | Invalid Kubernetes objects, wrong API versions, typos in field names; a script also asserts every container sets requests/limits, both probes and `runAsNonRoot`, and that summed requests fit ~1.2 vCPU / 2 GiB (D-44, D-46) | Every PR |
+| `helm test` | A hook pod (`helm.sh/hook: test`, non-root `curl`) that calls `/readyz` on the api and gateway Services and exits non-zero on anything but `200` | Pods that start but are not ready: wrong `DATABASE_URL`, migrations not applied, missing Secret | kind nightly; once per EKS install |
+
+**kind smoke test** (`make kind-up`, `test/k8s/smoke_test.go`, build tag `k8s`): create a kind cluster, load the
+locally built images, `make k8s-secrets` with test values, `helm upgrade --install` with `values-kind.yaml`, wait for
+the migrate hook Job and all Deployments, run `helm test agentpay`, then over `kubectl port-forward` create an agent,
+top it up and make one purchase through `mockfacilitator`, and finally run `agentpayd audit` inside the cluster
+(`kubectl exec deploy/agentpay-api -- agentpayd audit`). Pass: `helm test` green, the purchase is `SETTLED`, the
+webhook test receiver got `payment.settled`, audit exits 0. Test name: `TestKindSmoke`.
+
+### 5.5 Pod-kill tests (kind)
+
+Process kills (§5.2) prove the code's crash points. Pod kills prove the same thing through Kubernetes: the scheduler,
+probes, PVC reattach and the migrate hook not re-running. `make pod-kill` runs `TestPodKillKind` on the kind install:
+a purchase loop (10 agents) runs while the test deletes one pod at a time with
+`kubectl delete pod -l app.kubernetes.io/component=<c> --wait=false` and waits for it to become ready again.
+
+| Pod deleted | Expected |
+|---|---|
+| `api` | In-flight purchases end `SETTLED`, `FAILED` or `UNKNOWN` → reconciled; clients retrying with the same `Idempotency-Key` get the same payment |
+| `gateway` | Buyer sees a connection error after `SUBMITTED` → `UNKNOWN` → reconciler decides; no settle without a forwarded upstream call |
+| `worker` | Outbox backlog pauses and drains after restart; the restart sweep and reconciler resume; no duplicate consumer effect |
+| `redis` | Rate limiting fails open until the pod is back; no purchase fails |
+| `nats` | Outbox backs up and drains (JetStream data on its PVC survives) |
+| `postgres` | Purchases fail cleanly with `503` while it is down (`/readyz` red); after it returns, every payment is terminal or `UNKNOWN` → reconciled |
+
+Pass condition after the last pod is back and the reconciler has run: every payment terminal, `mockfacilitator`
+settle count per nonce ≤ 1, outbox backlog 0, every event delivered, `agentpayd audit` exits 0. One manual run on EKS
+(same script, `KUBECONTEXT=eks`) is recorded in memory.md (WBS 7.1.5); it is never part of CI.
 
 ---
 
@@ -213,6 +303,12 @@ test-only hook) so it never ships. The rule is checked when the check is written
 | D-26 HMAC | Sign without the timestamp | `TestWebhookSignatureVector` |
 | `make audit` itself | Fixtures in `TestAuditDetectsPlantedViolations` | each INV reported |
 | D-32 no `time.Now` in domain code | Throwaway `time.Now()` in `internal/policy` | `make lint` (forbidigo) |
+| D-42 Redis fails open | `-tags plant_failclosed`: limiter returns an error on Redis failure | `TestPurchaseSucceedsWhenRedisDown` |
+| D-25 / D-43 publish dedupe | Publish without `Nats-Msg-Id` | `TestRelayCrashAfterPublishNoDuplicateDelivery` (two stream messages) |
+| D-43 idempotent consumers | Skip the `processed_events` check | `TestConsumerRedeliveryIsIdempotent` |
+| D-25 payment path never waits on NATS | Publish synchronously inside the purchase transaction | `TestOutboxDrainsAfterNatsOutage` (purchases fail while NATS is down) |
+| D-44 chart schema | `replicas: "two"` in a test values file | `helm lint` with `values.schema.json` |
+| D-44 pod hardening | Remove `runAsNonRoot` from one template | chart render-check script in the PR chart job |
 
 ---
 
@@ -221,7 +317,8 @@ test-only hook) so it never ships. The rule is checked when the check is written
 - `agent/tests/`, Python 3.12, `pytest` and `ruff` (dev-only, recorded in D-29 per WBS 0.1.5).
 - Unit tests use `httpx.MockTransport` (part of `httpx`, no extra mocking library): `test_client.py` (headers,
   `Idempotency-Key` generation and reuse on retry, problem+json → typed exceptions, money as strings),
-  `test_purchase_waits_for_approval`, `test_webhook_consumer.py` (signature verify, dedupe on event ID).
+  `test_purchase_waits_for_approval`. (`test_webhook_consumer.py` for the example consumer is deferred to post-1.0,
+  WBS 4.3.5.)
 - Integration tests are marked `@pytest.mark.integration` and run against `make up`:
   `test_research_agent_smoke` (buys market data, news and sentiment; total spend = $0.22 = `220000` units).
 - PR job: `ruff check`, `ruff format --check`, `pytest -m "not integration"`; the integration marker runs in the job
@@ -240,18 +337,18 @@ test-only hook) so it never ships. The rule is checked when the check is written
 
 ## 10. Load test (k6)
 
-The numbers here are **targets, not achieved benchmarks**. Results are recorded honestly in the M6 exit evidence,
+The numbers here are **targets, not achieved benchmarks**. Results are recorded honestly in the M7 exit evidence,
 pass or fail.
 
 | Setting | Value |
 |---|---|
-| Stack | `make up` with `FACILITATOR=mock`, demo-merchant with zero delay, one `agentpayd` |
+| Stack | kind install (`make kind-up`, `values-kind.yaml`) with `mockfacilitator`, demo-merchant with zero delay, one replica each of `api`, `gateway`, `worker`; per-agent rate limit raised so it does not shape the run. k6 runs on the host against port-forwarded Services. Never run against EKS (cost) or testnet (D-06) |
 | Seed | `agentpayd seed --agents 1000` (1,000 agents, keys, budgets large enough for their share) |
 | Profile | `test/k6/purchase.js`: 1,000 VUs, one agent key each, each VU loops `POST /v1/purchases` with a fresh `Idempotency-Key` over random services, plus 5 % deliberate retries with a reused key |
 | Volume | 100,000 purchases total (`shared-iterations`) |
 | Thresholds | `http_req_failed < 1%` (excluding expected `insufficient_budget`/`policy_denied`); gateway overhead p95 < 50 ms |
 | Overhead metric | `agentpay_gateway_overhead_seconds` = gateway request time − upstream time − facilitator time, scraped from `/metrics` after the run (excludes upstream and chain by construction) |
-| After the run | `make audit` must exit 0; INV-4 shows zero duplicate settlements; settled count in DB equals `mockfacilitator` settle count |
+| After the run | `make audit` must exit 0; INV-4 shows zero duplicate settlements; settled count in DB equals `mockfacilitator` settle count; outbox backlog drains to 0 |
 | Output | `make load` writes `test/k6/results/<date>-summary.json`, committed as evidence |
 
 ## 11. Testnet smoke test (manual)
@@ -260,7 +357,8 @@ pass or fail.
   agent buys market data ($0.05).
 - **Evidence = the tx hash.** Paste it into the milestone's exit evidence and CHANGELOG; sepolia.basescan.org must show
   a 50,000-unit USDC transfer from the agent's address to the service's `payTo`.
-- Run in M1 (first real payment) and on the v1.0 release candidate. Never part of CI: it needs secrets, faucet funds
+- Run in M1 (first real payment), on EKS in M6 (over `kubectl port-forward`, WBS 6.3.5) and on the v1.0 release
+  candidate. Never part of CI: it needs secrets, faucet funds
   and a third-party service (risks in the roadmap §4).
 - The daily reconciliation report (D-18) run against Base Sepolia after a smoke test must show 0 mismatches.
 
@@ -272,28 +370,45 @@ pass or fail.
 | `make lint` | `golangci-lint run` (incl. the forbidigo `time.Now` rule) |
 | `make test` | `go test ./...` (unit + fuzz seed corpora) |
 | `make race` | `go test -race ./...` |
-| `make test-integration` | `go test -tags integration ./...` against compose Postgres |
+| `make test-integration` | `go test -tags integration ./...` against compose Postgres, Redis and NATS |
+| `make outage` | `go test -tags integration -p 1 ./test/outage/...` (§5.3) |
 | `make faults` | `go test -tags integration,failpoint -p 1 ./test/faults/...` |
+| `make helm-check` | `helm lint` + `helm template \| kubeconform` for each values file + render-check script (§5.4) |
+| `make kind-up` / `kind-down` | Create kind, load images, install the chart, run `TestKindSmoke` / delete the cluster |
+| `make pod-kill` | `TestPodKillKind` against the current kube context (§5.5) |
+| `make k8s-secrets` | Create `agentpay-secrets` from `.env` (D-48) |
+| `make eks-up` / `eks-down` | `terraform apply` / `destroy` in `deploy/terraform/eks` (manual, costs money while up) |
 | `make audit` | `agentpayd audit` (INV-1..INV-6) |
 | `make load` | seed + k6 profile (§10) |
 | `make testnet-smoke` | §11 (manual) |
 | `make all` | `fmt-check lint test build` |
 
-| Check | `pr.yml` (every PR and push to `main`) | `nightly.yml` | Manual |
-|---|---|---|---|
-| Go fmt, vet, lint | yes | | |
-| Go unit (`-race`) | yes | | |
-| Integration (Postgres service) | yes | yes | |
-| Concurrency | yes (`-count=1`) | yes (`-count=20`) | |
-| Fault scenarios (§5.1) | short subset (`verify_5xx`, `settle_lost_response`) | all | |
-| Process-kill suite (§5.2) | | yes | |
-| `make audit` after suites | yes | yes | |
-| Planted-failure checks (§7) | yes (each plant build expected to fail) | | |
-| Python (ruff, pytest unit) | yes | integration marker | |
-| Web (lint, build, component tests) | yes | | |
-| k6 load (§10) | | weekly or on demand (M6) | yes |
-| Testnet smoke (§11) | | | yes, evidence = tx hash |
-| Terraform `validate`/`plan` (D-38, optional) | | | yes |
+Three workflows (D-37). `pr.yml` must stay fast (target under 15 minutes); anything slow or stateful runs nightly; the
+tag workflow only builds and publishes what nightly already proved.
+
+| Check | `pr.yml` (every PR and push to `main`) | `nightly.yml` | `release.yml` (tag `v*`) | Manual |
+|---|---|---|---|---|
+| Go fmt, vet, lint | yes | | yes | |
+| Go unit (`-race`) | yes | | yes | |
+| Integration (Postgres, Redis, NATS services) | yes | yes | yes | |
+| Concurrency | yes (`-count=1`) | yes (`-count=20`) | | |
+| Redis/NATS single-outage tests (§5.3) | yes | yes | | |
+| Outage-under-load tests (§5.3) | | yes | | |
+| Fault scenarios (§5.1) | short subset (`verify_5xx`, `settle_lost_response`) | all | | |
+| Process-kill suite (§5.2) | | yes | | |
+| `make audit` after suites | yes | yes | | |
+| Planted-failure checks (§7) | yes (each plant build expected to fail) | | | |
+| Python (ruff, pytest unit) | yes | integration marker | | |
+| Web (lint, build, component tests) | yes | | yes | |
+| `helm lint` + `kubeconform` + render check (§5.4) | yes | | yes | |
+| Multi-arch image build (amd64 + arm64) | build only, amd64 (cache warm) | | build + push to GHCR | |
+| Chart package + push to `oci://ghcr.io/.../charts` (D-45) | | | yes | |
+| kind smoke test, `helm test` (§5.4) | | yes | | |
+| Pod-kill on kind (§5.5) | | yes | | |
+| k6 load against kind (§10) | | weekly or on demand (M7) | | yes |
+| Testnet smoke (§11) | | | | yes, evidence = tx hash |
+| Terraform `fmt -check`, `validate` (D-46) | yes (no AWS credentials needed) | | | |
+| Terraform `plan` / `apply` / `destroy`, EKS install, `helm test` on EKS, pod-kill on EKS | | | | yes (costs money; `make eks-down` after) |
 
 ## 13. What "passing" means
 

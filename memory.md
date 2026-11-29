@@ -2,6 +2,24 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-28 — Scope change: Redis, NATS, EKS + Helm
+
+- **The user asked for Redis, a message queue and EKS with Helm charts and a chart store, at minimum resources.** This
+  reverses the earlier D-07 cut. Rule kept from the first plan: **money correctness lives only in Postgres.** Redis
+  gets rate limiting and caches (fails open); NATS gets events *after* the outbox commits. If a design ever needs
+  Redis or NATS to be right for money to be right, it's wrong.
+- **Why NATS JetStream over SQS:** same behaviour in compose, kind and EKS (no LocalStack/ElasticMQ fakes), ~30 MiB,
+  official Helm chart, built-in duplicate window keyed by `Nats-Msg-Id` = outbox `event_id`. SQS would cost zero pods
+  on AWS but behave differently locally.
+- **Why GHCR as the chart store:** charts and images in one free OCI registry, no extra AWS resource; EKS pulls public
+  images without credentials. ECR is the swap if it must be private.
+- **Minimum-resource EKS shape (D-46):** one `t4g.medium` Spot node (arm64 → images must be multi-arch), public
+  subnets with no NAT gateway (~USD 32/month saved), no load balancer by default, in-cluster Postgres on gp3 (D-47).
+  The EKS control plane is the unavoidable cost while the cluster exists, so `make eks-down` after each demo.
+- **Interpretation to confirm with the user:** "helm stores" was read as an OCI Helm chart registry (D-45).
+- **Own templates for Redis/Postgres, official chart only for NATS:** avoids pulling a large third-party chart and its
+  image catalog for two single-pod components.
+
 ## 2026-11-28 — Planning phase
 
 - **Scope was cut on purpose.** The original pitch listed Redis, SQS/EventBridge, ECS Fargate, KMS and twelve

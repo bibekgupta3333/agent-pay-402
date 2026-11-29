@@ -13,7 +13,8 @@ The rule of thumb: **things that do I/O or hold dependencies are objects; rules 
 | Repositories (`payment.Repository`, `ledger.Store`) | x402 encode/decode (`x402.EncodeRequired`, `x402.DecodePayload`) |
 | Adapters (`facilitator.HTTPClient`, `evm.USDC`, `signer.KeyStore`) | State transitions (`payment.Next(state, event)`) |
 | HTTP handlers (`httpapi.PurchaseHandler`) | Policy evaluation (`policy.Evaluate(p, req, usage)`) |
-| Workers with lifecycles (`outbox.Dispatcher`) | Ledger posting builders (`ledger.ReservePostings(agent, amt)`) |
+| Workers with lifecycles (`outbox.Relay`, `events.Consumer`) | Ledger posting builders (`ledger.ReservePostings(agent, amt)`) |
+| Infra adapters (`ratelimit.RedisLimiter`, `events.JetStream`) | Token-bucket math (`ratelimit.Refill(state, now, rate)`), subject names (`events.Subject(t)`) |
 | | Webhook signatures (`outbox.Sign(secret, ts, body)`), backoff schedules |
 
 A pure function: no I/O, no globals, no clock (take `now time.Time`), no randomness (take the bytes), returns values
@@ -53,8 +54,9 @@ func Next(s State, e Event) (State, error) { /* transition table lookup */ }
 ### Rules
 
 - **Stdlib first.** `net/http` routing (`mux.HandleFunc("POST /v1/purchases", h.Create)`), `log/slog`,
-  `encoding/json`, `crypto/*`. Allowed extra deps: `pgx/v5`, `go-ethereum` (crypto/ABI/RPC only), `prometheus/client_golang`,
-  OpenTelemetry (M6). Anything else needs a row in design-decisions.md.
+  `encoding/json`, `crypto/*`. Allowed extra deps: `pgx/v5`, `go-ethereum` (crypto/ABI/RPC only), `go-redis/v9` (D-42),
+  `nats.go` (D-43), `prometheus/client_golang`, OpenTelemetry (M7). Wrap Redis and NATS behind small interfaces
+  (`ratelimit.Limiter`, `cache.Cache`, `events.Publisher`) so domain code and tests never import the clients. Anything else needs a row in design-decisions.md.
 - **No frameworks:** no Gin/Echo/Fiber, no ORM, no DI container, no code generators except `go generate` for mocks if
   ever needed (prefer hand-written fakes).
 - **Constructor injection.** `NewX(deps)`; no package-level mutable state, no `init()` side effects.
@@ -93,7 +95,15 @@ func Next(s State, e Event) (State, error) { /* transition table lookup */ }
 - Components are functions (React's model); data access lives in small classes or modules (`AdminApiClient`) so pages
   stay thin. Money arrives as atomic-unit strings and is formatted with `BigInt` (never `Number` arithmetic on money).
 
-## 5. Commits and reviews
+## 5. Helm and Terraform
+
+- Helm templates stay boring: one Deployment/Service per file, shared labels and probes in `_helpers.tpl`, no logic
+  beyond `if .Values.x.enabled`. Every value is documented in `values.yaml` and typed in `values.schema.json`.
+- Every container sets `resources.requests` and `limits`, probes and `securityContext.runAsNonRoot: true`.
+- Terraform: one root module in `deploy/terraform/eks`, pinned provider versions, no hand-made resources in the
+  console.
+
+## 6. Commits and reviews
 
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`), referencing WBS leaves
   (`feat(ledger): posting trigger (WBS 2.1.3)`).

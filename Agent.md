@@ -3,12 +3,13 @@
 Instructions for AI coding agents (Claude Code, Codex, etc.) working in this repository.
 
 AgentPay is a **learning and portfolio project**: x402 V2 payment infrastructure for autonomous AI agents, on testnet
-(USDC, Base Sepolia). It must stay **simple**: one Go monolith, Postgres, a Python agent, a Next.js dashboard, docker
-compose. Correctness of money handling matters more than features or speed.
+(USDC, Base Sepolia). It must stay **simple**: one Go monolith (one image, three modes), Postgres, Redis, NATS
+JetStream, a Python agent, a Next.js dashboard; docker compose locally, one Helm chart on kind and a minimal EKS
+cluster. Correctness of money handling matters more than features or speed.
 
 ## Current phase
 
-**Planning done, M0 next.** No code yet. Milestones M0–M6 are listed in `docs/design-decisions.md`; tasks in `WBS.md`.
+**Planning done, M0 next.** No code yet. Milestones M0–M7 are listed in `docs/design-decisions.md`; tasks in `WBS.md`.
 
 ## Source of truth
 
@@ -23,7 +24,11 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
 - **Never release a reservation on a guess.** Unknown outcomes stay `UNKNOWN` until the reconciler decides (D-17, D-18).
 - **One nonce per payment, reused on every retry** (D-16).
 - **Budget reservation is one conditional `UPDATE`** (D-12). Don't add locks or caches around it.
-- **Stay inside D-07.** No Redis, queues, Kubernetes, mainnet, or new services without a decision row.
+- **Redis and NATS are never on the money path** (D-42, D-43). Budgets, idempotency and payment state live only in
+  Postgres. Redis fails open; every NATS consumer is idempotent on `event_id`; events reach NATS only via the outbox.
+- **Minimum resources (D-46).** Every pod has small requests/limits; don't add replicas, nodes, NAT, load balancers or
+  operators without a decision row. Destroy EKS after demos.
+- **Stay inside D-07.** No Kafka, service mesh, mainnet, or new services without a decision row.
 - **Own framework (D-29):** stdlib first; no web frameworks, ORMs, DI containers, UI kits or agent frameworks.
 - **70 % OOP / 30 % functional (D-30):** objects for I/O and orchestration, pure functions for money rules. See
   `docs/coding-standards.md`.
@@ -48,7 +53,10 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
 - `make help`: list targets
 - `make all`: fmt-check, lint, build, test
 - `make test` / `make race` / `make integration` (needs Postgres)
-- `make up` / `make down`: docker compose stack (Postgres, agentpayd, demo-merchant, mockfacilitator, web)
+- `make up` / `make down`: docker compose stack (Postgres, Redis, NATS, agentpayd, demo-merchant, mockfacilitator, web)
+- `make helm-lint` / `make kind-up` / `make deploy-kind` / `make kind-down`: Helm chart on kind
+- `make chart-push`: package and push the chart to `oci://ghcr.io/bibekgupta3333/charts`
+- `make eks-up` / `make deploy-eks` / `make eks-down`: minimal EKS (always `eks-down` after a demo)
 - `make migrate`: apply migrations
 - `make audit`: run the ledger/budget invariant queries (INV-1..INV-6)
 - `make agent-demo`: run the Python research agent against the local stack

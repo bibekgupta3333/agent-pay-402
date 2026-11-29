@@ -74,7 +74,31 @@ rejected with `400 invalid_request` (`money.Parse` is a pure function, D-30).
 - A retry of an `UNKNOWN` (or approval-pending) payment gets `202` with its current state, never a new payment
   (D-17). Keys expire after 7 days.
 
-### 1.5 Pagination
+### 1.5 Rate limits and caching (D-42)
+
+Each agent key has a token bucket in Redis (one Lua script, refilled per second). Only agent routes (`/v1/*` minus
+`/v1/admin/*`) are limited; the gateway and admin API are not. Every limited response carries the IETF
+`RateLimit-*` headers; a refused request gets `429 rate_limited`:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Content-Type: application/problem+json
+Retry-After: 2
+RateLimit-Limit: 20
+RateLimit-Remaining: 0
+RateLimit-Reset: 2
+```
+
+- `RateLimit-Limit` = bucket size, `RateLimit-Remaining` = tokens left, `RateLimit-Reset` = seconds until a token is
+  free. Defaults (config): 20 burst, 5 requests/s per agent.
+- A `429` is returned **before** idempotency or policy run, so nothing is stored and a retry with the same
+  `Idempotency-Key` is safe.
+- **Redis down ⇒ fail open:** the request is allowed without `RateLimit-*` headers, logged, and counted in
+  `agentpay_ratelimit_failopen_total`. The D-12 budget still caps spend.
+- Caches: `GET /v1/services` (and `/{id}`) 60 s TTL, invalidated on any catalog write; `/v1/admin/stats/*` 30 s TTL.
+  Redis down ⇒ read Postgres directly. Budgets, idempotency and payments are never cached.
+
+### 1.6 Pagination
 
 List endpoints take `?limit=` (default 50, max 200) and `?cursor=` and return newest first:
 
@@ -85,7 +109,7 @@ List endpoints take `?limit=` (default 50, max 200) and `?cursor=` and return ne
 The cursor is an opaque base64 of `(created_at, id)` of the last row; `next_cursor` is `null` on the last page.
 There are no total counts (they cost a full scan); stats endpoints give totals.
 
-### 1.6 Errors (D-33)
+### 1.7 Errors (D-33)
 
 ```http
 HTTP/1.1 422 Unprocessable Entity
@@ -126,6 +150,7 @@ resource". Only the seller gateway (§4) returns 402.
 | `invalid_state` | 409 | Illegal transition, e.g. approving a settled payment (D-13) |
 | `version_conflict` | 409 | `If-Match` version mismatch on PATCH/PUT |
 | `payload_too_large` | 413 | Body over 1 MiB |
+| `rate_limited` | 429 | Agent's token bucket is empty (D-42); `Retry-After` + `RateLimit-*` set (§1.5) |
 | `insufficient_budget` | 422 | D-12 reservation updated zero rows |
 | `policy_denied` | 422 | Policy said deny; `reason` ∈ `agent_paused`, `service_not_allowed`, `merchant_not_allowed`, `network_not_allowed`, `asset_not_allowed`, `per_tx_max`, `daily_limit` (D-22) |
 | `price_exceeds_max` | 422 | Seller quote above `max_amount` (default: catalog price) |

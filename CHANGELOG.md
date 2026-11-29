@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Changed
+
+- Scope: Redis (rate limits, caches; never money state), NATS JetStream fed by the outbox, one image with three
+  modes (`api`, `gateway`, `worker`), an umbrella Helm chart published to an OCI store on GHCR, and a minimal EKS
+  cluster via Terraform (1 × t4g.medium Spot, no NAT). New decisions D-42..D-49 (incl. worker singleton + pod lifecycle); D-01, D-07, D-12, D-25, D-26,
+  D-29, D-34..D-37 revised; D-38 (ECS) superseded. Milestones now M0–M7 (M6 Kubernetes, M7 reliability and v1.0).
+- New `docs/deployment.md`; architecture, system design, API, data model, testing, roadmap and WBS updated to match.
+
 ### Docs
 
 - Planning phase: initial investigation and analysis (`docs/investigation.md`), binding design decisions D-01..D-41

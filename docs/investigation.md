@@ -44,8 +44,8 @@ raftkv lessons we apply up front (from its `memory.md`):
 - **Prove the fault happened before counting a pass** (e.g. assert the mock facilitator actually dropped the response).
 - **Docs drift from the plan.** Re-read docs against code at each milestone exit (a WBS leaf per milestone).
 
-What we do *not* borrow: raftkv's scale of tooling (Chaos Mesh, kind, protobuf, nightly 100k-seed simulation). AgentPay
-must stay simple.
+What we borrow later: raftkv's M7 pattern of a Kubernetes milestone with kind first (our M6, plus EKS). What we do
+*not* borrow: Chaos Mesh, protobuf, nightly 100k-seed simulation. AgentPay must stay simple.
 
 ## 4. Analysis of the original pitch
 
@@ -58,15 +58,15 @@ The pitch is good but too big for a one-person, ~6-week project. Each item was k
 | Next.js dashboard | **Keep**, own components (D-28) | No UI kit; hand-written SVG charts |
 | x402 V2, USDC on Base Sepolia | **Keep** (D-03, D-06) | Real protocol, testnet only |
 | PostgreSQL | **Keep** (D-31) | Does ledger, idempotency, locking, outbox |
-| Redis | **Defer** (D-07) | Conditional `UPDATE` (D-12) and Postgres idempotency rows replace it |
-| SQS / EventBridge | **Defer** (D-07) | Transactional outbox + goroutine dispatcher (D-25) |
-| ECS Fargate + Terraform | **Optional** (D-38) | M6 stretch; docker compose is the v1 runtime |
+| Redis | **Keep, narrow job** (D-42, revised 2026-11-28) | Rate limits and caches only; budgets stay a Postgres conditional `UPDATE` (D-12) |
+| SQS / EventBridge | **Replaced by NATS JetStream** (D-43) | Same behaviour in compose/kind/EKS, ~30 MiB RAM, official Helm chart; fed by the transactional outbox (D-25) |
+| ECS Fargate + Terraform | **Replaced by EKS + Helm** (D-44..D-46) | One umbrella chart from an OCI store; one Spot Graviton node, no NAT, destroyed after demos |
 | KMS / Secrets Manager | **Defer** behind `Signer` (D-21) | AES-GCM-encrypted keys in Postgres for the sandbox |
 | OpenTelemetry + Grafana | **Keep**, late (D-34) | Logs and metrics first; tracing in M6 |
 | Twelve modules | **Keep, as packages** | Not services |
 | MCP integration | **Keep**, small (D-27) | Our own stdio JSON-RPC, three tools |
 | Analytics dashboard | **Keep**, minimal | Stats endpoints over Postgres |
-| 4-week roadmap | **Stretch to ~6 weeks** | Adds M0 (setup) and splits UI into its own milestone |
+| 4-week roadmap | **Stretch to ~7 weeks** | Adds M0 (setup), splits UI and Kubernetes into their own milestones |
 
 ## 5. Key technical risks and how the plan handles them
 
@@ -79,6 +79,8 @@ The pitch is good but too big for a one-person, ~6-week project. Each item was k
 | Duplicate agent retries | Double charge | `Idempotency-Key` (D-15) + same nonce on chain (D-16) |
 | Custodial keys | Security | Testnet only (D-06), encrypted at rest, KMS later (D-21) |
 | Scope creep | Never finishes | D-07 "not in v1" list; anything new needs a decision row |
+| EKS left running | Surprise AWS bill | One Spot node, no NAT/ALB by default, `make eks-down` after every demo (D-46) |
+| Redis/NATS treated as truth | Lost or double money movement | Money lives only in Postgres; Redis fails open, NATS is fed by the outbox and consumers dedupe (D-42, D-43) |
 
 ## 6. The most important design insight
 

@@ -15,6 +15,7 @@ locks in Go.
 | Addresses / hashes are lowercase hex `TEXT` | `CHECK` regex; EIP-3009 nonce is raw `BYTEA` (32 bytes) |
 | Ledger and history are append-only (D-09) | `forbid_mutation()` trigger on `journal_entries`, `postings`, `payment_events` |
 | `budgets` is the fast path, the ledger is the truth (D-11) | Same transaction; audit query §4.7 must return zero rows |
+| Nothing money-related lives in Redis or NATS (D-12, D-42, D-43) | Redis holds only rate-limit buckets and catalog/stats caches; NATS carries copies of outbox rows. Losing either loses no money state |
 
 ## 1. Migrations
 
@@ -351,13 +352,17 @@ Sweep runs that changed nothing are not recorded (one row every 30 s would be no
 
 ```sql
 CREATE TABLE outbox_events (                  -- inserted in the same tx as the state change (D-25)
-  id           UUID PRIMARY KEY,              -- = webhook event id; consumers dedupe on it (D-26)
+  id           UUID PRIMARY KEY,              -- = event id = Nats-Msg-Id; consumers dedupe on it (D-26, D-43)
   type         TEXT NOT NULL CHECK (type IN ('payment.settled','payment.failed',
                                              'payment.denied','payment.unknown')),
   payment_id   UUID NOT NULL REFERENCES payments(id),
   payload      JSONB NOT NULL,                -- full webhook body, frozen at write time
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-  published_at TIMESTAMPTZ                    -- set when fanned out into webhook_deliveries
+  published_at TIMESTAMPTZ,                   -- NULL until JetStream acked the publish (D-25)
+  claimed_by   TEXT,                          -- relay instance holding the claim (worker pod name)
+  claimed_until TIMESTAMPTZ,                  -- claim lease; an expired claim is re-claimable
+  publish_attempts INT NOT NULL DEFAULT 0,
+  last_error   TEXT
 );
 CREATE INDEX outbox_unpublished ON outbox_events (created_at) WHERE published_at IS NULL;
 
@@ -373,7 +378,7 @@ CREATE TABLE webhook_endpoints (
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE webhook_deliveries (
+CREATE TABLE webhook_deliveries (            -- written by the `webhooks` JetStream consumer (D-26)
   id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id         UUID NOT NULL REFERENCES outbox_events(id),
   endpoint_id      UUID NOT NULL REFERENCES webhook_endpoints(id),
@@ -386,7 +391,7 @@ CREATE TABLE webhook_deliveries (
   last_error       TEXT,
   delivered_at     TIMESTAMPTZ,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (event_id, endpoint_id)              -- fan-out is idempotent; replay resets this row
+  UNIQUE (event_id, endpoint_id)              -- redelivered NATS message ⇒ same row (dedupe on event_id); replay resets it
 );
 CREATE INDEX webhook_deliveries_due ON webhook_deliveries (next_attempt_at) WHERE status = 'pending';
 CREATE INDEX webhook_deliveries_list ON webhook_deliveries (endpoint_id, created_at DESC);
@@ -475,24 +480,42 @@ INSERT INTO postings (entry_id, account_id, amount) VALUES ($e, $reserved_acct, 
 -- + journal_entries('release'), payment_events, outbox_events('payment.failed')
 ```
 
-### 4.4 Claim outbox (D-25)
+### 4.4 Outbox relay and webhook delivery (D-25, D-26, D-43)
 
-The fan-out does no network I/O, so holding row locks for the transaction is fine; several dispatchers could
-run and `SKIP LOCKED` keeps them off each other's rows.
+The worker's relay claims rows in a short transaction, publishes **outside** any transaction, then marks them.
+A crash between publish and mark re-publishes the same row later; JetStream drops it inside the 2-minute
+duplicate window (`Nats-Msg-Id = id`), and consumers dedupe on `event_id` beyond it.
 
 ```sql
-SELECT id, type FROM outbox_events
- WHERE published_at IS NULL ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED;
-INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at)
-SELECT o.id, e.id, $now
-  FROM outbox_events o JOIN webhook_endpoints e
-    ON e.status = 'active' AND (cardinality(e.event_types) = 0 OR o.type = ANY (e.event_types))
- WHERE o.id = ANY ($ids)
-ON CONFLICT (event_id, endpoint_id) DO NOTHING;
-UPDATE outbox_events SET published_at = $now WHERE id = ANY ($ids);
+-- claim (short tx)
+UPDATE outbox_events
+   SET claimed_by = $worker, claimed_until = $now + interval '30 seconds', publish_attempts = publish_attempts + 1
+ WHERE id IN (SELECT id FROM outbox_events
+               WHERE published_at IS NULL AND (claimed_until IS NULL OR claimed_until < $now)
+               ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED)
+RETURNING id, type, payload;
+-- publish each to subject agentpay.events.<type> with header Nats-Msg-Id = id; wait for the JetStream ack
+-- mark published (only rows still claimed by us)
+UPDATE outbox_events SET published_at = $now, claimed_by = NULL, claimed_until = NULL
+ WHERE id = ANY ($acked_ids) AND claimed_by = $worker AND published_at IS NULL;
+-- publish failed (NATS down): keep NULL, record the error; the claim lease expires and the row is retried
+UPDATE outbox_events SET claimed_until = NULL, last_error = $err WHERE id = ANY ($failed_ids) AND claimed_by = $worker;
 ```
 
-Deliveries are claimed with a **lease** (short tx), and the HTTP call happens outside any transaction:
+The `webhooks` consumer (durable, explicit ack, max 8 deliveries) fans one message out to matching endpoints.
+The insert is idempotent, so a redelivered message never creates a second row:
+
+```sql
+INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at)
+SELECT $event_id, e.id, $now FROM webhook_endpoints e
+ WHERE e.status = 'active' AND (cardinality(e.event_types) = 0 OR $type = ANY (e.event_types))
+ON CONFLICT (event_id, endpoint_id) DO NOTHING;
+-- then ack the NATS message
+```
+
+HTTP attempts are recorded per row by the same worker, with a **lease** (short tx); the call happens outside any
+transaction. Retry timing and `dead` live here, not in NATS redelivery, so the 8-attempt backoff (D-26) survives
+NATS restarts and console replay just resets the row:
 
 ```sql
 UPDATE webhook_deliveries SET locked_until = $now + interval '30 seconds', attempts = attempts + 1
@@ -577,7 +600,7 @@ SELECT COALESCE(SUM(amount), 0) FROM payments
 | `postings_entry`, `postings_account` | Balance trigger; balances §4.6 and audit §4.7 |
 | `journal_entries_payment` | Payment detail ledger tab |
 | `idempotency_keys_expiry` | Hourly purge |
-| `outbox_unpublished`, `webhook_deliveries_due` (partial) | Dispatcher polls stay O(pending), not O(history) |
+| `outbox_unpublished`, `webhook_deliveries_due` (partial) | Relay and delivery polls stay O(pending), not O(history) |
 | `gateway_sales (network, payer, nonce)` UNIQUE | Seller-side replay refusal |
 
 ## 6. Retention

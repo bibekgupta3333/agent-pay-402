@@ -4,7 +4,7 @@
 > Behaviour (flows, state machine, crash matrix, ledger postings): [`system-design.md`](system-design.md).
 > API shapes: [`api-design.md`](api-design.md). Tables: [`data-model.md`](data-model.md). Wire format:
 > [`x402-protocol.md`](x402-protocol.md). Tests: [`testing.md`](testing.md). Tasks: [`../WBS.md`](../WBS.md).
-> UI: [`wireframes.md`](wireframes.md).
+> UI: [`wireframes.md`](wireframes.md). Helm chart, EKS and Terraform details: [`deployment.md`](deployment.md).
 >
 > AgentPay is a learning project on **testnet only** (D-06). Numbers below are defaults or test targets, not measured results.
 
@@ -23,25 +23,33 @@
 | G5 | Every crash leaves each payment in a known state that is resumed or safely abandoned; nothing is released on a guess | D-13, D-14, D-17, D-18 |
 | G6 | A double-entry ledger that always balances and always matches the budget counters | D-09, D-10, D-11 |
 | G7 | Spending rules are data, evaluated by pure functions, with a human approval step | D-22, D-23 |
-| G8 | Reliable domain events and webhooks, delivered at least once | D-25, D-26 |
-| G9 | One binary, one database, one `docker compose up` | D-01, D-36 |
+| G8 | Reliable domain events and webhooks: outbox → NATS JetStream, each event seen once per `event_id` by consumers, webhooks at least once | D-25, D-26, D-43 |
+| G9 | One image, three modes (`api`, `gateway`, `worker`), one database; `docker compose up` locally, one Helm chart on kind and EKS | D-01, D-36, D-44 |
+| G10 | **Redis and NATS are never on the money-correctness path.** Either can be down and purchases still reserve, settle and balance correctly | D-12, D-42, D-43 |
+| G11 | Minimal footprint: one replica per mode, one small Spot node, the whole stack destroyed after a demo | D-46 |
 
 ### 1.2 Non-goals
 
 | Non-goal | Why |
 |----------|-----|
-| Microservices, message brokers, Redis, SQS, Kubernetes | D-01, D-07. Postgres and goroutines cover v1 |
+| Microservices, Kafka, SQS, service mesh, Karpenter | D-01, D-07. Modes share code, schema and release; NATS JetStream is the only broker (D-43) |
+| Redis or NATS as a source of truth | D-12, D-42. Budgets, idempotency, payment state and the ledger live only in Postgres |
+| Redis/NATS HA, multi-AZ, NAT gateways, autoscaling beyond 2 nodes | D-07, D-46. One replica each is enough to show the engineering |
 | Mainnet, real funds, fiat, KYC | D-06, D-07. No mainnet config path exists |
 | Refunds, `upto` scheme, dynamic pricing | D-07, D-24. Fixed price per call |
 | Multi-tenant auth, SSO | D-07, D-20. Single admin token, localhost sandbox |
 | Non-custodial agent wallets | D-21. Custody is what puts policy in the signing path |
-| Horizontal scale or HA | One instance is enough to show the engineering (§8) |
+| Worker scale-out or HA for Postgres | One worker replica guarded by an advisory lock (§6); single-pod Postgres (D-47) |
 
 ### 1.3 Fault model
 
 | Fault | In scope | How it is handled |
 |-------|----------|-------------------|
-| `agentpayd` crash or `kill -9` at any line | Yes | Persist before acting (D-14); restart sweep resumes, `abandon`s (D-13) or marks `UNKNOWN` (D-17) |
+| `agentpayd` crash or `kill -9` at any line (any mode) | Yes | Persist before acting (D-14); the worker's restart sweep resumes, `abandon`s (D-13) or marks `UNKNOWN` (D-17) |
+| Pod eviction, rolling update, Spot node reclaim (2-min notice) | Yes | SIGTERM → graceful shutdown (§6.1); anything cut off past the grace period is the crash row above. A reclaimed single node stops every pod, Postgres included; on restart all state comes back from Postgres and the sweep resumes |
+| Redis outage | Yes | Rate limiting fails **open** (log + `ratelimit_fail_open_total`); catalog and stats caches fall through to Postgres. Budget still caps spend (D-12, D-42) |
+| NATS outage | Yes | Payments unaffected (the payment path never touches NATS, D-43). Outbox rows stay unpublished and drain in order when NATS returns; webhooks are delayed; `UNKNOWN` resolution falls back to polling (D-18) |
+| JetStream volume lost (PV deleted) | Partly | Events already marked published but not yet consumed are lost to consumers; an operator republishes from the outbox (`published_at` reset). Payment state is unaffected |
 | Facilitator timeout or 5xx | Yes | Before settle ⇒ no charge; at or after settle ⇒ `UNKNOWN` (D-17) |
 | Upstream (seller API) failure | Yes | Gateway does not settle (D-05); buyer releases the reservation |
 | Agent retries the same request (network blip, impatience) | Yes | `Idempotency-Key` (D-15) + stored nonce (D-16) |
@@ -62,17 +70,25 @@ flowchart LR
     MCP["MCP client<br/>(Claude Desktop, etc.)"]
     MCPS["agentpay-mcp<br/>stdio JSON-RPC (D-27)"]
 
-    subgraph AP["agentpayd (one process, D-01)"]
-        BUY["Buyer broker<br/>:8080 /v1"]
-        ADM["Admin API<br/>:8080 /admin/v1"]
-        GW["Seller gateway<br/>:8081"]
-        WK["Workers<br/>reconciler, outbox"]
+    subgraph AP["agentpayd: one image, three modes (D-01)"]
+        subgraph MAPI["mode api"]
+            BUY["Buyer broker<br/>:8080 /v1"]
+            ADM["Admin API<br/>:8080 /v1/admin"]
+        end
+        subgraph MGW["mode gateway"]
+            GW["Seller gateway<br/>:8081"]
+        end
+        subgraph MWK["mode worker (1 replica)"]
+            WK["outbox relay, NATS consumers,<br/>reconciler, restart sweep"]
+        end
     end
 
     DM["demo-merchant :9001<br/>paid upstream APIs"]
     FAC["Facilitator<br/>public testnet or mockfacilitator :9002"]
     CHAIN[("Base Sepolia<br/>USDC (EIP-3009)")]
-    PG[("PostgreSQL 16")]
+    PG[("PostgreSQL 16<br/>source of truth")]
+    RD[("Redis 7<br/>rate limit + caches only")]
+    NATS[("NATS JetStream<br/>AGENTPAY_EVENTS")]
     WEB["Dashboard (Next.js) :3000"]
     HOOK["Webhook consumers"]
 
@@ -83,13 +99,21 @@ flowchart LR
     GW -->|"/verify, /settle"| FAC
     FAC -->|transferWithAuthorization| CHAIN
     WK -->|"authorizationState (RPC)"| CHAIN
-    AP --- PG
+    MAPI & MGW & MWK --- PG
+    MAPI -. "fail-open" .-> RD
+    WK -->|"publish (Nats-Msg-Id)<br/>+ durable consumers"| NATS
+    WK -. "stats refresh" .-> RD
     WEB -->|"admin token"| ADM
     WK -->|"HMAC POST"| HOOK
 ```
 
-The broker calls the gateway **over HTTP**, even when both run in the same process. The two roles share no state except
-the catalog (D-02), so the buyer works against any x402 V2 seller and the gateway works for any x402 V2 buyer.
+The broker calls the gateway **over HTTP**, even when both run in the same process (`agentpayd all`). The two roles
+share no state except the catalog (D-02), so the buyer works against any x402 V2 seller and the gateway works for any
+x402 V2 buyer.
+
+Solid lines to Postgres are the money path. Dotted lines to Redis are optional: every call has a Postgres fallback or
+fails open. Only the worker talks to NATS; the api and gateway never connect to it, so a NATS outage cannot block or
+fail a purchase (D-43).
 
 ---
 
@@ -99,7 +123,7 @@ the catalog (D-02), so the buyer works against any x402 V2 seller and the gatewa
 flowchart TB
     subgraph HTTP["internal/httpapi (handlers, auth, problem+json)"]
         H1["/v1 agent routes"]
-        H2["/admin/v1 operator routes"]
+        H2["/v1/admin operator routes"]
     end
     GWP["internal/gateway<br/>x402 reverse proxy"]
 
@@ -110,7 +134,10 @@ flowchart TB
     CAT["internal/catalog"]
     LED["internal/ledger"]
     REC["internal/reconcile"]
-    OBX["internal/outbox"]
+    OBX["internal/outbox<br/>relay + webhook consumer"]
+    EVT["internal/events<br/>JetStream wrapper"]
+    RL["internal/ratelimit"]
+    CCH["internal/cache"]
 
     SIG["internal/signer"]
     FACC["internal/facilitator"]
@@ -120,16 +147,24 @@ flowchart TB
     ST["internal/store<br/>pgx pool, WithTx, migrations"]
     CLK["internal/clock"]
 
-    H1 --> PAY & IDEM & CAT & AGT
+    H1 --> RL & PAY & IDEM & CAT & AGT
     H2 --> AGT & CAT & PAY & OBX & REC
+    H1 & H2 -.-> CCH
     PAY --> POL & AGT & LED & IDEM & SIG & X4 & OBX
     GWP --> CAT & FACC & X4 & LED
-    REC --> EVM & LED & OBX & AGT
+    REC --> EVM & LED & OBX & AGT & EVT
+    OBX --> EVT
     SIG --> EVM
     FACC --> X4
     PAY & GWP & REC & OBX & AGT & LED & IDEM --> ST
     POL & LED & X4 & AGT --> MON
 ```
+
+Modes pick which of these are started (D-01): **api** = `httpapi` `/v1` + `/v1/admin` and everything they call;
+**gateway** = `gateway` only; **worker** = `outbox` relay and consumers, `reconcile`. `ratelimit` and `cache` (Redis)
+are used by `api` (`httpapi` caches `GET /v1/services` and stats responses; `catalog` itself always reads Postgres, so
+the broker's price check and the gateway never see a stale price) and by the worker's stats consumer; `events` (NATS)
+only by the worker. `payment` writes outbox rows through `store`, never through `events`.
 
 ### 3.1 Package responsibilities (D-30: ~70 % OOP, ~30 % functional)
 
@@ -147,12 +182,15 @@ flowchart TB
 | `gateway` | Seller-side x402 proxy (D-02, D-05) | `Gateway` (`http.Handler`), `Upstream` (reverse proxy) | `BuildPaymentRequired(svc)`; reuses `x402` |
 | `ledger` | Double-entry journal (D-09, D-10) | `Ledger` (posts entries in a tx), `Repo` | `FundEntry`, `ReserveEntry`, `SettleEntry`, `ReleaseEntry`, `RevenueEntry`, `Balanced(entry) error` |
 | `idempotency` | Key store with leases (D-15) | `Store` | `HashRequest(body) [32]byte`, `Decide(row, hash, now) Outcome` |
-| `reconcile` | Resolve `UNKNOWN`, restart sweep, daily report (D-18) | `Reconciler`, `Sweeper`, `Reporter` (goroutine loops) | `Resolve(state, used bool, blockTime, validBefore) Event`, `DiffDay(payments, transfers) Report` |
-| `outbox` | Outbox rows and webhook delivery (D-25, D-26) | `Writer`, `Dispatcher`, `WebhookClient` | `Sign(secret, ts, body) string`, `NextAttempt(n, now, jitter) time.Time` |
+| `reconcile` | Resolve `UNKNOWN`, restart sweep, daily report (D-18); `reconcile-trigger` consumer (D-43) | `Reconciler`, `Sweeper`, `Reporter` (goroutine loops), `TriggerConsumer` (calls `Reconciler.ResolveOne`), `Leader` (Postgres advisory lock) | `Resolve(state, used bool, blockTime, validBefore) Event`, `DiffDay(payments, transfers) Report` |
+| `outbox` | Outbox rows, relay to JetStream, webhook consumer (D-25, D-26) | `Writer`, `Relay` (claims rows, publishes via `events.Publisher`, marks published), `WebhookConsumer`, `WebhookClient` | `Sign(secret, ts, body) string`, `NextAttempt(n, now, jitter) time.Time`, `Due(endpoints, event) []Endpoint` |
+| `events` | Thin NATS JetStream wrapper (D-43): stream/consumer setup, publish with dedupe, durable pull loop | `Publisher` (struct over `jetstream.JetStream`), `Consumer` (durable, explicit ack, max 8 deliveries), `Handler` interface | `EventSubject(type) string` (`payment.settled` → `agentpay.events.payment.settled`), `MsgID(eventID) string`, `Disposition(err, numDelivered, max) Ack\|Nak\|Term` |
+| `ratelimit` | Per-agent token bucket (D-42) | `Limiter` interface; `RedisLimiter` (one Lua script), `FailOpen` decorator (Redis error ⇒ allow + metric), `Memory` fake | `TokenBucket(state, now, rate, burst) (next, allowed, retryAfter)`: same math as the Lua script, table-tested against it |
+| `cache` | Catalog and stats caches (D-42) | `Cache` interface; `RedisCache`, `Memory` fake; `ReadThrough` helper (miss or error ⇒ Postgres); `StatsRefresher` (the `stats` consumer: recomputes dashboard aggregates from Postgres into the cache) | `Key(parts...) string`, `TTLFor(kind) time.Duration` (catalog 60 s, stats 30 s) |
 | `httpapi` | Routing, auth, problem+json (D-33) | `Server`, middleware structs | `Problem(code, detail)`, request validators |
 | `store` | pgx pool, `WithTx`, embedded migrations (D-31) | `DB`, `Tx`, `Migrator` | — |
 | `clock` | Injectable time (D-32) | `Clock` interface, `Real`, `Fake` | — |
-| `config` | Env parsing, mode switch (`FACILITATOR=public\|mock`) | `Config` | `Validate(cfg) error` (rejects any non-testnet chain ID, D-06) |
+| `config` | Env parsing, run mode (`api\|gateway\|worker\|all`), `FACILITATOR=public\|mock`, Redis and NATS URLs | `Config` | `Validate(cfg) error` (rejects any non-testnet chain ID, D-06) |
 
 The pure column is the ~30 %: no I/O, no clock, table-driven tests. Everything with I/O is a struct built by a constructor
 that takes its dependencies as small interfaces (D-30). There is no DI container: `cmd/agentpayd/main.go` wires it by hand.
@@ -176,7 +214,7 @@ flowchart BT
         ORCH["payment.Orchestrator"]
         GWS["gateway.Gateway"]
         RECS["reconcile.Reconciler"]
-        OBXS["outbox.Dispatcher"]
+        OBXS["outbox.Relay,<br/>WebhookConsumer"]
     end
     subgraph Adapters["Adapters (I/O)"]
         STA["store / *Repo (pgx)"]
@@ -184,6 +222,8 @@ flowchart BT
         EVMA["evm.USDCClient"]
         SIGA["signer.EncryptedKeySigner"]
         WHA["outbox.WebhookClient"]
+        RDA["ratelimit.RedisLimiter,<br/>cache.RedisCache"]
+        NTA["events.Publisher / Consumer"]
     end
     HTTPA["httpapi (driving adapter)"]
     MAIN["cmd/agentpayd main: wiring"]
@@ -201,6 +241,7 @@ flowchart BT
 | Interfaces live with the consumer: `payment` declares `Reserver`, `Ledger`, `Events`, `SellerClient` | Code review |
 | Exception (D-30): `facilitator.Facilitator` and `signer.Signer` live with their implementations because several packages consume them | Their concrete types are only constructed in `main` |
 | Time is a parameter in pure code, a `clock.Clock` in services (D-32) | Lint: forbid `time.Now` outside `clock` |
+| Money packages (`payment`, `agent`, `ledger`, `idempotency`, `gateway`) never import `ratelimit`, `cache`, `events`, `go-redis` or `nats.go` (G10, D-42) | Import-allowlist test (`TestMoneyPathImportsNoRedisOrNATS`) |
 
 ---
 
@@ -208,20 +249,29 @@ flowchart BT
 
 ### 5.1 Local (docker compose, D-36)
 
+Two loops run the same image and the same schema (D-36). Full chart, values, Terraform and runbook:
+[`deployment.md`](deployment.md); this section only shows the shape.
+
+### 5.1 Local (docker compose, D-36)
+
 ```mermaid
 flowchart LR
-    subgraph Compose["docker compose (deploy/docker-compose.yml)"]
-        APD["agentpayd<br/>:8080 API + admin + /metrics<br/>:8081 gateway"]
+    subgraph Compose["docker compose (deploy/compose/docker-compose.yml)"]
+        APD["agentpayd all<br/>:8080 API + admin + /metrics<br/>:8081 gateway<br/>+ worker goroutines"]
         DMC["demo-merchant :9001"]
         MF["mockfacilitator :9002"]
         PGC[("postgres :5432")]
+        RDC[("redis :6379")]
+        NTC[("nats :4222<br/>JetStream")]
         WEBC["web :3000"]
-        GRA["grafana :3001 + tempo (M6)"]
+        GRA["grafana :3001 + tempo (M7)"]
     end
     PUB["public testnet facilitator"]
     RPC["Base Sepolia RPC"]
 
     APD --> PGC
+    APD -.-> RDC
+    APD --> NTC
     APD -->|gateway upstream| DMC
     APD -->|"FACILITATOR=mock"| MF
     APD -. "FACILITATOR=public" .-> PUB
@@ -232,58 +282,101 @@ flowchart LR
 
 | Service | Port | Image | Notes |
 |---------|------|-------|-------|
-| `agentpayd` | 8080, 8081 | built from `cmd/agentpayd` | Runs migrations on start; `/livez`, `/readyz` |
+| `agentpayd` | 8080, 8081 | built from `cmd/agentpayd`, command `all` | Every mode in one process (D-01); migrations via `agentpayd migrate` before start; `/livez`, `/readyz` |
 | `demo-merchant` | 9001 | `cmd/demo-merchant` | Upstream only; never exposed to agents directly |
 | `mockfacilitator` | 9002 | `cmd/mockfacilitator` | Fault script via `POST /_faults` (D-04, D-35) |
-| `postgres` | 5432 | `postgres:16` | Named volume |
-| `web` | 3000 | `web/` | Calls `:8080/admin/v1` with the admin token (D-28) |
-| `grafana` (+ Tempo, Prometheus) | 3001 | upstream images | M6 only (D-34) |
+| `postgres` | 5432 | `postgres:16` | Named volume; the only source of truth |
+| `redis` | 6379 | `redis:7` | No persistence (D-42); stopping it is the Redis-outage test |
+| `nats` | 4222 | `nats` with `-js` | JetStream file storage on a named volume (D-43); stopping it is the NATS-outage test |
+| `web` | 3000 | `web/` | Calls `:8080/v1/admin` with the admin token (D-28) |
+| `grafana` (+ Tempo, Prometheus) | 3001 | upstream images | M7 only (D-34) |
 
-### 5.2 Optional AWS (D-38, M6, not required for v1.0)
+### 5.2 Kubernetes: kind and minimal EKS (D-44..D-48, M6)
 
 ```mermaid
 flowchart LR
-    ALB["ALB (HTTPS)"] --> T["ECS Fargate service<br/>desiredCount = 1<br/>task: agentpayd + demo-merchant"]
-    T --> RDS[("RDS Postgres 16")]
-    T --> SM["Secrets Manager<br/>master key, admin token, DB URL"]
-    T -. RPC / facilitator .-> EXT["Base Sepolia RPC,<br/>public facilitator"]
+    subgraph Node["1 x t4g.medium Spot node (EKS) or kind"]
+        API["Deployment api<br/>replicas 1"]
+        GWD["Deployment gateway<br/>replicas 1"]
+        WKD["Deployment worker<br/>replicas 1"]
+        WEBD["Deployment web"]
+        DMD["demo-merchant<br/>(+ mockfacilitator, optional)"]
+        PGS[("Postgres StatefulSet<br/>gp3 5 GiB (or RDS, D-47)")]
+        RDS2[("Redis, no volume")]
+        NTS[("NATS (official chart)<br/>gp3 1 GiB")]
+        MIG["hook Job:<br/>agentpayd migrate"]
+    end
+    SEC["Secret agentpay-secrets (D-48)"]
+    OCI["GHCR: images + OCI chart (D-45)"]
+
+    API -->|"x402 over HTTP"| GWD
+    GWD --> DMD
+    API & GWD & WKD --> PGS
+    API & WKD -.-> RDS2
+    WKD --> NTS
+    WEBD --> API
+    MIG --> PGS
+    SEC -.-> API & GWD & WKD
+    OCI -. "helm upgrade --install --version X.Y.Z" .-> Node
 ```
 
-`desiredCount = 1` because the restart sweep (§6) assumes a single owner. Money safety does not depend on it: every
-transition is a conditional `UPDATE ... WHERE state = $current`, so a second instance can only lose races, not corrupt state.
+- One umbrella chart `deploy/helm/agentpay`; the three `agentpayd` modes are separate Deployments of the **same image**
+  with a different `args` (D-01, D-44). Each sets requests/limits, liveness (`/livez`, process only) and readiness
+  (`/readyz`, Postgres only: a Redis or NATS outage must not pull pods out of service).
+- `worker` is `replicas: 1`. During a rolling update two worker pods can overlap, so leadership work is guarded by a
+  Postgres advisory lock (§6), not by the replica count.
+- No load balancer by default: `kubectl port-forward` (D-46). No ECS, no NAT gateway, no Secrets Manager.
+
+Money safety does not depend on replica counts: every transition is a conditional `UPDATE ... WHERE state = $current`,
+so a second instance can only lose races, not corrupt state.
 
 ---
 
 ## 6. Concurrency model
 
-| Goroutine | Count | What it does | Coordinates via |
-|-----------|-------|--------------|-----------------|
-| HTTP handler (API :8080) | 1 per request | Purchase orchestration runs **inline** in the request | Idempotency lease, conditional state updates |
-| HTTP handler (gateway :8081) | 1 per request | verify → upstream → settle | `gateway_sales (payer, nonce)` unique row |
-| Reconciler | 1 | Every 10 s: resolve `UNKNOWN` payments; every 30 s: restart sweep of orphaned payments | Lease on the idempotency row |
-| Daily reporter | 1 (part of reconciler loop) | Once per UTC day: chain vs ledger report; purge expired idempotency keys | — |
-| Outbox dispatcher | 1 | Every 1 s: claim rows `FOR UPDATE SKIP LOCKED`, deliver webhooks | Row lease (`locked_until`) |
-| Metrics server | shares :8080 | `/metrics` | — |
+| Mode | Goroutine | Count | What it does | Coordinates via |
+|------|-----------|-------|--------------|-----------------|
+| api | HTTP handler (:8080) | 1 per request | Rate limit (Redis, fail-open) → idempotency → purchase orchestration **inline** in the request | Idempotency lease, conditional state updates |
+| gateway | HTTP handler (:8081) | 1 per request | verify → upstream → settle | `gateway_sales (payer, nonce)` unique row |
+| worker | Leader | 1 | Holds `pg_try_advisory_lock(<agentpay-worker>)` on a dedicated connection; starts the three loops below only while held | Postgres session lock (released when the pod or connection dies) |
+| worker (leader) | Reconciler | 1 | Every 10 s: resolve `UNKNOWN` payments; every 30 s and at start: restart sweep of orphaned payments | Advisory lock + lease on the idempotency row |
+| worker (leader) | Daily reporter | 1 (part of reconciler loop) | Once per UTC day: chain vs ledger report; purge expired idempotency keys | Advisory lock |
+| worker | Outbox relay | 1 | Every 1 s: claim unpublished rows `FOR UPDATE SKIP LOCKED`, publish to JetStream with `Nats-Msg-Id = event_id`, mark published (D-25) | `SKIP LOCKED` (safe with two pods during a rollout) |
+| worker | Consumers `webhooks`, `reconcile-trigger`, `stats` | 1 each | Durable pull consumers, explicit ack, max 8 deliveries (D-43) | JetStream (one delivery in flight per message across pods) + idempotency on `event_id` |
+| all | Health/metrics | shares :8080 (worker: same port, health + `/metrics` only) | `/livez`, `/readyz`, `/metrics` | — |
+
+`agentpayd all` starts every row in one process. Why one worker replica plus a lock: the sweep and reconciler are
+cheap and must not run twice at once (two sweeps could both mark the same `SUBMITTED` payment, harmlessly, but would
+double the RPC load and the noise); the relay and consumers are already safe to run concurrently, so they do not wait for
+the lock. Losing the lock connection stops the leader loops immediately.
 
 Rules:
 
 - **No in-memory payment state.** Postgres is the only shared state; goroutines never share mutable maps.
-- **Bounded everything.** pgx pool (default 20 conns), outbound `http.Client` timeouts (seller call 20 s, facilitator 10 s,
-  webhook 5 s, RPC 5 s), max request body 64 KiB.
+- **Redis and NATS are never on the money-correctness path.** No budget, idempotency, payment-state or ledger decision
+  reads Redis or waits on NATS (D-12, D-42, D-43); the import test in §4 enforces it.
+- **Bounded everything.** pgx pool (default 20 conns per pod), outbound `http.Client` timeouts (seller call 20 s,
+  facilitator 10 s, webhook 5 s, RPC 5 s), Redis 50 ms per call, NATS publish ack 2 s, max request body 64 KiB.
 - **Long calls never hold a DB transaction.** The seller call, facilitator call, RPC call and webhook POST all happen
-  between transactions (D-14).
+  between transactions (D-14). The one bounded exception is the relay's JetStream publish (in-cluster, 2 s ack
+  timeout), which runs inside the claim transaction so the row lock covers publish + mark (D-25).
 
 ### 6.1 Graceful shutdown order (SIGTERM)
 
-| Step | Action | Deadline |
-|------|--------|----------|
-| 1 | `/readyz` returns 503 so the load balancer stops sending traffic | immediate |
-| 2 | `http.Server.Shutdown` on :8080 and :8081: stop accepting, drain in-flight requests | 25 s |
-| 3 | In-flight purchases still waiting at the deadline: request ctx cancels; a payment already `SUBMITTED` is written `UNKNOWN` with a detached context (`context.WithoutCancel`) | within step 2 |
-| 4 | Cancel the worker context; reconciler and dispatcher finish the current item and return | 5 s |
-| 5 | Close the pgx pool, flush OpenTelemetry, exit 0 | 2 s |
+Kubernetes sends SIGTERM on pod deletion, eviction, rollout and Spot reclaim, then SIGKILL after
+`terminationGracePeriodSeconds`. Every step below must fit inside that grace period (chart value in
+[`deployment.md`](deployment.md); it must be at least the sum of the deadlines below: 32 s in every mode). Locally,
+compose's `stop_grace_period` plays the same role.
 
-Anything cut off harder than this (e.g. `kill -9`) is the crash case, covered by
+| Step | api / gateway | worker | Deadline |
+|------|---------------|--------|----------|
+| 1 | `/readyz` returns 503; keep serving while the Endpoints update propagates | (no traffic) | 5 s |
+| 2 | `http.Server.Shutdown`: stop accepting, drain in-flight requests (longer than the 20 s seller timeout) | Stop consumers: stop fetching, finish the current message, ack or nak it; unacked messages are redelivered after AckWait | 25 s |
+| 3 | Purchases still waiting at the deadline: request ctx cancels; a payment already `SUBMITTED` is written `UNKNOWN` with a detached context (`context.WithoutCancel`) | Flush relay: finish the current batch (publish + mark in one tx) or roll it back; never start a new one | within step 2 |
+| 4 | — | Reconciler/sweep finish the current item; release the advisory lock | 5 s |
+| 5 | Close the pgx pool, Redis and NATS clients, flush OpenTelemetry, exit 0 | same | 2 s |
+
+Anything cut off harder than this (SIGKILL at the grace deadline, OOM kill, node loss) is the crash case, covered by
 [`system-design.md` §5](system-design.md#5-crash-and-failure-matrix).
 
 ---
@@ -293,7 +386,7 @@ Anything cut off harder than this (e.g. `kill -9`) is the crash case, covered by
 | Concern | Design | Decision |
 |---------|--------|----------|
 | Agent authentication | `Authorization: Bearer <key>`; key shown once, stored as SHA-256; constant-time compare on lookup by hash | D-20 |
-| Operator authentication | One admin token from env, required on `/admin/v1/*`; dashboard proxies it server-side, never ships it to the browser | D-20, D-28 |
+| Operator authentication | One admin token from env, required on `/v1/admin/*`; dashboard proxies it server-side, never ships it to the browser | D-20, D-28 |
 | Agent private keys | AES-256-GCM with a random 12-byte nonce per key, master key from env (`AGENTPAY_MASTER_KEY`), never logged, never returned by any API | D-21 |
 | Policy cannot be bypassed | Agents never hold keys, so every signature passes `policy.Evaluate` and the budget reservation first | D-21, D-22 |
 | Webhooks | `HMAC-SHA256(secret, timestamp + "." + body)` header; consumers check the 5-minute timestamp window and dedupe on event ID | D-26 |
@@ -301,23 +394,32 @@ Anything cut off harder than this (e.g. `kill -9`) is the crash case, covered by
 | Money parsing | Decimal strings only, no floats; reject negative, zero and > `int64` | D-08 |
 | Network | `config.Validate` rejects any chain other than `eip155:84532` | D-06 |
 | Logs | `slog` JSON with IDs only; signatures, keys and webhook secrets are redacted types | D-34 |
+| Redis, NATS, Postgres | Reachable only inside the compose network / as ClusterIP Services; never exposed; secrets come from `agentpay-secrets` | D-46, D-48 |
 
 ---
 
 ## 8. Scaling notes
 
-The roadmap's numbers are **test targets** for M6, not achieved results:
+The roadmap's numbers are **test targets** for M7, not achieved results:
 
 | Target | How it is tested | What makes it plausible |
 |--------|------------------|------------------------|
 | 1,000 concurrent agents, zero overspend | `TestConcurrentReservationsNeverOverspend` + k6 | One conditional `UPDATE` per reservation (D-12); row lock held for microseconds |
 | 100k simulated payments, ledger balanced | k6 against `mockfacilitator`, then `make audit` | Append-only inserts; indexes on `(agent_id, created_at)` |
 | p95 gateway overhead < 50 ms (excluding upstream and chain) | k6 with a zero-latency upstream and mock facilitator | No locks across I/O; 1-2 short transactions per request |
+| Zero overspend and no lost/duplicate event with Redis or NATS stopped mid-run | k6 + `docker compose stop redis` / `nats` (D-35) | Neither is on the money path; outbox drains on recovery |
+
+What scales today without code changes (defaults stay at 1, D-46):
+
+- **api, gateway:** stateless; `replicas: 2` works because all coordination is in Postgres and the rate-limit bucket is
+  shared in Redis. The single node (max 2, D-46) is the real ceiling.
+- **worker:** stays at 1. A second replica is safe (advisory lock, `SKIP LOCKED`, shared durable consumers) but adds
+  nothing at this load.
+- **Postgres** is the bottleneck by design: the pgx pool per pod × replicas must stay under `max_connections`.
 
 What would change after 1.0 (none of it is in v1, D-07):
 
 - **Keys:** AWS KMS signer behind the same `Signer` interface (D-21).
-- **Rate limits:** per-agent token bucket in Redis once there is more than one instance.
+- **Availability:** 3-node JetStream cluster, Redis replica, RDS Multi-AZ, a multi-AZ on-demand node group.
 - **Reads:** dashboard and stats queries on a read replica; ledger balances from a materialised table.
-- **Workers:** more than one instance needs leader election (Postgres advisory lock) for the sweep.
-- **Events:** outbox relay to a broker only if webhook fan-out outgrows one goroutine.
+- **Throughput:** horizontal pod autoscaling on api/gateway; more relay throughput via batched async publishes.
