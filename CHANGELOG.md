@@ -17,6 +17,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Seller gateway claims each `(payer, nonce)` durably before verification and rejects concurrent or completed replays
   before forwarding a second paid API request, including after restarts and across gateway instances.
 
+- Agent purchase API slice (`POST /v1/purchases`, `GET /v1/purchases/{id}`): authenticated agent ownership,
+  Postgres idempotency claims stored with pending purchases, same-body response replay, conflict rejection, and an
+  injectable sandbox processor. Unknown processor outcomes stay pending in storage and return `202`/`UNKNOWN`; the
+  claim is committed before processing so a retry never invokes an uncertain payment twice.
 - `cmd/mockfacilitator` and `internal/mockfac` (D-04, D-35): a Gin mock x402 facilitator on `MOCKFAC_ADDR` (`:9002`).
   `/supported` lists v2 `exact` on `eip155:84532`; `/verify` runs the real checks (x402 shape, `Match`: exact amount,
   recipient, window with the 6 s margin; the Base Sepolia USDC EIP-712 domain; the signature recovering to

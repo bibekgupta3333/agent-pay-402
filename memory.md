@@ -12,6 +12,18 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 
 - Reapplied #20 under the project owner identity. The Go dependency graph brings in the matching OpenTelemetry API,
   metric, and log modules with the trace bump.
+## 2026-11-29 — Purchase API slice
+
+- **The idempotency claim and initial pending purchase are one row.** The unique `(agent_id, idempotency_key)`
+  constraint serializes concurrent requests; a retry reads the same purchase and checks the stored request hash.
+  Keeping the claim with the purchase removes the crash window between two separate inserts for this first slice.
+- **Commit the claim before calling the processor.** A timeout, cancellation, or lost processor response is ambiguous.
+  Leave the durable row pending and replay it as `202`/`UNKNOWN`; never call the processor again for that key. A future
+  orchestrator/reconciler can advance that same row once it has evidence of the settlement outcome.
+- **The default injected processor is a no-op pending fake.** Local API work cannot imply a real USDC transfer. Tests
+  can inject a settled fake result to exercise response persistence without contacting a facilitator or chain.
+- **Request hashing normalizes JSON object key order and whitespace before hashing.** Retries that encode the same
+  logical request differently replay; a changed service, request or max amount conflicts.
 
 ## 2026-11-29 — Mock facilitator
 

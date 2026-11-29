@@ -110,7 +110,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 - [ ] **1.5 Buyer side: agents and minimal purchase path**
   - [x] 1.5.1 `internal/httpapi` skeleton: Gin router, bearer auth (agent key) and admin-token middleware (D-20), problem+json errors (D-33), slog JSON with request ID, `/livez`, `/readyz` (schema version ≥ embedded migrations, D-44), `/metrics` (D-34) → handler tests incl. `TestProblemJSONShape`, a router-level readiness test next to `internal/app`'s existing `TestSchemaBehindNotReady` (#15)
   - [x] 1.5.2 `agents`, `api_keys` (SHA-256), `wallets` (address, encrypted key) migrations; `POST /v1/admin/agents` creates agent + EOA and returns the key once (D-20, D-21) → `TestCreateAgentShowsKeyOnce` (integration) (#22)
-  - [ ] 1.5.3 Minimal `POST /v1/purchases {service_id}`: call gateway → 402 → match → sign → retry with `PAYMENT-SIGNATURE` → return upstream body and settlement; payment row written at the end (no ledger or state machine yet, that is M2) → `TestMinimalPurchaseMock` (integration, mockfacilitator)
+  - [ ] 1.5.3 Purchase API slice: authenticated `POST /v1/purchases` and owner-scoped `GET /v1/purchases/{id}`, Postgres idempotency claim + request hash, injectable sandbox processor, same-key replay/conflict handling, and unknown outcome persisted as pending with `202` → focused handler tests; full x402 orchestration and ledger remain in M2
   - [ ] 1.5.4 `FACILITATOR=mock|public` switch on the compose stack from 1.5.6 (D-36) → `make up`, then one `curl` purchase returns 200 with a `PAYMENT-RESPONSE`
   - [x] 1.5.5 Dev `apps/backend/Dockerfile` (multi-stage, `--build-arg CMD=`), hardened to distroless/multi-arch in 6.2.1 → `docker build --build-arg CMD=<cmd>` succeeds for `agentpayd`, `demo-merchant` and `mockfacilitator`; `docker run <agentpayd image> --version` prints the version (#14)
   - [x] 1.5.6 compose gains `agentpayd all`, `demo-merchant`, `mockfacilitator` built from it; `make up` waits healthy → `make up` returns only when every service is healthy (`agentpayd` via `/readyz` after migrations), `docker compose ps` shows all healthy (#21)
@@ -151,7 +151,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 2.4.4 Retries reuse the stored signed authorization, never re-sign (D-16) → `TestRetryReusesAuthorization`; mockfacilitator rejects the second settle of the same nonce
   - [ ] 2.4.5 Settled purchase posts `Settle` to `agent:{id}:spent` and records `tx_hash` → `TestSettledPurchaseLedger` (integration)
 - [ ] **2.5 Idempotency (internal/idempotency, D-15)**
-  - [ ] 2.5.1 `idempotency_keys` (agent, key, body SHA-256, payment ID, stored response, `expires_at` = 7 days); `Idempotency-Key` required on `POST /v1/purchases` → `TestIdempotentReplaySameResponse`, `TestIdempotencyKeyDifferentBody409`, `TestMissingIdempotencyKey400`
+  - [ ] 2.5.1 Expand the M1 purchase request claim into generic `idempotency_keys` (agent, key, body SHA-256, payment ID, stored response, `expires_at` = 7 days); retain the M1 replay/conflict contract on `POST /v1/purchases` → `TestIdempotentReplaySameResponse`, `TestIdempotencyKeyDifferentBody409`, `TestMissingIdempotencyKey400`
   - [ ] 2.5.2 Same key sent concurrently → one payment (`INSERT … ON CONFLICT DO NOTHING`, then read) → `TestIdempotencyConcurrentSameKey` (50 goroutines, 1 payment, 1 settle)
   - [ ] 2.5.3 Expiry sweeper goroutine using `Clock` → `TestIdempotencyExpiry` with the fake clock
 - [ ] **2.6 UNKNOWN outcomes and crash safety (D-17)**
