@@ -158,7 +158,7 @@ func TestRecoveryReturnsProblemAndLogs(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
 		t.Fatalf("decode problem %q: %v", rec.Body.String(), err)
 	}
-	if p.Status != 500 || p.Code != "internal" || p.RequestID != "req-panic" {
+	if p.Status != 500 || p.Code != httpapi.CodeInternal || p.RequestID != "req-panic" {
 		t.Fatalf("problem = %+v", p)
 	}
 	if got := rec.Header().Get(httpapi.RequestIDHeader); got != "req-panic" {

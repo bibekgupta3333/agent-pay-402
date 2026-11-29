@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -97,7 +98,7 @@ func Recovery(log *slog.Logger) gin.HandlerFunc {
 				c.Abort()
 				return
 			}
-			WriteProblem(c, http.StatusInternalServerError, "internal", "internal server error")
+			WriteProblem(c, Internal(fmt.Errorf("panic: %v", rec)))
 		}()
 		c.Next()
 	}

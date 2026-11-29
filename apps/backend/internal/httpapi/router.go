@@ -45,9 +45,13 @@ func NewRouter(deps Deps) *gin.Engine {
 	h := &HealthHandler{ready: deps.Ready, check: deps.Check, log: deps.Log}
 
 	r := gin.New()
-	// Order matters: the ID exists before anything logs, and the logger wraps
-	// Recovery so a recovered panic is still logged as a 500 request.
-	r.Use(RequestID(), RequestLogger(deps.Log, deps.Clock), Recovery(deps.Log))
+	r.HandleMethodNotAllowed = true
+	// Order matters: the ID exists before anything logs, the logger wraps Recovery so a
+	// recovered panic is still logged as a 500 request, and Problems sits innermost so it
+	// turns every Abort(c, err) into problem+json before the outer layers see the status.
+	r.Use(RequestID(), RequestLogger(deps.Log, deps.Clock), Recovery(deps.Log), Problems(deps.Log))
+	r.NoRoute(func(c *gin.Context) { Abort(c, NewError(CodeNotFound, "no such route")) })
+	r.NoMethod(func(c *gin.Context) { Abort(c, NewError(CodeMethodNotAllowed, "method not allowed on this route")) })
 	r.GET("/livez", h.Livez)
 	r.GET("/readyz", h.Readyz)
 	return r
