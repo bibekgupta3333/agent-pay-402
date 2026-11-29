@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from agentpay import AgentPayClient
-from agentpay.planning import BudgetPlanner
+from agentpay.planning import ServicePlanner
 from agentpay.research_agent import (
     DENIED,
     ERROR,
@@ -52,8 +52,9 @@ class FakeAgentApi:
     returning None lets the purchase settle normally.
     """
 
-    def __init__(self, available: int = 1_000_000) -> None:
+    def __init__(self, available: int = 1_000_000, per_tx_max: int | None = None) -> None:
         self.available = available
+        self.per_tx_max = per_tx_max
         self.spent = 0
         self.faults: dict[str, Fault] = {}
         self.purchases: list[httpx.Request] = []
@@ -82,6 +83,9 @@ class FakeAgentApi:
             if reply is not None:
                 return reply
         price = PRICES[body["service_id"]]
+        if self.per_tx_max is not None and price > self.per_tx_max:  # policy before money (D-22)
+            denied = problem(422, "policy_denied", reason="per_tx_max", payment_id="pay-denied")
+            return httpx.Response(422, json=denied)
         if price > self.available:
             return httpx.Response(422, json=problem(422, "insufficient_budget", payment_id="pay-x"))
         self.available -= price
@@ -148,13 +152,17 @@ def run(
 ) -> tuple[Report, str, Sleeps]:
     out = io.StringIO()
     sleeps = Sleeps()
-    planner = BudgetPlanner(kinds) if kinds else BudgetPlanner()
+    planner = ServicePlanner(kinds) if kinds else ServicePlanner()
     report = ResearchAgent(client, planner, out, sleep=sleeps, max_attempts=max_attempts).run("ETH")
     return report, out.getvalue(), sleeps
 
 
+def short(kind: str) -> str:
+    return kind.removeprefix("/paid/")
+
+
 def by_kind(report: Report) -> dict[str, ItemResult]:
-    return {i.kind: i for i in report.items}
+    return {short(i.kind): i for i in report.items}
 
 
 # --- happy path --------------------------------------------------------------------------------------------
@@ -163,9 +171,9 @@ def by_kind(report: Report) -> dict[str, ItemResult]:
 def test_default_trio_spends_22_cents(api: FakeAgentApi, client: AgentPayClient) -> None:
     report, text, sleeps = run(client)
 
-    assert [(i.kind, i.status, i.charged) for i in report.items] == [
-        ("market-data", SETTLED, 50_000),
+    assert [(short(i.kind), i.status, i.charged) for i in report.items] == [
         ("news", SETTLED, 20_000),
+        ("market-data", SETTLED, 50_000),
         ("sentiment", SETTLED, 150_000),
     ]
     assert report.spent == 220_000
@@ -173,7 +181,7 @@ def test_default_trio_spends_22_cents(api: FakeAgentApi, client: AgentPayClient)
     assert report.ok
     assert "Total spent: $0.22" in text
     assert "Remaining budget: $0.78" in text
-    assert "market-data     $0.05  SETTLED" in text
+    assert "/paid/market-data     $0.05  SETTLED" in text
     assert sleeps.calls == []
 
 
@@ -254,24 +262,26 @@ def test_retries_are_bounded_and_keep_the_key(api: FakeAgentApi, client: AgentPa
 # --- final denials -----------------------------------------------------------------------------------------
 
 
-def test_per_tx_max_denial_is_not_retried_and_is_reported() -> None:
-    # $2.00 so the planner keeps the premium report; only the server knows the per-purchase max (D-22).
-    api = FakeAgentApi(available=2_000_000)
-    denied = httpx.Response(
-        422, json=problem(422, "policy_denied", reason="per_tx_max", payment_id="pay-premium")
-    )
-    api.faults["premium-report"] = lambda _req, _n: denied
-    with AgentPayClient(BASE_URL, API_KEY, transport=httpx.MockTransport(api)) as rich:
-        report, text, sleeps = run(rich, ("market-data", "news", "sentiment", "premium-report"))
+def test_demo_story_premium_report_is_denied_by_the_server() -> None:
+    # docs/demo.md: $1.00 budget, $0.50 per-purchase max. The agent sends all four; the server refuses one.
+    api = FakeAgentApi(available=1_000_000, per_tx_max=500_000)
+    with AgentPayClient(BASE_URL, API_KEY, transport=httpx.MockTransport(api)) as demo:
+        report, text, sleeps = run(demo, ("market-data", "news", "sentiment", "premium-report"))
 
-    assert len(api.attempts("premium-report")) == 1
+    assert [(short(i.kind), i.status, i.reason) for i in report.items] == [
+        ("news", SETTLED, None),
+        ("market-data", SETTLED, None),
+        ("sentiment", SETTLED, None),
+        ("premium-report", DENIED, "per_tx_max"),
+    ]
+    assert len(api.attempts("premium-report")) == 1  # a final answer is never retried
     premium = by_kind(report)["premium-report"]
-    assert (premium.status, premium.reason, premium.charged) == (DENIED, "per_tx_max", 0)
-    assert premium.payment_id == "pay-premium"
+    assert (premium.charged, premium.payment_id) == (0, "pay-denied")
     assert report.spent == 220_000
-    assert report.available == 1_780_000
+    assert report.available == 780_000
     assert report.ok
-    assert "premium-report     $0.80  DENIED (per_tx_max)" in text
+    assert "/paid/premium-report     $0.80  DENIED (per_tx_max)" in text
+    assert "Total spent: $0.22" in text
     assert sleeps.calls == []
 
 
@@ -320,61 +330,43 @@ def test_unknown_payment_is_reported_as_pending(api: FakeAgentApi, client: Agent
 # --- budget ------------------------------------------------------------------------------------------------
 
 
-def test_insufficient_budget_stops_the_remaining_items(api: FakeAgentApi, client: AgentPayClient) -> None:
-    # The planner saw enough budget, but the server's D-12 reservation says no (another run spent it).
-    api.faults["market-data"] = lambda _req, _n: httpx.Response(422, json=problem(422, "insufficient_budget"))
-
-    report, text, _ = run(client)
-
-    assert len(api.purchases) == 1
-    assert [(i.status, i.reason) for i in report.items] == [
-        (DENIED, "insufficient_budget"),
-        (SKIPPED, "budget_exhausted"),
-        (SKIPPED, "budget_exhausted"),
-    ]
-    assert report.spent == 0
-    assert "Total spent: $0.00" in text
-
-
-def test_planner_skips_what_the_budget_cannot_cover() -> None:
+def test_server_budget_answers_are_reported_item_by_item() -> None:
+    # $0.06 left: the planner sends everything, the server's D-12 reservation decides each one.
     api = FakeAgentApi(available=60_000)
     with AgentPayClient(BASE_URL, API_KEY, transport=httpx.MockTransport(api)) as small:
         report, text, _ = run(small)
 
-    assert len(api.purchases) == 1
-    assert [(i.kind, i.status, i.reason) for i in report.items] == [
-        ("market-data", SETTLED, None),
-        ("news", SKIPPED, "over_budget"),
-        ("sentiment", SKIPPED, "over_budget"),
+    assert len(api.purchases) == 3
+    assert [(short(i.kind), i.status, i.reason) for i in report.items] == [
+        ("news", SETTLED, None),
+        ("market-data", DENIED, "insufficient_budget"),
+        ("sentiment", DENIED, "insufficient_budget"),
     ]
-    assert report.available == 10_000
-    assert "Remaining budget: $0.01" in text
+    assert report.spent == 20_000
+    assert report.available == 40_000
+    assert report.ok
+    assert "DENIED (insufficient_budget)" in text
 
 
-def test_budget_left_after_a_purchase_skips_later_items(api: FakeAgentApi, client: AgentPayClient) -> None:
-    # Budget drops between planning and buying: the server-reported available stops the next item.
-    def spend_elsewhere(_req: httpx.Request, _n: int) -> None:
-        api.available -= 900_000
-
-    api.faults["market-data"] = spend_elsewhere
+def test_insufficient_budget_does_not_stop_cheaper_later_items(
+    api: FakeAgentApi, client: AgentPayClient
+) -> None:
+    api.faults["news"] = lambda _req, _n: httpx.Response(422, json=problem(422, "insufficient_budget"))
 
     report, _, _ = run(client)
 
-    assert len(api.purchases) == 2
-    assert [(i.kind, i.status) for i in report.items] == [
-        ("market-data", SETTLED),
-        ("news", SETTLED),
-        ("sentiment", SKIPPED),
-    ]
-    assert by_kind(report)["sentiment"].reason == "budget_exhausted"
+    assert len(api.purchases) == 3
+    assert by_kind(report)["news"].status == DENIED
+    assert by_kind(report)["market-data"].status == SETTLED
+    assert by_kind(report)["sentiment"].status == SETTLED
 
 
 def test_unknown_kind_is_reported(api: FakeAgentApi, client: AgentPayClient) -> None:
     report, text, _ = run(client, ("weather", "news"))
 
-    assert [(i.kind, i.status, i.reason) for i in report.items] == [
-        ("weather", SKIPPED, "not_in_catalog"),
+    assert [(short(i.kind), i.status, i.reason) for i in report.items] == [
         ("news", SETTLED, None),
+        ("weather", SKIPPED, "not_in_catalog"),
     ]
     assert "weather" in text
 
@@ -408,7 +400,7 @@ def test_retry_delay_caps_retry_after() -> None:
 
 def test_max_attempts_must_be_positive(client: AgentPayClient) -> None:
     with pytest.raises(ValueError, match="max_attempts"):
-        ResearchAgent(client, BudgetPlanner(), io.StringIO(), max_attempts=0)
+        ResearchAgent(client, ServicePlanner(), io.StringIO(), max_attempts=0)
 
 
 # --- CLI ---------------------------------------------------------------------------------------------------
@@ -434,12 +426,12 @@ def test_cli_runs_the_default_trio(api: FakeAgentApi) -> None:
 def test_cli_base_url_and_services(api: FakeAgentApi) -> None:
     code, out, _ = cli(
         api,
-        ["--base-url", BASE_URL, "--services", "sentiment, news"],
+        ["--base-url", BASE_URL, "--services", "sentiment, /paid/news"],
         {"AGENTPAY_API_KEY": API_KEY, "AGENTPAY_BASE_URL": "http://ignored:1"},
     )
 
     assert code == 0
-    assert [KEYS[json.loads(r.content)["service_id"]] for r in api.purchases] == ["sentiment", "news"]
+    assert [KEYS[json.loads(r.content)["service_id"]] for r in api.purchases] == ["news", "sentiment"]
     assert all(r.url.host == "agentpay.test" for r in api.requests)
     assert "Total spent: $0.17" in out
 
@@ -484,7 +476,7 @@ def test_research_agent_smoke() -> None:
     api_key = os.environ["AGENTPAY_API_KEY"]
     out = io.StringIO()
     with AgentPayClient(base_url, api_key) as live:
-        report = ResearchAgent(live, BudgetPlanner(), out).run("ETH")
+        report = ResearchAgent(live, ServicePlanner(), out).run("ETH")
 
     assert report.ok
     assert all(i.status in (SETTLED, SKIPPED, DENIED) for i in report.items)

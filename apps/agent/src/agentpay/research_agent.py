@@ -21,7 +21,7 @@ from agentpay.client import AgentPayClient
 from agentpay.errors import AgentPayError, PolicyDenied
 from agentpay.models import Budget, Purchase, Service
 from agentpay.money import format_usdc
-from agentpay.planning import DEFAULT_KINDS, BudgetPlanner, Plan, service_key
+from agentpay.planning import DEFAULT_KINDS, Plan, ServicePlanner, service_key
 
 DEFAULT_BASE_URL = "http://localhost:18080"
 DEFAULT_MAX_ATTEMPTS = 4
@@ -32,7 +32,7 @@ SETTLED = "SETTLED"
 UNKNOWN = "UNKNOWN"  # 202: the budget stays reserved until the reconciler decides (D-17)
 DENIED = "DENIED"  # 422 insufficient_budget / policy_denied / price_exceeds_max
 FAILED = "FAILED"  # 502 upstream_failed / payment_failed; the reservation was released
-SKIPPED = "SKIPPED"  # never sent
+SKIPPED = "SKIPPED"  # never sent (not in the catalog)
 ERROR = "ERROR"  # anything else, including retries running out; the key is kept for a later retry
 
 _DENIAL_CODES = frozenset({"insufficient_budget", "policy_denied", "price_exceeds_max"})
@@ -57,7 +57,7 @@ class PurchaseApi(Protocol):
 class Planner(Protocol):
     wanted_kinds: tuple[str, ...]
 
-    def plan(self, catalog: Sequence[Service], budget_units: int) -> Plan: ...
+    def plan(self, catalog: Sequence[Service]) -> Plan: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,8 +138,8 @@ def format_report(report: Report) -> str:
 
 
 class ResearchAgent:
-    """Plans within the budget, buys each item once (retrying only ``retryable`` errors with the same key),
-    stops on a final ``insufficient_budget``, and writes a report to ``out``."""
+    """Buys every planned item cheapest first, retrying only ``retryable`` errors with the same key, reports
+    each server answer (settled, denied, failed) and writes the report to ``out``."""
 
     def __init__(
         self,
@@ -163,30 +163,20 @@ class ResearchAgent:
     def run(self, ticker: str) -> Report:
         catalog = self._client.list_services()
         budget = self._client.get_budget()
-        plan = self._planner.plan(catalog, budget.available)
+        plan = self._planner.plan(catalog)
 
-        results: dict[str, ItemResult] = {
-            s.kind: ItemResult(s.kind, SKIPPED, reason=s.reason) for s in plan.skipped
-        }
+        # Every planned item is sent: the server decides budget (D-12) and policy (D-22), and each answer is
+        # reported. Pre-judging here would hide exactly the denials the demo exists to show (D-51).
+        items: list[ItemResult] = []
         remaining = budget.available
-        exhausted = False
         for service in plan.chosen:
-            kind = service_key(service)
-            if exhausted or service.price > remaining:
-                results[kind] = ItemResult(kind, SKIPPED, price=service.price, reason="budget_exhausted")
-                continue
-            result, available = self._buy(kind, service, ticker)
-            results[kind] = result
+            result, available = self._buy(service_key(service), service, ticker)
+            items.append(result)
             if result.status in (SETTLED, UNKNOWN):
                 remaining = available if available is not None else remaining - service.price
-            # The server's D-12 reservation said no: nothing else will fit either, so stop cleanly.
-            exhausted = exhausted or result.reason == "insufficient_budget"
+        items.extend(ItemResult(s.kind, SKIPPED, reason=s.reason) for s in plan.skipped)
 
-        report = Report(
-            ticker=ticker,
-            items=tuple(results[k] for k in dict.fromkeys(self._planner.wanted_kinds)),
-            available=self._final_available(remaining),
-        )
+        report = Report(ticker=ticker, items=tuple(items), available=self._final_available(remaining))
         self._out.write(format_report(report))
         return report
 
@@ -237,7 +227,8 @@ def _parse_args(argv: Sequence[str] | None, env: Mapping[str, str]) -> argparse.
     parser.add_argument(
         "--services",
         default=",".join(DEFAULT_KINDS),
-        help=f"comma-separated catalog keys to buy, in order (default: {','.join(DEFAULT_KINDS)})",
+        help="comma-separated gateway paths to buy; a short name means /paid/<name> "
+        f"(default: {','.join(DEFAULT_KINDS)})",
     )
     return parser.parse_args(argv)
 
@@ -266,7 +257,7 @@ def main(
         return 2
     try:
         with AgentPayClient(args.base_url, api_key, transport=transport) as client:
-            agent = ResearchAgent(client, BudgetPlanner(kinds), out, sleep=sleep)
+            agent = ResearchAgent(client, ServicePlanner(kinds), out, sleep=sleep)
             report = agent.run(args.ticker)
     except (AgentPayError, ValueError) as failure:
         # Messages carry the server's code and detail, never the key (D-20).
