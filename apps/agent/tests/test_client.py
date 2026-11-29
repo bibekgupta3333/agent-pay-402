@@ -530,6 +530,27 @@ def test_transport_failure_does_not_leak_api_key(api: FakeApi, client: AgentPayC
     assert API_KEY not in repr(caught.value)
 
 
+def test_transport_failure_is_retryable_with_its_key(api: FakeApi, client: AgentPayClient) -> None:
+    def timeout(req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=req)
+
+    api.handler = timeout
+    with pytest.raises(TransportFailure) as caught:
+        client.purchase(SERVICE["id"], idempotency_key="key-t")
+
+    assert caught.value.retryable is True
+    assert caught.value.idempotency_key == "key-t"
+
+
+def test_protocol_error_is_not_retryable(api: FakeApi, client: AgentPayClient) -> None:
+    api.reply(200, {"payment": {"id": "x"}})
+
+    with pytest.raises(ProtocolError) as caught:
+        client.purchase(SERVICE["id"], idempotency_key="key-p")
+
+    assert caught.value.retryable is False
+
+
 @pytest.mark.parametrize("bad", ["", " apk_test_x", "apk_test_x\n"])
 def test_rejects_malformed_api_key(bad: str) -> None:
     with pytest.raises(ValueError, match="api_key") as caught:

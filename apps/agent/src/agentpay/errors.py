@@ -40,6 +40,12 @@ class AgentPayError(Exception):
         self.problem: Mapping[str, Any] = problem or {}
         self.retry_after = retry_after  # Retry-After in seconds, when the server sent one
 
+    @property
+    def retryable(self) -> bool:
+        """True when retrying with the same ``idempotency_key`` may succeed. False unless a subclass knows
+        better, so a caller that retries only on ``retryable`` never retries a final answer."""
+        return False
+
 
 # Codes where the same request may succeed later. Retry with the same Idempotency-Key, never a new one: a new
 # key would be a new payment (D-15). Every other code (denials, conflicts, upstream_failed,
@@ -112,6 +118,11 @@ _BY_CODE: dict[str, type[ApiError]] = {
 class TransportFailure(AgentPayError):
     """The request never got an HTTP response (connect error, timeout, ...). The outcome is unknown:
     retry a purchase with the same ``idempotency_key`` (D-15, D-17)."""
+
+    @property
+    def retryable(self) -> bool:
+        # The same key returns the first payment if one was created, so asking again is always safe (D-15).
+        return True
 
 
 class ProtocolError(AgentPayError):
