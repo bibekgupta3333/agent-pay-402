@@ -1,0 +1,3 @@
+# Append-only logs: parallel PRs add entries at the same spot; keep both sides instead of conflicting.
+CHANGELOG.md merge=union
+memory.md merge=union
