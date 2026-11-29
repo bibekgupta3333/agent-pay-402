@@ -1,0 +1,148 @@
+# PR checks (D-37). Path filters keep each app's job to the changes that touch it (D-52).
+name: pr
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      agent: ${{ steps.filter.outputs.agent }}
+      web: ${{ steps.filter.outputs.web }}
+      agent_project: ${{ steps.projects.outputs.agent }}
+      web_project: ${{ steps.projects.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            backend:
+              - 'apps/backend/**'
+              - 'test/**'
+              - 'go.work'
+              - 'go.work.sum'
+              - 'Makefile'
+              - 'infra/compose/**'
+              - '.github/workflows/pr.yml'
+            agent:
+              - 'apps/agent/**'
+              - '.github/workflows/pr.yml'
+            web:
+              - 'apps/web/**'
+              - '.github/workflows/pr.yml'
+      # Python and web jobs skip cleanly until their apps have a real project file.
+      - id: projects
+        run: |
+          [ -f apps/agent/pyproject.toml ] && echo "agent=true" >> "$GITHUB_OUTPUT" || echo "agent=false" >> "$GITHUB_OUTPUT"
+          [ -f apps/web/package.json ] && echo "web=true" >> "$GITHUB_OUTPUT" || echo "web=false" >> "$GITHUB_OUTPUT"
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agentpay
+          POSTGRES_PASSWORD: agentpay
+          POSTGRES_DB: agentpay
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U agentpay -d agentpay"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+      redis:
+        image: redis:7
+        ports:
+          - 56379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: |
+            apps/backend/go.sum
+            test/go.sum
+      # Service containers can't take command args, so NATS (JetStream, D-43) is started by hand
+      # on the same host ports as infra/compose.
+      - name: Start NATS (JetStream)
+        run: |
+          docker run -d --name nats -p 54222:4222 -p 58222:8222 nats:2.15.3-alpine -js -m 8222
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:58222/healthz && exit 0
+            sleep 1
+          done
+          docker logs nats
+          exit 1
+      - name: fmt-check
+        run: make fmt-check
+      - name: vet
+        run: make vet
+      - name: lint
+        run: make lint
+      - name: test
+        run: make test
+      - name: race
+        run: make race
+      - name: test-integration
+        run: make test-integration
+      - name: build
+        run: make build
+
+  agent:
+    needs: changes
+    if: needs.changes.outputs.agent == 'true' && needs.changes.outputs.agent_project == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e '.[dev]' ruff pytest
+      - run: ruff check .
+      - run: pytest -m "not integration"
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true' && needs.changes.outputs.web_project == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

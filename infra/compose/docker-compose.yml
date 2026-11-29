@@ -1,0 +1,58 @@
+# Local dependencies for the inner loop (D-36). App services (agentpayd, demo-merchant,
+# mockfacilitator, web) are added by later milestones.
+#
+#   make up         # start and wait until every service is healthy
+#   make down V=1   # stop and delete the named volumes
+#
+# Host ports sit in the 5xxxx range to avoid clashing with anything already on the
+# default ports. Redis and NATS are never on the money path (D-42, D-43).
+name: agentpay
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: agentpay
+      POSTGRES_PASSWORD: agentpay
+      POSTGRES_DB: agentpay
+    ports:
+      - "55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentpay -d agentpay"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7
+    # D-42: a cache and rate limiter only, so no persistence.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  nats:
+    # Pinned to the same version as CI; the -alpine variant ships wget for the healthcheck.
+    image: nats:2.15.3-alpine
+    # D-43: JetStream with a file store on a named volume; -m serves /healthz.
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "54222:4222"
+      - "58222:8222"
+    volumes:
+      - natsdata:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8222/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
+  natsdata:
