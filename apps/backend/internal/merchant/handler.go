@@ -12,6 +12,9 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 )
 
+// StatusClientClosedRequest (nginx's 499) is logged when the caller leaves during a delay.
+const StatusClientClosedRequest = 499
+
 // MaxDelay bounds ?delay_ms= so a test knob cannot pin a connection for long.
 const MaxDelay = 30 * time.Second
 
@@ -118,8 +121,9 @@ func (h *Handler) serve(build func(ticker string) any) gin.HandlerFunc {
 			select {
 			case <-h.after(delay):
 			case <-c.Request.Context().Done():
-				// The caller gave up (e.g. the gateway timed out); nobody reads a reply.
-				c.Abort()
+				// The caller gave up (e.g. the gateway timed out); nobody reads a reply, but
+				// the request log should say so instead of Gin's default 200.
+				c.AbortWithStatus(StatusClientClosedRequest)
 				return
 			}
 		}

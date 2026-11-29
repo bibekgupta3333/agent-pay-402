@@ -173,6 +173,9 @@ func TestDelayStopsWhenCallerGoesAway(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("handler kept waiting after the request context was cancelled")
 	}
+	if rec.Code != merchant.StatusClientClosedRequest {
+		t.Fatalf("status %d, want %d", rec.Code, merchant.StatusClientClosedRequest)
+	}
 	if rec.Body.Len() != 0 {
 		t.Fatalf("wrote a body for a gone caller: %s", rec.Body)
 	}
