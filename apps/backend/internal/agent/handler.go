@@ -240,7 +240,8 @@ func decodeJSON(c *gin.Context, v any) error {
 	if err := dec.Decode(v); err != nil {
 		return httpapi.NewError(httpapi.CodeInvalidRequest, "body must be a JSON object with known fields")
 	}
-	if dec.More() {
+	// Anything after the object, even a stray "}", is refused: only io.EOF may follow.
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return httpapi.NewError(httpapi.CodeInvalidRequest, "body must hold a single JSON object")
 	}
 	return nil

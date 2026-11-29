@@ -149,15 +149,17 @@ func TestCreateHandlerRefusals(t *testing.T) {
 		code   httpapi.Code
 		field  string
 	}{
-		"missing name":  {`{}`, nil, 400, httpapi.CodeInvalidRequest, "name"},
-		"unknown field": {`{"name":"a","admin":true}`, nil, 400, httpapi.CodeInvalidRequest, ""},
-		"not json":      {`name=a`, nil, 400, httpapi.CodeInvalidRequest, ""},
-		"two objects":   {`{"name":"a"} {"name":"b"}`, nil, 400, httpapi.CodeInvalidRequest, ""},
-		"number name":   {`{"name":7}`, nil, 400, httpapi.CodeInvalidRequest, ""},
-		"too large":     {`{"name":"` + strings.Repeat("a", MaxBodyBytes) + `"}`, nil, 413, httpapi.CodePayloadTooLarge, ""},
-		"invalid name":  {`{"name":" a"}`, ErrInvalidName, 400, httpapi.CodeInvalidRequest, "name"},
-		"name taken":    {`{"name":"a"}`, ErrNameTaken, 400, httpapi.CodeInvalidRequest, "name"},
-		"db down":       {`{"name":"a"}`, errors.New("pg: secret detail"), 500, httpapi.CodeInternal, ""},
+		"missing name":   {`{}`, nil, 400, httpapi.CodeInvalidRequest, "name"},
+		"unknown field":  {`{"name":"a","admin":true}`, nil, 400, httpapi.CodeInvalidRequest, ""},
+		"not json":       {`name=a`, nil, 400, httpapi.CodeInvalidRequest, ""},
+		"two objects":    {`{"name":"a"} {"name":"b"}`, nil, 400, httpapi.CodeInvalidRequest, ""},
+		"trailing brace": {`{"name":"a"}}`, nil, 400, httpapi.CodeInvalidRequest, ""},
+		"trailing junk":  {`{"name":"a"} x`, nil, 400, httpapi.CodeInvalidRequest, ""},
+		"number name":    {`{"name":7}`, nil, 400, httpapi.CodeInvalidRequest, ""},
+		"too large":      {`{"name":"` + strings.Repeat("a", MaxBodyBytes) + `"}`, nil, 413, httpapi.CodePayloadTooLarge, ""},
+		"invalid name":   {`{"name":" a"}`, ErrInvalidName, 400, httpapi.CodeInvalidRequest, "name"},
+		"name taken":     {`{"name":"a"}`, ErrNameTaken, 400, httpapi.CodeInvalidRequest, "name"},
+		"db down":        {`{"name":"a"}`, errors.New("pg: secret detail"), 500, httpapi.CodeInternal, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var logs bytes.Buffer
