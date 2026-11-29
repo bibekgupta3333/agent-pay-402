@@ -2,6 +2,18 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — Money wire format (PR #2)
+
+- **One canonical unit string, `^-?(0|[1-9][0-9]{0,17})$`.** Leading zeros, `-0`, escapes like `"\u0035"` and
+  19+ digits are rejected so that every accepted body re-marshals byte-for-byte: idempotency hashes the request
+  body (D-15), and two spellings of the same amount would hash differently.
+- **18 digits, not int64's 19:** keeps every wire value comfortably inside int64 (no edge-of-range parsing) and is
+  ~1e12 USDC, far beyond any sandbox amount. `MarshalJSON` refuses anything larger, so encoding stays symmetric.
+- **Unmarshal accepts negatives, `Parse*` don't:** ledger postings and reconciliation deltas are signed on the wire;
+  request amounts are checked at the boundary with `ParseUnitsPositive`, which also rejects zero.
+- **The fuzz test needs an independent oracle** (math/big): round-trip properties alone would pass a bug that is
+  consistently wrong in both Parse and Format. Found by review, not by the original tests.
+
 ## 2026-11-29 — Gin, module paths, first PR
 
 - **Gin replaces `net/http` routing (D-29), at the user's request.** Gin is the *only* framework allowed: it covers

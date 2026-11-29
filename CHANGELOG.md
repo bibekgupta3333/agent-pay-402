@@ -11,6 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   clean`), golangci-lint v2 pinned as a Go tool with a ban on `time.Now/Since/Until` outside `internal/clock`
   (D-32), docker compose stack with Postgres 16, Redis 7 (no persistence) and NATS JetStream (D-36), and a PR
   workflow with per-app path filters and SHA-pinned actions (D-37).
+- `internal/money` (D-08): `Amount` in atomic USDC units with overflow-checked `Add`/`Sub`/`Neg`/`Sum`, canonical
+  unit strings, signed JSON for ledger amounts, positive-only parsers for request boundaries, and fuzz tests against
+  a `math/big` oracle.
 - Monorepo skeleton (D-52): Go module `apps/backend` with a documented package per module, stub mains for
   `agentpayd`, `demo-merchant` and `mockfacilitator`, build version stamping, a `test/` module joined by `go.work`,
   placeholders for `apps/agent`, `apps/web` and `infra/`; Apache-2.0 `LICENSE` (D-41); PR template.

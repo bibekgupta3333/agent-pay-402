@@ -49,7 +49,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 | Milestone | Theme | Done / Leaves | Est. weeks | Status | Tag |
 |-----------|-------|---------------|------------|--------|-----|
-| M0 | Repo setup, tooling, skeleton, local stack | 9/17 | 0.5 | In progress | `v0.0.1` |
+| M0 | Repo setup, tooling, skeleton, local stack | 11/17 | 0.5 | In progress | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 0/24 | 1 | Not started | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 0/28 | 1 | Not started | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
@@ -57,7 +57,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **9/171** | **6.5** | | |
+| **Total** | | **11/171** | **6.5** | | |
 
 ---
 
@@ -79,8 +79,8 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 0.3.3 Own migration runner: embedded `migrations/NNNN_name.sql`, `schema_migrations` table with checksums, advisory lock, applied in order, edited file refused (D-29); `agentpayd migrate` calls it → `TestMigrateFresh`, `TestMigrateIdempotent`, `TestMigrateRefusesEditedFile`; `make migrate`
   - [ ] 0.3.4 `internal/clock` (`Clock` + `Fake`, D-32) and `internal/config` (env loading incl. `REDIS_URL`, `NATS_URL`, `DEMO_MODE` defaulting to `false`; validation; refuses any network other than `eip155:84532`, D-06) → `TestConfigRejectsMainnet`, `TestConfigRequiresMasterKey`
 - [ ] **0.4 Money package (internal/money, D-08)**
-  - [ ] 0.4.1 `Amount` (int64 atomic USDC units), `Add`/`Sub` returning an overflow error, comparisons → `TestAmountArithmetic` table incl. overflow and negative results
-  - [ ] 0.4.2 Pure `Parse("0.05")`, `ParseUnits("50000")`, `String()`, `Format()`; JSON marshals as a decimal string of units; more than 6 decimals rejected → `TestParseFormatRoundTrip`, `FuzzParse` seed corpus runs in `make test`
+  - [x] 0.4.1 `Amount` (int64 atomic USDC units), `Add`/`Sub` returning an overflow error, comparisons → `TestAmountArithmetic` table incl. overflow and negative results (#2)
+  - [x] 0.4.2 Pure `Parse("0.05")`, `ParseUnits("50000")`, `String()`, `Format()`; JSON marshals as a decimal string of units; more than 6 decimals rejected → `TestParseFormatRoundTrip`, `FuzzParse` seed corpus runs in `make test` (#2)
 - [ ] **0.5 CI and exit review**
   - [x] 0.5.1 `.github/workflows/pr.yml` (D-37), with path filters so `apps/backend`, `apps/agent`, `apps/web` and `infra/` jobs run only when touched: Go `fmt-check vet lint test race` plus `test-integration` against Postgres, Redis and NATS (JetStream) service containers; Python and web jobs skip cleanly while `apps/agent/` and `apps/web/` are empty → green on `main` (#3)
   - [ ] 0.5.2 Docs sync: repo tree vs the layout in design-decisions.md, Makefile targets vs testing.md §12, compose services vs D-36 → diff reviewed (commit SHA)

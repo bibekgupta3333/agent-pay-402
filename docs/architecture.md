@@ -395,7 +395,7 @@ compose's `stop_grace_period` plays the same role.
 | Step | api / gateway | worker | Deadline |
 |------|---------------|--------|----------|
 | 1 | `/readyz` returns 503; keep serving while the Endpoints update propagates | (no traffic) | 5 s |
-| 2 | `http.Server.Shutdown`: stop accepting, drain in-flight requests (longer than the 20 s seller timeout) | Stop consumers: stop fetching, finish the current message, ack or nak it; unacked messages are redelivered after AckWait | 25 s |
+| 2 | `http.Server.Shutdown`: stop accepting, drain in-flight requests (equal to the 20 s seller timeout) | Stop consumers: stop fetching, finish the current message, ack or nak it; unacked messages are redelivered after AckWait | 25 s |
 | 3 | Purchases still waiting at the deadline: request ctx cancels; a payment already `SUBMITTED` is written `UNKNOWN` with a detached context (`context.WithoutCancel`) | Flush relay: finish publishing and marking the current claimed batch, or leave it (the claim lease expires and it is retried); never claim a new one | within step 2 |
 | 4 | — | Reconciler/sweep finish the current item; release the advisory lock | 5 s |
 | 5 | Close the pgx pool, Redis and NATS clients, exit 0 | same | 2 s |
@@ -414,7 +414,7 @@ Anything cut off harder than this (SIGKILL at the grace deadline, OOM kill, node
 | Agent private keys | AES-256-GCM with a random 12-byte nonce per key, master key from env (`AGENTPAY_MASTER_KEY`), never logged, never returned by any API | D-21 |
 | Policy cannot be bypassed | Agents never hold keys, so every signature passes `policy.Evaluate` and the budget reservation first | D-21, D-22 |
 | Replay of a payment | Stored nonce (D-16) on the buyer side; unique `(payer, nonce)` on the seller side | D-16 |
-| Money parsing | Decimal strings only, no floats; reject negative, zero and > `int64` | D-08 |
+| Money parsing | Canonical unit strings only, no floats; `money.Parse*` reject signs, leading zeros, > 18 digits; boundaries use `ParsePositive`/`ParseUnitsPositive` to reject zero | D-08 |
 | Network | `config.Validate` rejects any chain other than `eip155:84532` | D-06 |
 | Logs | `slog` JSON with IDs only; signatures and keys are redacted types | D-34 |
 | Demo runner | Exists only with `DEMO_MODE=true` (sandbox config); routes sit under `/v1/admin` (admin token) and are not registered otherwise. It acts through a dedicated demo agent with its own budget (policy: $0.50 per purchase, $5.00 daily; rate-limit burst raised to 100), so it can never spend another agent's money | D-51 |
