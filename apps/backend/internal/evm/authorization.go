@@ -3,7 +3,9 @@ package evm
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -53,4 +55,45 @@ func TypedDataHash(d Domain, a Authorization) (common.Hash, error) {
 		return common.Hash{}, err
 	}
 	return crypto.Keccak256Hash([]byte{0x19, 0x01}, sep[:], sh[:]), nil
+}
+
+// BuildAuthorization validates the terms of a payment and returns its EIP-3009 authorization. It is pure:
+// the caller supplies the window (D-19, from its clock) and the nonce (D-16, from NewNonce, stored before signing).
+func BuildAuthorization(
+	from, to common.Address, value money.Amount, validAfter, validBefore time.Time, nonce [32]byte,
+) (Authorization, error) {
+	switch {
+	case from == (common.Address{}):
+		return Authorization{}, fmt.Errorf("%w: zero from address", ErrInvalidAuthorization)
+	case to == (common.Address{}):
+		return Authorization{}, fmt.Errorf("%w: zero to address", ErrInvalidAuthorization)
+	case from == to:
+		return Authorization{}, fmt.Errorf("%w: from equals to", ErrInvalidAuthorization)
+	case !value.IsPositive():
+		return Authorization{}, fmt.Errorf("%w: value %s is not positive", ErrInvalidAuthorization, value)
+	case validAfter.Unix() < 0:
+		return Authorization{}, fmt.Errorf("%w: validAfter before the epoch", ErrInvalidAuthorization)
+	case validBefore.Unix() <= validAfter.Unix():
+		return Authorization{}, fmt.Errorf("%w: validBefore must be after validAfter", ErrInvalidAuthorization)
+	case nonce == [32]byte{}:
+		return Authorization{}, fmt.Errorf("%w: zero nonce", ErrInvalidAuthorization)
+	}
+	return Authorization{
+		From: from, To: to, Value: value,
+		ValidAfter: validAfter.Unix(), ValidBefore: validBefore.Unix(),
+		Nonce: nonce,
+	}, nil
+}
+
+// NewNonce reads a 32-byte EIP-3009 nonce from r (crypto/rand.Reader in production, D-16).
+// An all-zero result means a broken source and is refused.
+func NewNonce(r io.Reader) ([32]byte, error) {
+	var n [32]byte
+	if _, err := io.ReadFull(r, n[:]); err != nil {
+		return [32]byte{}, fmt.Errorf("read nonce: %w", err)
+	}
+	if n == [32]byte{} {
+		return [32]byte{}, fmt.Errorf("%w: all-zero nonce from random source", ErrInvalidAuthorization)
+	}
+	return n, nil
 }

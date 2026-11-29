@@ -1,6 +1,7 @@
 package evm
 
 import (
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"math/big"
@@ -25,6 +26,15 @@ func NormalizeV(sig []byte) ([]byte, error) {
 	copy(out, sig)
 	out[64] += 27
 	return out, nil
+}
+
+// SignDigest signs digest with key and returns r‖s‖v with v ∈ {27,28}. crypto.Sign yields low-s.
+func SignDigest(digest common.Hash, key *ecdsa.PrivateKey) ([]byte, error) {
+	sig, err := crypto.Sign(digest[:], key)
+	if err != nil {
+		return nil, fmt.Errorf("sign digest: %w", err)
+	}
+	return NormalizeV(sig)
 }
 
 // RecoverSigner returns the address that produced sig (r‖s‖v, v ∈ {27,28}) over digest.
