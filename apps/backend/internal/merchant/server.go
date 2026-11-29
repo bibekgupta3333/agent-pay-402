@@ -12,9 +12,10 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 )
 
-// DefaultShutdownTimeout bounds the in-flight drain on SIGTERM. It covers MaxDelay so a
-// delayed request in flight still gets its answer.
-const DefaultShutdownTimeout = MaxDelay + 2*time.Second
+// DefaultShutdownTimeout bounds the in-flight drain on SIGTERM. D-49: it must finish
+// inside the 32 s pod grace period, so a request still sleeping on a long ?delay_ms= is
+// cut off rather than holding the pod past SIGKILL.
+const DefaultShutdownTimeout = 28 * time.Second
 
 // Server runs the merchant's HTTP listener until its context is cancelled, then
 // marks itself not ready and drains in-flight requests (the D-49 order, without the

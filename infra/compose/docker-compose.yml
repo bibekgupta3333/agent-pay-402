@@ -133,8 +133,8 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
-    # In-flight ?delay_ms= requests (up to 30 s) get to finish on shutdown.
-    stop_grace_period: 35s
+    # D-49: the same 32 s grace as a pod; the merchant drains in-flight requests for up to 28 s.
+    stop_grace_period: 32s
 
   # TODO(M1): add mockfacilitator (host port 19002) once it serves HTTP. Today it is a stub that
   # prints its version and exits, so it has nothing to health-check and would fail `up --wait`.
