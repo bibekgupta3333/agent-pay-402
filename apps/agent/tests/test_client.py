@@ -329,6 +329,16 @@ def test_purchase_with_float_amount_is_a_protocol_error_carrying_the_key(
     assert caught.value.idempotency_key == "k-1"
 
 
+@pytest.mark.parametrize("amount", ["0", "-50000"])
+def test_purchase_with_non_positive_amount_is_a_protocol_error(
+    api: FakeApi, client: AgentPayClient, amount: str
+) -> None:
+    api.reply(200, {**SETTLED, "payment": {**PAYMENT, "amount": amount}})
+
+    with pytest.raises(ProtocolError, match="positive"):
+        client.purchase(SERVICE["id"])
+
+
 def test_non_json_success_is_a_protocol_error(api: FakeApi, client: AgentPayClient) -> None:
     api.handler = lambda _req: httpx.Response(200, text="<html>")
 

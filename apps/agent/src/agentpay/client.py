@@ -14,7 +14,8 @@ from agentpay.models import Budget, JSONObject, Purchase, Service
 from agentpay.money import format_units, parse_units_positive
 
 DEFAULT_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
-"""A purchase waits for the seller and the facilitator, so reads and purchases share a generous total."""
+"""5 s to connect; 30 s each for read, write and pool acquisition. httpx applies these per operation, not as a
+total deadline, so a purchase that waits on the seller and facilitator gets up to 30 s between bytes."""
 
 _IDEMPOTENCY_KEY = re.compile(r"[\x20-\x7e]{1,128}")  # 1-128 printable ASCII (api-design §1.4)
 _MAX_PAGES = 100  # guard against a server that never ends pagination

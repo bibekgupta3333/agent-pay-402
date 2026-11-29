@@ -120,7 +120,7 @@ class Payment:
             id=_str(data, "id"),
             state=_str(data, "state"),
             service_id=_str(data, "service_id"),
-            amount=parse_units(data.get("amount")),
+            amount=parse_units_positive(data.get("amount")),
             network=_str(data, "network"),
             asset=_str(data, "asset"),
             pay_to=_str(data, "pay_to"),
