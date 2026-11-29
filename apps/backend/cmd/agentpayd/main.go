@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/app"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
@@ -67,9 +69,6 @@ func run() int {
 		NewTicker: newTicker,
 		After:     time.After,
 		Registry:  app.NewRegistry(), // D-34: one non-global registry per process
-		// D-20: every agent key is rejected until the agents migration brings the
-		// Postgres lookup by sha256(key); the admin API already works.
-		AgentKeys: app.RejectAllKeys{},
 	}
 	if needsDB(cmd.Mode) {
 		pool, err := store.NewPool(ctx, cfg.DatabaseURL)
@@ -86,6 +85,16 @@ func run() int {
 		}
 		deps.Migrator = migrator
 		deps.Catalog = catalog.NewPostgresRepository(pool) // D-24: read-only, seeded by migration
+		agents := agent.NewPostgresRepository(pool)
+		deps.AgentKeys = agents // D-20: agent keys are looked up by sha256(key)
+		deps.Agents, err = agent.NewService(agent.ServiceDeps{
+			Tx: store.New(pool), Repo: agents, MasterKey: cfg.MasterKey, // D-21: seals each wallet key
+			Clock: clock.System{}, Rand: rand.Reader, Log: log,
+		})
+		if err != nil {
+			log.ErrorContext(ctx, "agent service", "err", err)
+			return 1
+		}
 		// D-44: api and gateway are ready only once the schema has caught up with this binary.
 		deps.ReadinessCheck = app.SchemaCheck(schemaVersion(pool), latest)
 	}

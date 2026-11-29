@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
@@ -46,9 +47,12 @@ type Deps struct {
 	// Registry holds every Prometheus metric of the process (D-34); nil means
 	// NewRegistry(). In `all` mode api and gateway share it under different server labels.
 	Registry *prometheus.Registry
-	// AgentKeys resolves agent API keys for /v1 (D-20). nil means RejectAllKeys until the
-	// Postgres lookup lands with the agents migration.
+	// AgentKeys resolves agent API keys for /v1 (D-20); main passes the Postgres lookup
+	// (*agent.PostgresRepository). nil means RejectAllKeys: every agent request is 401.
 	AgentKeys httpapi.AgentKeyLookup
+	// Agents serves the /v1/admin/agents routes on the api server (D-20, D-21). nil leaves
+	// them unmounted (404).
+	Agents agent.Admin
 	// Catalog serves GET /v1/services and /v1/admin/services on the api server (D-24).
 	// nil leaves those routes unmounted (404).
 	Catalog catalog.Repository
@@ -118,9 +122,9 @@ func NewRegistry() *prometheus.Registry {
 	return reg
 }
 
-// RejectAllKeys is the AgentKeyLookup used until the agents and api_keys tables exist:
-// every key is unknown, so every /v1 agent request is 401. The Postgres lookup by
-// sha256(key) replaces it in the PR that adds the agents migration (D-20).
+// RejectAllKeys is the AgentKeyLookup used when no database is wired (unit tests): every
+// key is unknown, so every /v1 agent request is 401. agentpayd uses the Postgres lookup by
+// sha256(key) (D-20).
 type RejectAllKeys struct{}
 
 // LookupByKeyHash always reports an unknown key.
@@ -182,6 +186,9 @@ func (a *App) apiServer() *Server {
 	return a.server("api", a.deps.Config.APIAddr, a.auth, func(rt *httpapi.Router) {
 		if a.deps.Catalog != nil {
 			catalog.NewHandler(a.deps.Catalog, a.deps.Config.GatewayPublicURL).Register(rt.Agent, rt.Admin)
+		}
+		if a.deps.Agents != nil {
+			agent.NewHandler(a.deps.Agents).Register(rt.Admin)
 		}
 	})
 }
