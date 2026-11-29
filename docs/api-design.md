@@ -496,6 +496,6 @@ Every outcome is a `gateway_sales` row (data-model.md).
 
 | Path | Meaning |
 |------|---------|
-| `GET /livez` | Process is up. Always `200 ok` unless the process is wedged. No DB call. |
-| `GET /readyz` | `200` if the DB pings within 1 s and all migrations are applied; else `503` with failed checks. Goes `503` at shutdown start so traffic drains. |
-| `GET /metrics` | Prometheus text (D-34): `agentpay_payments_total{state}`, `agentpay_payment_duration_seconds`, `agentpay_reservation_denied_total`, `agentpay_outbox_lag_seconds`, `agentpay_gateway_sales_total{outcome}`, Go runtime metrics. |
+| `GET /livez` | Process is up: `200 {"status":"ok"}` unless the process is wedged. No DB call. |
+| `GET /readyz` | `200 {"status":"ok"}` when the server is listening and the schema version read from Postgres is at least the latest migration embedded in the binary (D-44), checked per request with a 2 s timeout. Otherwise `503 {"status":"not_ready"}`; the reason (DB error or schema behind) goes to the log only, never the body. From shutdown start it is `503 {"status":"draining"}` so traffic drains (D-49). |
+| `GET /metrics` | *(added in M1)* Prometheus text (D-34): `agentpay_payments_total{state}`, `agentpay_payment_duration_seconds`, `agentpay_reservation_denied_total`, `agentpay_outbox_lag_seconds`, `agentpay_gateway_sales_total{outcome}`, Go runtime metrics. |

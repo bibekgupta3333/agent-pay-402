@@ -2,6 +2,16 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — First docs sync against the code
+
+- **Docs named tests that were never written** (`TestAmountJSONIsString`, `TestReadyzFailsWithoutDB`) and a package
+  for code that landed elsewhere (`cmd/agentpayd` modes live in `internal/app`). When a doc cites a test name, grep
+  for `func TestX` at the milestone exit; a cited-but-missing test reads like coverage that doesn't exist.
+- **`/readyz` bodies are deliberately generic** (`ok`, `not_ready`, `draining`); the failing reason is only logged.
+  api-design.md had promised "503 with failed checks", which would leak DB errors to anyone who can reach the probe.
+- **Code comment drift left for a code PR:** `infra/compose/docker-compose.yml` still says host ports "sit in the
+  5xxxx range"; they are 15432/16379/14222/18222 (docs-only sync, so not touched here).
+
 ## 2026-11-29 — CI ports and fail-fast connect
 
 - **Never pick fixed host ports in 32768–60999.** That is Linux's ephemeral range on GitHub runners; outgoing

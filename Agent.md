@@ -9,7 +9,10 @@ minimal AWS EKS cluster. Correctness of money handling matters more than feature
 
 ## Current phase
 
-**Planning done, M0 next.** No code yet. Milestones M0–M7 are listed in `docs/design-decisions.md`; tasks in `WBS.md`.
+**M0 (skeleton) on `main`.** Built so far: the monorepo skeleton, `internal/money`, `internal/store` (pgx pool,
+`WithTx`, migration runner), `internal/clock`, `internal/config`, and the `agentpayd` modes with `/livez` and `/readyz`
+(`internal/app`, `internal/httpapi`); the other `internal/*` packages are `doc.go` stubs. Milestones M0–M7 are listed
+in `docs/design-decisions.md`; tasks in `WBS.md`.
 
 ## Layout (D-52)
 
@@ -63,18 +66,27 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
 - Conventional Commits; branch `feat/<topic>`, `fix/<topic>`, `docs/<topic>`. **No WBS IDs in commit messages or PR
   titles.**
 
-## Commands (planned, created in M0)
+## Commands
+
+Targets that exist today (`make help`):
 
 - `make help`: list targets
-- `make all`: fmt-check, lint, build, test
-- `make test` / `make race` / `make integration` (needs Postgres)
-- `make up` / `make down`: docker compose stack (Postgres, Redis, NATS, agentpayd, demo-merchant, mockfacilitator, web)
-- `make helm-lint` / `make kind-up` / `make deploy-kind` / `make kind-down`: Helm chart on kind
-- `make chart-push`: package and push the chart to `oci://ghcr.io/bibekgupta3333/charts`
-- `make kind-argocd`: rehearse the Argo CD GitOps layout on kind
+- `make all`: fmt-check, vet, lint, test, build
+- `make fmt` / `make fmt-check` / `make vet` / `make lint`: format, check formatting, `go vet`, golangci-lint
+- `make test` / `make race` / `make test-integration` (needs `make up`: Postgres, Redis, NATS)
+- `make build`: `agentpayd`, `demo-merchant`, `mockfacilitator` into `bin/`
+- `make up` / `make down` (`V=1` also deletes volumes): docker compose stack (Postgres, Redis, NATS today;
+  `agentpayd`, `demo-merchant`, `mockfacilitator` added in M1, `web` in M5)
+- `make migrate`: apply migrations (`agentpayd migrate`)
+- `make audit`: run the ledger/budget invariant queries (INV-1..INV-6); a stub until M2
+- `make clean`: remove `bin/`
+
+Planned targets, not in the Makefile yet:
+
+- `make agent-demo`: run the Python research agent against the local stack (added in M1)
+- `make demo`: run the four demo scenarios (non-zero exit on any failed check) (added in M5)
+- `make helm-lint` / `make kind-up` / `make deploy-kind` / `make kind-down`: Helm chart on kind (added in M6)
+- `make chart-push`: package and push the chart to `oci://ghcr.io/bibekgupta3333/charts` (added in M6)
+- `make kind-argocd`: rehearse the Argo CD GitOps layout on kind (added in M6)
 - `make eks-up` / `make argocd-ui` / `make eks-down`: minimal AWS EKS with Argo CD (always `eks-down` after a demo);
-  deploying = merging the version-bump PR in `infra/gitops/eks/`
-- `make migrate`: apply migrations
-- `make audit`: run the ledger/budget invariant queries (INV-1..INV-6)
-- `make demo`: run the four demo scenarios (non-zero exit on any failed check)
-- `make agent-demo`: run the Python research agent against the local stack
+  deploying = merging the version-bump PR in `infra/gitops/eks/` (added in M6)
