@@ -1,0 +1,80 @@
+package mockfac
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
+)
+
+// MaxBodyBytes caps a request body, like the 64 KiB header cap of x402-protocol.md §10.
+const MaxBodyBytes = 64 << 10
+
+// Deps are the router's dependencies. Log, Clock, Ready and Facilitator are required.
+type Deps struct {
+	Log         *slog.Logger
+	Clock       httpapi.Clock // request-log latency (D-32)
+	Ready       httpapi.ReadyChecker
+	Facilitator *Facilitator
+}
+
+// NewRouter builds the mock's Gin engine. Like the demo merchant it stands in for a third party, so it
+// reuses only httpapi's request-ID, slog logging and recovery middleware, and answers in the facilitator's
+// own JSON shapes (x402-protocol.md §5). It panics on missing deps (wiring bug).
+func NewRouter(deps Deps) *gin.Engine {
+	if deps.Log == nil || deps.Clock == nil || deps.Ready == nil || deps.Facilitator == nil {
+		panic("mockfac.NewRouter: Log, Clock, Ready and Facilitator are required")
+	}
+	r := gin.New()
+	r.Use(httpapi.RequestID(), httpapi.RequestLogger(deps.Log, deps.Clock), httpapi.Recovery(deps.Log))
+	r.NoRoute(func(c *gin.Context) { c.JSON(http.StatusNotFound, gin.H{"error": "not_found"}) })
+
+	h := &handler{fac: deps.Facilitator, ready: deps.Ready}
+	r.GET("/livez", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
+	r.GET("/readyz", h.readyz)
+	r.GET("/supported", func(c *gin.Context) { c.JSON(http.StatusOK, Supported()) })
+	r.POST("/verify", h.verify)
+	return r
+}
+
+type handler struct {
+	fac   *Facilitator
+	ready httpapi.ReadyChecker
+}
+
+// readyz is 503 once shutdown starts, so compose and Kubernetes stop routing to us.
+func (h *handler) readyz(c *gin.Context) {
+	if !h.ready.Ready() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "draining"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+// verify answers 400 for a body that is not JSON (like x402.org's missing_parameters) and 200 with
+// isValid true or false otherwise.
+func (h *handler) verify(c *gin.Context) {
+	req, err := decodeRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, VerifyResponse{InvalidReason: ReasonInvalidPayload, InvalidMessage: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, h.fac.Verify(req))
+}
+
+// decodeRequest reads a /verify or /settle body, bounded by MaxBodyBytes.
+func decodeRequest(c *gin.Context) (Request, error) {
+	var req Request
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, MaxBodyBytes))
+	if err != nil {
+		return Request{}, err
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return Request{}, err
+	}
+	return req, nil
+}
