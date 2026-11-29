@@ -1,11 +1,14 @@
 package mockfac_test
 
 import (
+	"encoding/hex"
+	"math/big"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/mockfac"
@@ -47,11 +50,16 @@ func TestVerifyRejects(t *testing.T) {
 			req.PaymentPayload.Payload.Authorization.ValidBefore--
 			return req
 		}, mockfac.ReasonSignature},
-		{"high-s or garbage signature", func() mockfac.Request {
+		{"garbage signature (r out of range)", func() mockfac.Request {
 			req := signedRequest(t, key, 1, nil)
-			req.PaymentPayload.Payload.Signature = "0x" + strings.Repeat("ff", 65)
+			req.PaymentPayload.Payload.Signature = "0x" + strings.Repeat("ff", 32) + strings.Repeat("00", 31) + "011b"
 			return req
 		}, mockfac.ReasonSignature},
+		{"high-s twin of a valid signature", func() mockfac.Request {
+			req := signedRequest(t, key, 1, nil)
+			req.PaymentPayload.Payload.Signature = highSTwin(t, req.PaymentPayload.Payload.Signature)
+			return req
+		}, mockfac.ReasonNonCanonical},
 		{"value below price", func() mockfac.Request {
 			return signedRequest(t, key, 1, func(a *x402.Authorization) { a.Value = testAmount - 1 })
 		}, mockfac.ReasonValueMismatch},
@@ -165,4 +173,15 @@ func TestHealthEndpoints(t *testing.T) {
 			t.Fatalf("%s: status %d", p, code)
 		}
 	}
+}
+
+// highSTwin returns the malleable twin of a low-s signature: s' = n - s with v flipped between 27 and 28.
+// It recovers to the same address, so only the canonical-s check can refuse it.
+func highSTwin(t *testing.T, sigHex string) string {
+	t.Helper()
+	sig := common.FromHex(sigHex)
+	s := new(big.Int).Sub(crypto.S256().Params().N, new(big.Int).SetBytes(sig[32:64]))
+	s.FillBytes(sig[32:64])
+	sig[64] = 55 - sig[64]
+	return "0x" + hex.EncodeToString(sig)
 }

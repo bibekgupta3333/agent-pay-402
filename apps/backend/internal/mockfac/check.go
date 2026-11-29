@@ -4,10 +4,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/evm"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
@@ -28,6 +30,7 @@ const (
 	ReasonValidAfter          = "invalid_exact_evm_payload_authorization_valid_after"
 	ReasonValidBefore         = "invalid_exact_evm_payload_authorization_valid_before"
 	ReasonSignature           = "invalid_exact_evm_payload_signature"
+	ReasonNonCanonical        = "invalid_exact_evm_non_canonical_signature"
 	ReasonTokenName           = "invalid_exact_evm_token_name_mismatch"
 	ReasonTokenVersion        = "invalid_exact_evm_token_version_mismatch"
 	ReasonNonceUsed           = "invalid_exact_evm_nonce_already_used"
@@ -91,10 +94,20 @@ func Check(req Request, now time.Time) (Checked, *Rejection) {
 		return Checked{}, reject(ReasonInvalidPayload, err)
 	}
 	if err := checkSignature(domain, auth, p.Payload.Signature); err != nil {
-		return Checked{}, reject(ReasonSignature, err)
+		reason := ReasonSignature
+		if errors.Is(err, errHighS) {
+			reason = ReasonNonCanonical
+		}
+		return Checked{}, reject(reason, err)
 	}
 	return Checked{Payer: auth.From, Nonce: auth.Nonce, Value: auth.Value}, nil
 }
+
+// errHighS marks a signature whose s is above n/2 (malleable; EIP-2).
+var errHighS = errors.New("signature s is above secp256k1 n/2 (non-canonical)")
+
+// secp256k1HalfN is n/2 of secp256k1; a canonical signature has s ≤ n/2.
+var secp256k1HalfN = new(big.Int).Rsh(crypto.S256().Params().N, 1)
 
 // checkSignature recovers the EIP-712 signer and compares it with authorization.from.
 func checkSignature(d evm.Domain, a evm.Authorization, sigHex string) error {
@@ -105,6 +118,11 @@ func checkSignature(d evm.Domain, a evm.Authorization, sigHex string) error {
 	sig, err := hex.DecodeString(strings.TrimPrefix(sigHex, "0x"))
 	if err != nil {
 		return fmt.Errorf("signature: %w", err)
+	}
+	// The reference facilitator names a high-s signature separately (x402-protocol.md §4); evm.RecoverSigner
+	// refuses it too, but with the generic error, so test s here first.
+	if len(sig) == evm.SignatureLength && new(big.Int).SetBytes(sig[32:64]).Cmp(secp256k1HalfN) > 0 {
+		return errHighS
 	}
 	signer, err := evm.RecoverSigner(digest, sig)
 	if err != nil {
