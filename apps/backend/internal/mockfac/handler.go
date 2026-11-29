@@ -2,7 +2,6 @@ package mockfac
 
 import (
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 
@@ -21,6 +20,9 @@ type Deps struct {
 	Clock       httpapi.Clock // request-log latency (D-32)
 	Ready       httpapi.ReadyChecker
 	Facilitator *Facilitator
+	// Scenarios binds POST /_scenario. Off by default: the switch can break every payment, so only test
+	// stacks (compose, MOCKFAC_SCENARIOS=true) expose it; elsewhere the route does not exist (404).
+	Scenarios bool
 }
 
 // NewRouter builds the mock's Gin engine. Like the demo merchant it stands in for a third party, so it
@@ -40,6 +42,9 @@ func NewRouter(deps Deps) *gin.Engine {
 	r.GET("/supported", func(c *gin.Context) { c.JSON(http.StatusOK, Supported()) })
 	r.POST("/verify", h.verify)
 	r.POST("/settle", h.settle)
+	if deps.Scenarios {
+		r.POST("/_scenario", h.setScenario)
+	}
 	return r
 }
 
@@ -81,15 +86,16 @@ func (h *handler) settle(c *gin.Context) {
 	c.JSON(http.StatusOK, h.fac.Settle(req))
 }
 
-// decodeRequest reads a /verify or /settle body, bounded by MaxBodyBytes.
+// decodeRequest reads a /verify or /settle body.
 func decodeRequest(c *gin.Context) (Request, error) {
 	var req Request
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, MaxBodyBytes))
-	if err != nil {
-		return Request{}, err
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := jsonDecoder(c).Decode(&req); err != nil {
 		return Request{}, err
 	}
 	return req, nil
+}
+
+// jsonDecoder reads the request body as JSON, bounded by MaxBodyBytes.
+func jsonDecoder(c *gin.Context) *json.Decoder {
+	return json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, MaxBodyBytes))
 }

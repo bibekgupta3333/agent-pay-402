@@ -29,8 +29,10 @@ type authKey struct {
 type Facilitator struct {
 	clock clock.Clock
 
-	mu   sync.Mutex
-	used map[authKey]common.Hash // (payer, nonce) → fake tx hash
+	mu            sync.Mutex
+	used          map[authKey]common.Hash // (payer, nonce) → fake tx hash
+	scenario      Scenario
+	scenarioCount int
 }
 
 // NewFacilitator returns a mock with an empty record. Time comes only from clk (D-32).
@@ -38,7 +40,7 @@ func NewFacilitator(clk clock.Clock) *Facilitator {
 	if clk == nil {
 		panic("mockfac.NewFacilitator: clock is required")
 	}
-	return &Facilitator{clock: clk, used: map[authKey]common.Hash{}}
+	return &Facilitator{clock: clk, used: map[authKey]common.Hash{}, scenario: ScenarioOK}
 }
 
 // Verify runs every check, including that the nonce is unused, and writes nothing (SPEC §7.1: /verify is

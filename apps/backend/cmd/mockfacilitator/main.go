@@ -1,7 +1,8 @@
 // Command mockfacilitator is the mock x402 facilitator and fake chain view (D-04) used by tests, compose and
 // the demo. Logic lives in internal/mockfac; this file only wires real dependencies.
 //
-// Environment: MOCKFAC_ADDR (default :9002), LOG_LEVEL (default info).
+// Environment: MOCKFAC_ADDR (default :9002), MOCKFAC_SCENARIOS (default false; true binds POST /_scenario
+// for fault tests), LOG_LEVEL (default info).
 package main
 
 import (
@@ -10,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/gin-gonic/gin"
@@ -40,6 +42,12 @@ func run() int {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	scenarios, err := strconv.ParseBool(env("MOCKFAC_SCENARIOS", "false"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mockfacilitator: MOCKFAC_SCENARIOS: %v\n", err)
+		return 1
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -48,12 +56,12 @@ func run() int {
 	srv := &mockfac.Server{
 		Addr: env("MOCKFAC_ADDR", defaultAddr),
 		Handler: mockfac.NewRouter(mockfac.Deps{
-			Log: log, Clock: clk, Ready: ready, Facilitator: mockfac.NewFacilitator(clk),
+			Log: log, Clock: clk, Ready: ready, Facilitator: mockfac.NewFacilitator(clk), Scenarios: scenarios,
 		}),
 		Ready: ready,
 		Log:   log,
 	}
-	log.InfoContext(ctx, "mockfacilitator starting", "version", version.String())
+	log.InfoContext(ctx, "mockfacilitator starting", "version", version.String(), "scenarios", scenarios)
 	if err := srv.Run(ctx); err != nil {
 		log.ErrorContext(ctx, "mockfacilitator failed", "err", err)
 		return 1
