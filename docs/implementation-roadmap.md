@@ -164,8 +164,8 @@ runner (D-29), `clock`, `config` (testnet only, D-06) and the `money` package (D
 
 | # | Evidence |
 |---|---|
-| 1 | Clean clone of `main` at `cb00e3c`: `make all` exit 0. `pr.yml` green on `main` (run 46310774438). |
-| 2 | Same clone: `make up` → postgres, redis, nats healthy; `make migrate` applied 1 then 0; `make test-integration` exit 0 (`TestMigrateFresh`, `TestMigrateIdempotent`, `TestMigrateRefusesEditedFile`). |
+| 1 | Clean clone of `main` at `cb00e3c`: `make all` exit 0. `pr.yml` green on `main` (run 46310774438). Later `main` commits before the tag are docs-only. |
+| 2 | Same clone: `make up` → postgres, redis, nats healthy; `make migrate` applied 1 then 0; `make test-integration` exit 0. The same migration tests (`TestMigrateFresh`, `TestMigrateIdempotent`, `TestMigrateRefusesEditedFile`) run in CI's integration step of run 46310774438. |
 | 3 | `TestAmountArithmetic`, `TestParseFormatRoundTrip`, `FuzzParse` seed corpus PASS (plus `FuzzUnmarshalJSON`, math/big oracle). |
 | 4 | Throwaway PR #8 planted `time.Now()` in `internal/policy/planted.go`; CI lint failed with forbidigo (run 46310810530); closed unmerged. |
 | 5 | `bin/agentpayd --version` → `agentpayd cb00e3c (cb00e3c)`; `TestConfigRejectsMainnet`, `TestModeDispatch` PASS. |

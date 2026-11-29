@@ -2,7 +2,6 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
-
 ## 2026-11-29 — M0 exit (`v0.0.1`)
 
 - **Independent review earned its keep.** Every M0 PR got a reviewer agent that saw only the diff and the binding
@@ -14,8 +13,9 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   `bibekgupta3333`. Both are the owner's address (D-40).
 - **Merge order matters with a stricter linter:** merging the lint PR first made the later PRs fail until they were
   rebased and fixed (gosec G115 in money, G101 in config tests). Land tooling first, then rebase everything.
-- **Docs-only commits don't trigger CI** because of the path filters, so a PR whose last commit is docs merges on the
-  previous green run. Acceptable, but check the last *code* commit is green before merging.
+- **Docs-only commits run the workflow but skip the backend job** (path filters), so the check is green without the
+  Go tests running. Before merging, make sure the last *code* commit's backend job is green.
+
 ## 2026-11-29 — First docs sync against the code
 
 - **Docs named tests that were never written** (`TestAmountJSONIsString`, `TestReadyzFailsWithoutDB`) and a package
