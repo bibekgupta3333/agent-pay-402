@@ -257,12 +257,35 @@ def test_unknown_outcome_is_not_retried_by_default(
     # The server does not store Idempotency-Key yet (M2): a retry could become a second payment.
     api.faults["market-data"] = fault
 
-    report, _, sleeps = run(client)
+    report, text, sleeps = run(client)
 
     assert len(api.attempts("market-data")) == 1
-    assert by_kind(report)["market-data"].status != SETTLED
+    item = by_kind(report)["market-data"]
+    assert (item.status, item.reason) in [(UNKNOWN, "outcome unknown"), (ERROR, "internal")]
+    assert item.idempotency_key in text
     assert sleeps.calls == []
     assert not report.ok
+
+
+def test_transport_give_up_is_reported_as_outcome_unknown(api: FakeAgentApi, client: AgentPayClient) -> None:
+    def lost(req: httpx.Request, _n: int) -> httpx.Response:
+        raise httpx.ReadTimeout("lost", request=req)
+
+    api.faults["sentiment"] = lost
+
+    report, text, _ = run(client, max_attempts=2, retry_unknown=True)
+
+    sentiment = by_kind(report)["sentiment"]
+    assert len(api.attempts("sentiment")) == 2
+    assert sentiment.status == UNKNOWN
+    assert sentiment.reason == "outcome unknown, gave up after 2 attempts"
+    assert sentiment.charged == 0
+    assert report.spent == 70_000
+    assert report.pending == 150_000
+    assert not report.ok
+    line = "UNKNOWN (outcome unknown, gave up after 2 attempts) retry with Idempotency-Key"
+    assert f"{line} {sentiment.idempotency_key}" in text
+    assert "Pending (UNKNOWN, not spent, not released): $0.15" in text
 
 
 @pytest.mark.parametrize("fault", [drop_first, internal_first], ids=["transport", "internal"])
@@ -364,7 +387,7 @@ def test_unknown_payment_is_reported_as_pending(api: FakeAgentApi, client: Agent
     assert by_kind(report)["sentiment"].status == UNKNOWN
     assert report.spent == 70_000
     assert report.pending == 150_000
-    assert "Pending (UNKNOWN, still reserved): $0.15" in text
+    assert "Pending (UNKNOWN, not spent, not released): $0.15" in text
 
 
 # --- budget ------------------------------------------------------------------------------------------------

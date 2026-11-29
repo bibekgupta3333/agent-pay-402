@@ -18,7 +18,7 @@ from typing import Any, Protocol, TextIO
 import httpx
 
 from agentpay.client import AgentPayClient
-from agentpay.errors import AgentPayError, PolicyDenied
+from agentpay.errors import AgentPayError, PolicyDenied, TransportFailure
 from agentpay.models import Budget, Purchase, Service
 from agentpay.money import format_usdc
 from agentpay.planning import DEFAULT_KINDS, Plan, ServicePlanner, service_key
@@ -33,6 +33,7 @@ UNKNOWN = "UNKNOWN"  # 202: the budget stays reserved until the reconciler decid
 DENIED = "DENIED"  # 422 insufficient_budget / policy_denied / price_exceeds_max
 FAILED = "FAILED"  # 502 upstream_failed / payment_failed; the reservation was released
 SKIPPED = "SKIPPED"  # never sent (not in the catalog)
+OUTCOME_UNKNOWN = "outcome unknown"  # reason for a lost response: maybe paid, maybe not (D-17)
 ERROR = "ERROR"  # anything else, including retries running out; the key is kept for a later retry
 
 # Answers where the server stored nothing, so a retry with the same key is safe even before the server honours
@@ -90,13 +91,13 @@ class Report:
 
     @property
     def pending(self) -> int:
-        """Reserved for ``UNKNOWN`` payments: not spent, not released (D-17)."""
+        """``UNKNOWN`` items at their catalog price: a 202 still reserved, or a lost response (D-17)."""
         return sum(i.price for i in self.items if i.status == UNKNOWN)
 
     @property
     def ok(self) -> bool:
-        """False when an item ended in ``ERROR``; denials and skips are clean outcomes."""
-        return all(i.status != ERROR for i in self.items)
+        """False when an item ended in ``ERROR`` or with an unknown outcome; denials and skips are clean."""
+        return all(i.status != ERROR and not _outcome_unknown(i) for i in self.items)
 
 
 # --- pure rules ---------------------------------------------------------------------------------------------
@@ -124,6 +125,9 @@ def should_retry(err: AgentPayError, *, retry_unknown: bool) -> bool:
 
 def outcome_of(err: AgentPayError) -> tuple[str, str]:
     """Map a final error to ``(status, reason)``. Switches on ``code`` only (api-design §1.7)."""
+    if isinstance(err, TransportFailure):
+        # No response: the payment may exist. Never report it as failed or charged 0 (D-17); it stays pending.
+        return UNKNOWN, OUTCOME_UNKNOWN
     code = err.code or type(err).__name__
     if isinstance(err, PolicyDenied) and err.reason:
         return DENIED, err.reason  # per_tx_max, daily_limit, agent_paused (D-22)
@@ -134,6 +138,10 @@ def outcome_of(err: AgentPayError) -> tuple[str, str]:
     return ERROR, code
 
 
+def _outcome_unknown(item: ItemResult) -> bool:
+    return item.reason is not None and item.reason.startswith(OUTCOME_UNKNOWN)
+
+
 def format_report(report: Report) -> str:
     """The printed report: one line per item, then totals. Integer money helpers only (D-08)."""
     width = max([len(i.kind) for i in report.items] + [4])
@@ -141,12 +149,12 @@ def format_report(report: Report) -> str:
     for item in report.items:
         price = f"${format_usdc(item.price)}" if item.price else "-"
         status = item.status + (f" ({item.reason})" if item.reason else "")
-        if item.status == ERROR and item.idempotency_key:
+        if (item.status == ERROR or _outcome_unknown(item)) and item.idempotency_key:
             status += f" retry with Idempotency-Key {item.idempotency_key}"
         lines.append(f"  {item.kind:<{width}}  {price:>8}  {status}")
     lines.append(f"Total spent: ${format_usdc(report.spent)}")
     if report.pending:
-        lines.append(f"Pending (UNKNOWN, still reserved): ${format_usdc(report.pending)}")
+        lines.append(f"Pending (UNKNOWN, not spent, not released): ${format_usdc(report.pending)}")
     lines.append(f"Remaining budget: ${format_usdc(report.available)}")
     return "\n".join(lines) + "\n"
 
