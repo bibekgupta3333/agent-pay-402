@@ -62,7 +62,7 @@ func usdcRPC(name string) *fakeRPC {
 
 func TestRPCDomainReaderReadsBaseSepoliaUSDC(t *testing.T) {
 	token := common.HexToAddress(BaseSepoliaUSDC)
-	d, err := NewRPCDomainReader(usdcRPC("USDC")).ReadDomain(t.Context(), token)
+	d, err := NewRPCDomainReader(usdcRPC("USDC"), 0).ReadDomain(t.Context(), token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestRPCDomainReaderErrors(t *testing.T) {
 	failing := usdcRPC("USDC")
 	failing.err = errors.New("rpc down")
 	for name, c := range map[string]*fakeRPC{"empty name": empty, "garbage version": garbage, "rpc error": failing} {
-		if _, err := NewRPCDomainReader(c).ReadDomain(t.Context(), token); err == nil {
+		if _, err := NewRPCDomainReader(c, 0).ReadDomain(t.Context(), token); err == nil {
 			t.Errorf("%s: want error", name)
 		}
 	}
@@ -89,7 +89,7 @@ func TestCachedDomainReaderReadsOnce(t *testing.T) {
 	token := common.HexToAddress(BaseSepoliaUSDC)
 	c := usdcRPC("USDC")
 	c.err = errors.New("rpc down")
-	r := NewCachedDomainReader(NewRPCDomainReader(c))
+	r := NewCachedDomainReader(NewRPCDomainReader(c, 0))
 	if _, err := r.ReadDomain(t.Context(), token); err == nil {
 		t.Fatal("want error while rpc is down")
 	}
