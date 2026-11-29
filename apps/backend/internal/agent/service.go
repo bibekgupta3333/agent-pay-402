@@ -114,3 +114,16 @@ func (s *Service) Create(ctx context.Context, name string) (Created, error) {
 
 // Get returns one agent, or ErrNotFound.
 func (s *Service) Get(ctx context.Context, id string) (Agent, error) { return s.repo.Get(ctx, id) }
+
+// List returns one page of agents, newest first.
+func (s *Service) List(ctx context.Context, q ListQuery) (Page, error) { return s.repo.List(ctx, q) }
+
+// SetStatus pauses or resumes an agent (D-20). ifMatch is the optional If-Match version.
+func (s *Service) SetStatus(ctx context.Context, id string, st Status, ifMatch *int) (Agent, error) {
+	a, err := s.repo.SetStatus(ctx, id, st, ifMatch, s.clock.Now())
+	if err != nil {
+		return Agent{}, err
+	}
+	s.log.InfoContext(ctx, "agent status set", "agent_id", a.ID, "status", string(a.Status), "version", a.Version)
+	return a, nil
+}
