@@ -1,0 +1,48 @@
+package config
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"net/url"
+	"slices"
+)
+
+const redacted = "[redacted]"
+
+// Secret holds a value that must never be printed or logged. Every formatting path
+// (String, GoString, fmt verbs, slog, JSON) yields "[redacted]"; only Reveal returns the value.
+type Secret struct {
+	value []byte
+}
+
+// NewSecret copies b into a Secret.
+func NewSecret(b []byte) Secret { return Secret{value: slices.Clone(b)} }
+
+// Reveal returns a copy of the secret value. Call it only where the value is used, never to log it.
+func (s Secret) Reveal() []byte { return slices.Clone(s.value) }
+
+// Len is the length of the secret value in bytes.
+func (s Secret) Len() int { return len(s.value) }
+
+// IsZero reports whether the secret is unset.
+func (s Secret) IsZero() bool { return len(s.value) == 0 }
+
+func (Secret) String() string               { return redacted }
+func (Secret) GoString() string             { return redacted }
+func (Secret) Format(f fmt.State, _ rune)   { _, _ = io.WriteString(f, redacted) }
+func (Secret) LogValue() slog.Value         { return slog.StringValue(redacted) }
+func (Secret) MarshalText() ([]byte, error) { return []byte(redacted), nil }
+
+// RedactURL hides the password in a URL's userinfo. A value that does not parse as a URL with a
+// scheme (e.g. a libpq keyword string) is redacted entirely, since it may hold a password.
+func RedactURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return redacted
+	}
+	return u.Redacted()
+}

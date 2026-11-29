@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -53,8 +54,11 @@ func TestConfigDefaults(t *testing.T) {
 	if c.LogLevel != slog.LevelInfo {
 		t.Errorf("LogLevel = %v, want info", c.LogLevel)
 	}
-	if len(c.MasterKey) != MasterKeySize {
-		t.Errorf("MasterKey len = %d", len(c.MasterKey))
+	if c.MasterKey.Len() != MasterKeySize || !bytes.Equal(c.MasterKey.Reveal(), bytes.Repeat([]byte{7}, MasterKeySize)) {
+		t.Errorf("MasterKey not decoded (len %d)", c.MasterKey.Len())
+	}
+	if string(c.AdminToken.Reveal()) != "admin-secret" {
+		t.Error("AdminToken.Reveal does not return the value")
 	}
 }
 
@@ -117,17 +121,59 @@ func TestConfigRejectsBadValues(t *testing.T) {
 	}
 }
 
-func TestConfigLogValueHidesSecrets(t *testing.T) {
-	c, err := Load(env(nil))
+func TestConfigReportsParseAndValidateErrorsTogether(t *testing.T) {
+	_, err := Load(env(map[string]string{"DEMO_MODE": "maybe", "NETWORK": "eip155:8453", "AGENTPAY_MASTER_KEY": "!!"}))
+	if !errors.Is(err, ErrInvalid) || !errors.Is(err, ErrNetworkNotOK) {
+		t.Fatalf("err = %v, want both the parse and the validate error", err)
+	}
+	if errors.Is(err, ErrMissing) {
+		t.Fatalf("bad master key also reported as missing: %v", err)
+	}
+}
+
+func TestConfigNeverPrintsSecrets(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"DATABASE_URL": "postgres://agentpay:pgpass-xyz@db:5432/agentpay?sslmode=disable",
+		"REDIS_URL":    "redis://user:redispass-xyz@redis:6379/0",
+		"NATS_URL":     "nats://nats:natspass-xyz@nats:4222",
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	slog.New(slog.NewTextHandler(&buf, nil)).Info("config", "cfg", c)
-	out := buf.String()
-	for _, secret := range []string{"admin-secret", testKey, "agentpay:agentpay"} {
-		if strings.Contains(out, secret) {
-			t.Fatalf("log output leaks %q: %s", secret, out)
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("config", "cfg", c, "key", c.MasterKey)
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("config", "cfg", c, "token", c.AdminToken)
+	outputs := map[string]string{
+		"fmt":        fmt.Sprintf("%v %+v %#v %s", c, c, c, c),
+		"fmt fields": fmt.Sprintf("%v %+v %#v %s %x %q", c.MasterKey, c.AdminToken, c.MasterKey, c.AdminToken, c.MasterKey, c.AdminToken),
+		"pointer":    fmt.Sprintf("%v %+v", &c, &c),
+		"slog":       buf.String(),
+	}
+	secrets := []string{"admin-secret", testKey, string(bytes.Repeat([]byte{7}, MasterKeySize)), "070707",
+		"pgpass-xyz", "redispass-xyz", "natspass-xyz"}
+	for name, out := range outputs {
+		for _, secret := range secrets {
+			if strings.Contains(out, secret) {
+				t.Errorf("%s output leaks %q: %s", name, secret, out)
+			}
+		}
+	}
+	if !strings.Contains(outputs["fmt"], "postgres://agentpay:xxxxx@db:5432") {
+		t.Errorf("DatabaseURL not shown redacted: %s", outputs["fmt"])
+	}
+}
+
+func TestRedactURL(t *testing.T) {
+	cases := map[string]string{
+		"":                          "",
+		"redis://localhost:56379/0": "redis://localhost:56379/0",
+		"postgres://u:p@h/db":       "postgres://u:xxxxx@h/db",
+		"host=db user=u password=p": redacted,
+		"://bad":                    redacted,
+	}
+	for in, want := range cases {
+		if got := RedactURL(in); got != want {
+			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
