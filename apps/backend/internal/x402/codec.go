@@ -20,6 +20,8 @@ var (
 	ErrNetwork        = errors.New("x402: unsupported network")
 	ErrAsset          = errors.New("x402: unexpected asset")
 	ErrInvalid        = errors.New("x402: invalid field")
+	// ErrNoSupportedRequirement: no accepts entry is exact on eip155:84532 for the expected asset.
+	ErrNoSupportedRequirement = errors.New("x402: no supported payment requirement")
 )
 
 // EncodeRequired returns the PAYMENT-REQUIRED header value for r.
@@ -31,14 +33,17 @@ func EncodePayload(p PaymentPayload) (string, error) { return encode(p) }
 // EncodeSettlement returns the PAYMENT-RESPONSE header value for s.
 func EncodeSettlement(s SettlementResponse) (string, error) { return encode(s) }
 
-// DecodeRequired parses a PAYMENT-REQUIRED header. Every accepts entry must be exact on
-// eip155:84532 for expectedAsset (compared case-insensitively), D-03/D-06.
+// DecodeRequired parses a PAYMENT-REQUIRED header and keeps only the accepts entries we can pay:
+// exact on eip155:84532 for expectedAsset (compared case-insensitively), D-03/D-06. A seller may
+// also offer other networks or schemes; those entries are dropped, in the seller's order. If none
+// is left it fails with ErrNoSupportedRequirement, wrapping the first entry's reason.
 func DecodeRequired(header, expectedAsset string) (PaymentRequired, error) {
 	var r PaymentRequired
 	if err := decode(header, &r); err != nil {
 		return PaymentRequired{}, err
 	}
-	if err := checkRequired(r, expectedAsset); err != nil {
+	r, err := checkRequired(r, expectedAsset)
+	if err != nil {
 		return PaymentRequired{}, fmt.Errorf("decode %s: %w", HeaderPaymentRequired, err)
 	}
 	return r, nil
@@ -108,22 +113,33 @@ func decode(header string, v any) error {
 	return nil
 }
 
-func checkRequired(r PaymentRequired, expectedAsset string) error {
+// checkRequired validates r and returns it with only the supported accepts entries.
+func checkRequired(r PaymentRequired, expectedAsset string) (PaymentRequired, error) {
 	if r.X402Version != Version {
-		return fmt.Errorf("%w: %d", ErrVersion, r.X402Version)
+		return r, fmt.Errorf("%w: %d", ErrVersion, r.X402Version)
 	}
 	if r.Resource.URL == "" {
-		return fmt.Errorf("%w: resource.url is empty", ErrInvalid)
+		return r, fmt.Errorf("%w: resource.url is empty", ErrInvalid)
 	}
 	if len(r.Accepts) == 0 {
-		return fmt.Errorf("%w: accepts is empty", ErrInvalid)
+		return r, fmt.Errorf("%w: accepts is empty", ErrInvalid)
 	}
+	var kept []PaymentRequirements
+	var first error
 	for i, req := range r.Accepts {
 		if err := checkRequirements(req, expectedAsset); err != nil {
-			return fmt.Errorf("accepts[%d]: %w", i, err)
+			if first == nil {
+				first = fmt.Errorf("accepts[%d]: %w", i, err)
+			}
+			continue
 		}
+		kept = append(kept, req)
 	}
-	return nil
+	if len(kept) == 0 {
+		return r, fmt.Errorf("%w: %w", ErrNoSupportedRequirement, first)
+	}
+	r.Accepts = kept
+	return r, nil
 }
 
 // checkRequirements enforces D-03/D-06 and the signing allowlist of x402-protocol.md §10.

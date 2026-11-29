@@ -243,6 +243,37 @@ func TestDecodeRequiredRejects(t *testing.T) {
 	}
 }
 
+// TestDecodeRequiredSkipsUnsupported: a seller offering Base mainnet and Base Sepolia is payable;
+// only the Base Sepolia entry is kept.
+func TestDecodeRequiredSkipsUnsupported(t *testing.T) {
+	mainnet := fixtureRequirements()
+	mainnet.Network = "eip155:8453"
+	mainnet.Asset = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+	sepolia := fixtureRequirements()
+	r := fixtureRequired()
+	r.Accepts = []PaymentRequirements{mainnet, sepolia}
+	h, err := EncodeRequired(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeRequired(h, USDCBaseSepolia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []PaymentRequirements{sepolia}; !reflect.DeepEqual(got.Accepts, want) {
+		t.Fatalf("accepts = %+v, want only the Base Sepolia entry", got.Accepts)
+	}
+
+	r.Accepts = []PaymentRequirements{mainnet}
+	if h, err = EncodeRequired(r); err != nil {
+		t.Fatal(err)
+	}
+	_, err = DecodeRequired(h, USDCBaseSepolia)
+	if !errors.Is(err, ErrNoSupportedRequirement) || !errors.Is(err, ErrNetwork) {
+		t.Fatalf("err = %v, want ErrNoSupportedRequirement wrapping ErrNetwork", err)
+	}
+}
+
 func TestDecodeRequiredAssetCaseInsensitive(t *testing.T) {
 	h, err := EncodeRequired(fixtureRequired())
 	if err != nil {
