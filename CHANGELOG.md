@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+
+- Python `agentpay` client (`apps/agent`, D-29): `AgentPayClient` for services, budget and purchases with frozen
+  value objects and int atomic-unit money parsed strictly (D-08), a generated `Idempotency-Key` that is returned on
+  results and errors for safe retries (D-15), problem+json codes mapped to typed exceptions (D-33), and a redacted
+  API key (D-20); `make agent-venv agent-fmt agent-lint agent-test`, and the PR workflow's Python job now runs
+  `ruff check`, `ruff format --check` and `pytest`.
+
 ### Changed
 
 - D-40: large changes are split into logical commits; PRs merge by fast-forwarding `main` locally (no GitHub
