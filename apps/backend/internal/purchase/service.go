@@ -113,6 +113,9 @@ func canonicalRequest(req Request) ([]byte, error) {
 		if err := decoder.Decode(&requestValue); err != nil {
 			return nil, ErrInvalidRequest
 		}
+		if _, ok := requestValue.(map[string]any); !ok {
+			return nil, ErrInvalidRequest
+		}
 		var extra any
 		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 			return nil, ErrInvalidRequest

@@ -291,6 +291,8 @@ func TestPurchaseValidation(t *testing.T) {
 		`{"service_id":"` + serviceID + `","request":{"ticker":"ETH"},"max_amount":"0"}`,
 		`{"service_id":"` + serviceID + `","request":{"ticker":"ETH"},"extra":true}`,
 		`{"service_id":"missing","request":{"ticker":"ETH"}}`,
+		`{"service_id":"` + serviceID + `","request":null}`,
+		`{"service_id":"` + serviceID + `","request":[]}`,
 	}
 	for i, body := range bodies {
 		rec := purchaseRequest(rt, http.MethodPost, "/v1/purchases", goodPurchaseKey, "validate-"+string(rune('a'+i)), body)
