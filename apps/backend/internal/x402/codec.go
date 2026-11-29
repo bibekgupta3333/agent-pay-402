@@ -77,6 +77,18 @@ func DecodeSettlement(header string) (SettlementResponse, error) {
 	return s, nil
 }
 
+// CheckRequirements applies DecodeRequired's per-entry checks to a requirement that arrived as JSON
+// rather than in a header, such as the paymentRequirements of a facilitator /verify body (x402-protocol.md §5).
+func CheckRequirements(r PaymentRequirements, expectedAsset string) error {
+	return checkRequirements(r, expectedAsset)
+}
+
+// CheckPayload applies DecodePayload's checks to a payload that arrived as JSON rather than in a header,
+// such as the paymentPayload of a facilitator /verify body (x402-protocol.md §5).
+func CheckPayload(p PaymentPayload, expectedAsset string) error {
+	return checkPayload(p, expectedAsset)
+}
+
 // encode is JSON, then standard base64 with padding, as the reference implementation does
 // (x402-protocol.md §2).
 func encode(v any) (string, error) {
