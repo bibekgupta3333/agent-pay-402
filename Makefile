@@ -21,10 +21,11 @@ LDFLAGS := -s -w -X $(VERSION_PKG).Version=$(VERSION) -X $(VERSION_PKG).Commit=$
 
 COMPOSE := docker compose -f infra/compose/docker-compose.yml
 
-# Local dependency endpoints (infra/compose). CI maps its containers to the same host ports.
-DATABASE_URL ?= postgres://agentpay:agentpay@localhost:55432/agentpay?sslmode=disable
-REDIS_URL    ?= redis://localhost:56379/0
-NATS_URL     ?= nats://localhost:54222
+# Local dependency endpoints (infra/compose). CI maps its containers to the same host ports, all below
+# 32768 so they never collide with the Linux ephemeral range (32768-60999) on GitHub runners.
+DATABASE_URL ?= postgres://agentpay:agentpay@localhost:15432/agentpay?sslmode=disable
+REDIS_URL    ?= redis://localhost:16379/0
+NATS_URL     ?= nats://localhost:14222
 INFRA_ENV := DATABASE_URL='$(DATABASE_URL)' REDIS_URL='$(REDIS_URL)' NATS_URL='$(NATS_URL)'
 # Dummy dev-only secrets (master key = base64 of 32 zero bytes) so config validation passes locally; never used outside compose (D-48).
 DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' \

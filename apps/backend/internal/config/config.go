@@ -26,8 +26,8 @@ const (
 
 // Defaults for optional variables. The ports match the docker compose stack.
 const (
-	DefaultRedisURL    = "redis://localhost:56379/0"
-	DefaultNATSURL     = "nats://localhost:54222"
+	DefaultRedisURL    = "redis://localhost:16379/0"
+	DefaultNATSURL     = "nats://localhost:14222"
 	DefaultAPIAddr     = ":8080"
 	DefaultGatewayAddr = ":8081"
 )

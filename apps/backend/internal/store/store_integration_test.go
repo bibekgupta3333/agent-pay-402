@@ -1,7 +1,7 @@
 //go:build integration
 
 // Integration tests need Postgres. `make test-integration` sets
-// DATABASE_URL=postgres://agentpay:agentpay@localhost:55432/agentpay?sslmode=disable (compose stack).
+// DATABASE_URL=postgres://agentpay:agentpay@localhost:15432/agentpay?sslmode=disable (compose stack).
 // Each test creates and drops its own throwaway database, so the target database is left untouched.
 package store
 

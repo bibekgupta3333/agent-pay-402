@@ -62,7 +62,7 @@ jobs:
           POSTGRES_PASSWORD: agentpay
           POSTGRES_DB: agentpay
         ports:
-          - 55432:5432
+          - 15432:5432
         options: >-
           --health-cmd "pg_isready -U agentpay -d agentpay"
           --health-interval 2s
@@ -71,7 +71,7 @@ jobs:
       redis:
         image: redis:7
         ports:
-          - 56379:6379
+          - 16379:6379
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 2s
@@ -89,9 +89,9 @@ jobs:
       # on the same host ports as infra/compose.
       - name: Start NATS (JetStream)
         run: |
-          docker run -d --name nats -p 54222:4222 -p 58222:8222 nats:2.15.3-alpine -js -m 8222
+          docker run -d --name nats -p 14222:4222 -p 18222:8222 nats:2.15.3-alpine -js -m 8222
           for i in $(seq 1 30); do
-            curl -fsS http://localhost:58222/healthz && exit 0
+            curl -fsS http://localhost:18222/healthz && exit 0
             sleep 1
           done
           docker logs nats

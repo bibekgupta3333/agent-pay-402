@@ -26,6 +26,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   `agentpayd`, `demo-merchant` and `mockfacilitator`, build version stamping, a `test/` module joined by `go.work`,
   placeholders for `apps/agent`, `apps/web` and `infra/`; Apache-2.0 `LICENSE` (D-41); PR template.
 
+### Fixed
+
+- Flaky CI port binds: host ports for Postgres, Redis, NATS and NATS monitoring move out of the Linux ephemeral
+  range (32768–60999) to 15432, 16379, 14222 and 18222 in compose, the PR workflow, Makefile and config defaults.
+- `store.NewPool` fails fast: 10 s connect timeout (a shorter `connect_timeout` in the URL is kept) and a 10 s
+  bound on the startup ping, so a black-holed database host no longer hangs startup for 75 s or more.
+- Docs: shutdown step 2 deadline is 20 s (D-49); readiness probe example sets `timeoutSeconds: 3`, above the 2 s
+  server-side `/readyz` check.
+
 ### Changed
 
 - D-29: Gin is the HTTP framework for all Go servers (routing, middleware, binding); everything else stays stdlib.

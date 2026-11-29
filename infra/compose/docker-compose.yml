@@ -16,7 +16,7 @@ services:
       POSTGRES_PASSWORD: agentpay
       POSTGRES_DB: agentpay
     ports:
-      - "55432:5432"
+      - "15432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -30,7 +30,7 @@ services:
     # D-42: a cache and rate limiter only, so no persistence.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
-      - "56379:6379"
+      - "16379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -43,8 +43,8 @@ services:
     # D-43: JetStream with a file store on a named volume; -m serves /healthz.
     command: ["-js", "-sd", "/data", "-m", "8222"]
     ports:
-      - "54222:4222"
-      - "58222:8222"
+      - "14222:4222"
+      - "18222:8222"
     volumes:
       - natsdata:/data
     healthcheck:

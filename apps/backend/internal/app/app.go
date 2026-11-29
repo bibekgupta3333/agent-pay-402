@@ -15,7 +15,7 @@ import (
 )
 
 // Shutdown budget (D-49, architecture §6.1). Pods get terminationGracePeriodSeconds: 32,
-// so DefaultDrainDelay + DefaultShutdownTimeout (25 s) leaves room to close clients.
+// so DefaultDrainDelay (5 s) + DefaultShutdownTimeout (20 s HTTP drain) = 25 s leaves room to close clients.
 const (
 	DefaultDrainDelay      = 5 * time.Second
 	DefaultShutdownTimeout = 20 * time.Second

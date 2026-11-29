@@ -4,22 +4,46 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// ConnectTimeout bounds each new connection and the startup ping, so an unreachable or
+// black-holed database fails startup in seconds instead of waiting for the OS TCP timeout.
+const ConnectTimeout = 10 * time.Second
+
 // NewPool opens a pgx connection pool and pings it once so a bad URL fails at startup.
+// A shorter connect_timeout in the URL is kept; an unset or longer one becomes ConnectTimeout.
 func NewPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	return newPool(ctx, url, ConnectTimeout)
+}
+
+// poolConfig parses url and caps the per-connection dial timeout at timeout.
+func poolConfig(url string, timeout time.Duration) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	if cfg.ConnConfig.ConnectTimeout <= 0 || cfg.ConnConfig.ConnectTimeout > timeout {
+		cfg.ConnConfig.ConnectTimeout = timeout
+	}
+	return cfg, nil
+}
+
+func newPool(ctx context.Context, url string, timeout time.Duration) (*pgxpool.Pool, error) {
+	cfg, err := poolConfig(url, timeout)
+	if err != nil {
+		return nil, err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open pool: %w", err)
 	}
-	if err := pool.Ping(ctx); err != nil {
+	pingCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := pool.Ping(pingCtx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
