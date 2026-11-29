@@ -72,6 +72,7 @@ CREATE TABLE agents (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX agents_name_lower ON agents (lower(name));   -- names are unique ignoring case
+CREATE INDEX agents_created ON agents (created_at DESC, id DESC);  -- admin list cursor (api-design §1.6)
 
 CREATE TABLE agent_api_keys (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -113,7 +114,6 @@ CREATE TABLE services (                               -- seeded, read-only catal
   max_timeout_seconds INT  NOT NULL DEFAULT 120 CHECK (max_timeout_seconds BETWEEN 10 AND 600),
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX agents_created       ON agents (created_at DESC, id DESC);  -- admin list cursor (api-design §1.6)
 CREATE INDEX agent_api_keys_agent ON agent_api_keys (agent_id);
 CREATE INDEX services_merchant    ON services (merchant_id);
 ```

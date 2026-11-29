@@ -23,7 +23,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   `POST/GET /v1/admin/agents`, `GET/PATCH /v1/admin/agents/{id}` (cursor pagination, status and name-prefix
   filters, pause/resume with optional `If-Match`); `signer.PostgresKeyStore` on a pool or a transaction;
   `internal/ids` (stdlib UUIDv7). `agentpayd` now authenticates agent keys from Postgres instead of rejecting
-  them all. Budgets and policies join the agent in M2/M3.
+  them all. Budgets and policies join the agent in M2/M3. Names are unique ignoring case, `?q=` must be clean
+  UTF-8, trailing JSON is refused, and a PATCH to the current status keeps the version.
 - `internal/evm` and `internal/signer` (D-16, D-19, D-21): EIP-712 domain and EIP-3009 `TransferWithAuthorization`
   digest hand-rolled on go-ethereum `crypto` (golden vector: live Base Sepolia `DOMAIN_SEPARATOR` and the x402 spec
   signature recovering to its payer), signature recovery (v 27/28, low-s), a cached RPC `DomainReader`, pure
