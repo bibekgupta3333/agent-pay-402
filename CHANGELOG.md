@@ -23,6 +23,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   a read-only Postgres repository and `GET /v1/services`, `GET /v1/services/{id}` (agent key, no upstream URL) and
   `GET /v1/admin/services` (adds `gateway_path`, `upstream_url`); new `GATEWAY_PUBLIC_URL` (default
   `http://localhost:8081`) is the base of each `gateway_url`.
+- Python research agent (`agentpay.research_agent`, `make agent-demo`): plans market data, news and sentiment within
+  the available budget by catalog key (pure `choose_services`), buys each with its own `Idempotency-Key` and the
+  catalog price as `max_amount`, retries only `retryable` errors with the same key (D-15), reports denials such as
+  `per_tx_max` without retrying (D-22), and prints per-item status, total spent and remaining budget in int units
+  (D-08); the API key comes from `AGENTPAY_API_KEY` and is never printed. `TransportFailure` is now `retryable`.
 - Python `agentpay` client (`apps/agent`, D-29): `AgentPayClient` for services, budget and purchases with frozen
   value objects and int atomic-unit money parsed strictly (D-08), a generated `Idempotency-Key` that is returned on
   results and errors for safe retries (D-15), problem+json codes mapped to typed exceptions (D-33), and a redacted

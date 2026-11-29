@@ -24,6 +24,9 @@ AGENT_DIR  := apps/agent
 AGENT_VENV := $(AGENT_DIR)/.venv
 AGENT_PY   := $(CURDIR)/$(AGENT_VENV)/bin/python
 PYTHON     ?= python3.12
+# Research agent demo (make agent-demo). The API key is read from AGENTPAY_API_KEY in the environment only.
+AGENTPAY_BASE_URL ?= http://localhost:18080
+TICKER            ?= ETH
 
 COMPOSE := docker compose -f infra/compose/docker-compose.yml
 
@@ -38,7 +41,7 @@ DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 	AGENTPAY_ADMIN_TOKEN='dev-admin-token'
 
 .PHONY: help all fmt fmt-check lint vet test test-integration race build up down migrate audit clean \
-	agent-venv agent-fmt agent-lint agent-test
+	agent-venv agent-fmt agent-lint agent-test agent-demo
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -104,6 +107,11 @@ agent-lint: agent-venv ## Lint the Python agent (ruff check + ruff format --chec
 
 agent-test: agent-venv ## Run the Python agent's unit tests (pytest, no integration)
 	cd $(AGENT_DIR) && $(AGENT_PY) -m pytest -m "not integration"
+
+# Needs the purchase API on the local stack (lands later in M1) and an agent key in AGENTPAY_API_KEY.
+agent-demo: agent-venv ## Run the research agent against the local stack (AGENTPAY_API_KEY, TICKER=ETH)
+	@test -n "$$AGENTPAY_API_KEY" || { echo "set AGENTPAY_API_KEY to an agent key (see docs/demo.md)"; exit 2; }
+	$(AGENT_PY) -m agentpay.research_agent --base-url '$(AGENTPAY_BASE_URL)' --ticker '$(TICKER)'
 
 clean: ## Remove build output
 	rm -rf $(BIN_DIR)

@@ -42,6 +42,18 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   column with no CHECK) to prove it.
 - **The compose project is shared by every worktree.** Another session's `make down V=1` took the stack away
   mid-run; if integration tests suddenly get "connection refused", run `make up` again.
+## 2026-11-29 — Research agent: planning vs policy, retryable transport errors
+
+- **The planner cannot see the per-purchase max.** `GET /v1/budget` exposes `available` but not the policy, so
+  `choose_services` only respects the budget; `per_tx_max` is the server's call (D-22) and comes back as a final
+  `policy_denied`. A side effect: with $1.00 and the demo order, the premium report ($0.80) does not fit after the
+  $0.22 trio, so the planner skips it as `over_budget` before the server can refuse it. The tests use a $2.00 budget
+  to exercise the server denial.
+- **Services are matched by the last `gateway_url` segment** (`market-data`, `news`, `sentiment`). The catalog has
+  no slug field; the gateway path is fixed by the seed migration, while names and prices may change.
+- **`TransportFailure.retryable` is True** so the agent can follow one rule ("retry only `retryable`, same key").
+  A lost response is exactly the case D-15 exists for: the same key replays the first payment instead of paying
+  twice. `ProtocolError` stays non-retryable.
 
 ## 2026-11-29 — Python client: idempotency keys on errors, bool-is-int
 
