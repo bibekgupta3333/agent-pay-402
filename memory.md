@@ -32,6 +32,16 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 - **Route label = `c.FullPath()`.** It is empty for NoRoute and NoMethod, so those collapse to `unmatched`; raw paths
   would let a scanner create unbounded series.
 
+## 2026-11-29 — x402 codec (M1)
+
+- **We are stricter than the spec on numeric strings.** The spec only says "decimal string"; the reference parses
+  with `big.Int` base 10, which would accept leading zeros. Our codec takes only canonical forms (`money.Amount`,
+  `x402.Timestamp`: no leading zeros, no sign, ≤ 18 digits) so every accepted header re-encodes to the same bytes. If
+  a real seller ever sends `"010000"`, this is where it breaks.
+- **The full spec signature vector is in SPEC §5.2**, not in x402-protocol.md (which elides it as `0x2d6a…571c`); the
+  golden payload uses it. The spec's tx hash `0x1234…cdef` is elided upstream too, so the golden uses a made-up one.
+- **`payer` is optional in SettlementResponse** per the spec table, even though both spec examples include it.
+
 ## 2026-11-29 — Commit granularity and merge strategy
 
 - **User asked for large changes to be broken into multiple logical commits.** Squash-merge (used for M0) collapses

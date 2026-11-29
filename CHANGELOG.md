@@ -23,6 +23,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   token on agent routes is 403 `forbidden`; admin auth never queries agent keys); 405s carry `Allow`; Prometheus `/metrics` with `agentpay_http_requests_total` and `agentpay_http_request_duration_seconds` labelled by Gin route
   template, on a non-global registry shared by the api and gateway servers. Agent keys are all rejected until the
   agents migration brings the Postgres lookup.
+- `internal/x402` (D-03): x402 V2 wire types (`PaymentRequired`, `PaymentRequirements`, `PaymentPayload`,
+  `SettlementResponse`) with `money.Amount` amounts and a strict string `Timestamp`; base64 JSON codec for
+  `PAYMENT-REQUIRED`, `PAYMENT-SIGNATURE` and `PAYMENT-RESPONSE` that rejects any version but 2, any scheme but `exact`,
+  any network but `eip155:84532` and unexpected assets with typed errors (golden files, fuzz test); and pure
+  `Match(req, payload, now)` for amount, recipient, asset, network, scheme, EIP-712 domain and the validity window
+  (6 s minimum left, as the reference facilitator).
 
 ### Changed
 
