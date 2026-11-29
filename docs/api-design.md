@@ -44,7 +44,8 @@ Authorization: Bearer <AGENTPAY_ADMIN_TOKEN>   # admin token from config, compar
 
 ### 1.3 Money (D-08)
 
-Money is **always** a JSON string holding a non-negative integer count of atomic USDC units (6 decimals).
+Money is **always** a JSON string holding an integer count of atomic USDC units (6 decimals). Request amounts are
+non-negative; **ledger postings and deltas are signed** (`"-50000"`), and the same codec reads both.
 There is **no** `amount_usd` helper field: one representation means no rounding disagreements. The dashboard
 formats with integer math (wireframes rule 4).
 
@@ -52,8 +53,9 @@ formats with integer math (wireframes rule 4).
 { "amount": "50000", "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "network": "eip155:84532" }
 ```
 
-`"50000"` = 0.05 USDC. Inputs must match `^[0-9]{1,18}$`; decimals, signs, exponents and JSON numbers are
-rejected with `400 invalid_request` (`money.Parse` is a pure function, D-30).
+`"50000"` = 0.05 USDC. The canonical form is `^-?(0|[1-9][0-9]{0,17})$` (no leading zeros, at most 18 digits,
+no `-0`); request bodies use `money.ParseUnitsPositive`, so signs, zero where a price or amount is expected,
+decimals, exponents and JSON numbers are rejected with `400 invalid_request` (pure functions, D-30).
 
 ### 1.4 Idempotency (D-15)
 
