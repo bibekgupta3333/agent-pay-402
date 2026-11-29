@@ -72,13 +72,13 @@ flowchart TB
 | Fault | `test/faults/` (`integration` tag) | `mockfacilitator` scenarios, slow upstream, retry storm | Nightly; short subset on PR |
 | Demo | `internal/demo/*_test.go` (`integration` tag) and `make demo` | The four D-51 scenarios against the real purchase path, each check pass/fail (§10) | Every PR (compose stack) |
 | Process kill | `test/faults/kill_test.go` (`integration,failpoint` tags) | `agentpayd` killed at each crash point, restart, invariants | Nightly |
-| Chart | `deploy/helm/agentpay-platform`, `deploy/helm/agentpay` | `helm lint`, `helm template` + `kubeconform`, schema rejects bad values (§5.4) | Every PR |
-| GitOps manifests | `deploy/gitops/{kind,eks}` | `kubeconform` with Argo CD CRD schemas, pinned-version and wave check (§5.6) | Every PR |
+| Chart | `infra/helm/agentpay-platform`, `infra/helm/agentpay` | `helm lint`, `helm template` + `kubeconform`, schema rejects bad values (§5.4) | Every PR |
+| GitOps manifests | `infra/gitops/{kind,eks}` | `kubeconform` with Argo CD CRD schemas, pinned-version and wave check (§5.6) | Every PR |
 | kind | `test/k8s/` (`k8s` tag) | Chart install, `helm test`, smoke purchase (§5.4) | Nightly |
 | Argo CD on kind | `test/k8s/argo_*_test.go` (`k8s` tag), `make kind-argocd` | Wave order, drift self-heal, rollback by revert, PostSync smoke (§5.6) | Nightly (wave order, drift); manual (rollback) |
 | Audit | `agentpayd audit` / `make audit` | INV-1..INV-6 over the live database | After every suite above |
-| Python | `agent/tests/` (pytest) | Client, research agent | Every PR |
-| Web | `web/**/*.test.ts(x)` | Lint, build, a few component tests | Every PR |
+| Python | `apps/agent/tests/` (pytest) | Client, research agent | Every PR |
+| Web | `apps/web/**/*.test.ts(x)` | Lint, build, a few component tests | Every PR |
 | Pod kills | manual, `kubectl delete pod` during `make demo` | Live failures on kind (rehearsal) and EKS (demo day) (§5.5) | Manual (M7) |
 | Testnet smoke | `make testnet-smoke` | One real Base Sepolia payment | Manual, evidence = tx hash |
 
@@ -230,8 +230,8 @@ The chart is tested at three levels, cheapest first. Commands are in [deployment
 
 | Level | What runs | Catches | Runs |
 |---|---|---|---|
-| Lint | `helm lint deploy/helm/<chart> -f <values>` for both charts (`agentpay-platform`, `agentpay`) and each of `values.yaml`, `values-kind.yaml`, `values-eks.yaml`; each chart's `values.schema.json` validates every values file | Template syntax errors, missing required values, wrong types (planted `replicas: "two"` must fail) | Every PR |
-| Render + schema | `helm template <chart> deploy/helm/<chart> -f <values> \| kubeconform -strict -summary -kubernetes-version <EKS version>` for both charts with the kind and EKS values | Invalid Kubernetes objects, wrong API versions, typos in field names; a script also asserts every container sets requests/limits, both probes and `runAsNonRoot`, that the migrate Job is a `pre-install,pre-upgrade` hook (D-44), and prints the summed requests of both charts plus the Argo CD values against one `t4g.medium`'s allocatable (D-46) | Every PR |
+| Lint | `helm lint infra/helm/<chart> -f <values>` for both charts (`agentpay-platform`, `agentpay`) and each of `values.yaml`, `values-kind.yaml`, `values-eks.yaml`; each chart's `values.schema.json` validates every values file | Template syntax errors, missing required values, wrong types (planted `replicas: "two"` must fail) | Every PR |
+| Render + schema | `helm template <chart> infra/helm/<chart> -f <values> \| kubeconform -strict -summary -kubernetes-version <EKS version>` for both charts with the kind and EKS values | Invalid Kubernetes objects, wrong API versions, typos in field names; a script also asserts every container sets requests/limits, both probes and `runAsNonRoot`, that the migrate Job is a `pre-install,pre-upgrade` hook (D-44), and prints the summed requests of both charts plus the Argo CD values against one `t4g.medium`'s allocatable (D-46) | Every PR |
 | `helm test` | A hook pod (`helm.sh/hook: test`, non-root `curl`) that calls `/readyz` on the api and gateway Services and exits non-zero on anything but `200` | Pods that start but are not ready: wrong `DATABASE_URL`, migrations not applied, missing Secret | kind nightly (plain Helm path). Argo CD does not run `helm test` hooks; under Argo CD the PostSync smoke Job does this job (§5.6) |
 
 **kind smoke test** (`make kind-up`, `test/k8s/smoke_test.go`, build tag `k8s`): create a kind cluster, load the
@@ -261,14 +261,14 @@ the M7 evidence.
 
 ### 5.6 GitOps checks (Argo CD, D-50)
 
-On EKS nothing is installed by hand: Argo CD syncs `deploy/gitops/eks/` (D-50). These checks prove the GitOps layout
+On EKS nothing is installed by hand: Argo CD syncs `infra/gitops/eks/` (D-50). These checks prove the GitOps layout
 itself works, cheapest first, and they all run on kind before the same steps are repeated once on EKS (WBS 6.3, 6.5).
 Rehearsals that need a git change (a bump or a revert) point the kind root Application at a throwaway branch
 (`make kind-argocd REVISION=rehearsal/<date>`), so `main`'s history is only changed by real releases.
 
 | Check | What runs | Catches | Runs |
 |---|---|---|---|
-| Manifest schema | `kubeconform -strict -summary` on `deploy/gitops/**` with the Argo CD CRD JSON schemas (`Application`), plus a script asserting every `targetRevision` of an OCI chart source is an exact SemVer, both env folders list the same Applications, sync waves are `0` (platform) and `1` (app), and nothing under `deploy/gitops/` is a `Secret` | Typos in Application fields, a floating or missing chart version (D-45), a wave swapped, a secret committed (D-48) | Every PR (chart job) |
+| Manifest schema | `kubeconform -strict -summary` on `infra/gitops/**` with the Argo CD CRD JSON schemas (`Application`), plus a script asserting every `targetRevision` of an OCI chart source is an exact SemVer, both env folders list the same Applications, sync waves are `0` (platform) and `1` (app), and nothing under `infra/gitops/` is a `Secret` | Typos in Application fields, a floating or missing chart version (D-45), a wave swapped, a secret committed (D-48) | Every PR (chart job) |
 | Diff / dry run | In the kind rehearsal, `argocd app diff agentpay --revision <bump commit>` (and `argocd app sync --dry-run`) before the bump is merged | A bump that changes more than versions, an unexpected prune, a values change that would recreate the Postgres StatefulSet | Kind rehearsal; before any EKS bump that touches the platform chart |
 | Wave order | `TestArgoWaveOrder` (`test/k8s/`, `k8s` tag) on `make kind-argocd`: from the Applications' `status.operationState` and the Job's timestamps, asserts `agentpay-platform` reached Healthy **before** `agentpay` started syncing, and the PreSync migrate Job completed **before** any app Deployment rolled | Migrate running before Postgres exists, a missing `sync-wave` annotation, a hook mapped to the wrong phase | Nightly (kind); once on EKS (manual) |
 | Drift self-heal | `TestArgoDriftSelfHeal`: `kubectl scale deploy/agentpay-api --replicas=0`, then wait (bounded, 3 min) for Argo CD to restore the git value without anyone running a sync; the Application goes OutOfSync → Synced | `selfHeal` off, `ServerSideApply` field-ownership conflicts, a field ignored by mistake | Nightly (kind); once on EKS (manual, WBS 6.5.3) |
@@ -339,7 +339,7 @@ test-only hook) so it never ships. The rule is checked when the check is written
 
 ## 8. Python agent tests (pytest)
 
-- `agent/tests/`, Python 3.12, `pytest` and `ruff` (dev-only, recorded in D-29 per WBS 0.1.5).
+- `apps/agent/tests/`, Python 3.12, `pytest` and `ruff` (dev-only, recorded in D-29 per WBS 0.1.5).
 - Unit tests use `httpx.MockTransport` (part of `httpx`, no extra mocking library): `test_client.py` (headers,
   `Idempotency-Key` generation and reuse on retry, problem+json → typed exceptions, money as strings).
 - Integration tests are marked `@pytest.mark.integration` and run against `make up`:
@@ -409,11 +409,11 @@ The demo never runs on testnet: the real Base Sepolia payment is shown separatel
 | `make test-integration` | `go test -tags integration ./...` against compose Postgres, Redis and NATS |
 | `make outage` | `go test -tags integration -p 1 ./test/outage/...` (§5.3) |
 | `make faults` | `go test -tags integration,failpoint -p 1 ./test/faults/...` |
-| `make helm-check` | `helm lint` + `helm template \| kubeconform` for both charts and each values file + render-check script (§5.4) + `kubeconform` and the gitops check on `deploy/gitops/` (§5.6) |
+| `make helm-check` | `helm lint` + `helm template \| kubeconform` for both charts and each values file + render-check script (§5.4) + `kubeconform` and the gitops check on `infra/gitops/` (§5.6) |
 | `make kind-up` / `kind-down` | Create kind, load images, install both charts with plain Helm, run `TestKindSmoke` / delete the cluster |
 | `make kind-argocd` | Create kind, install Argo CD (same pinned chart and minimal values as Terraform), `make k8s-secrets`, apply the kind root Application (`REVISION=` to track a rehearsal branch), run `TestArgoWaveOrder` and `TestArgoDriftSelfHeal` (§5.6) |
 | `make k8s-secrets` | Create `agentpay-secrets` from `.env` on kind (D-48; on EKS Terraform creates it from SSM) |
-| `make eks-up` / `eks-down` | `terraform apply` in `deploy/terraform/eks` (cluster, Argo CD, root Application) / the verified teardown order: delete the root Application with cascade, delete leftover PVCs and wait for their EBS volumes, then `terraform destroy` (manual, costs money while up) |
+| `make eks-up` / `eks-down` | `terraform apply` in `infra/terraform/eks` (cluster, Argo CD, root Application) / the verified teardown order: delete the root Application with cascade, delete leftover PVCs and wait for their EBS volumes, then `terraform destroy` (manual, costs money while up) |
 | `make audit` | `agentpayd audit` (INV-1..INV-6) |
 | `make demo` | Reset and run the four demo scenarios against a running stack; non-zero exit on any failed check (§10) |
 | `make testnet-smoke` | §11 (manual) |
@@ -438,10 +438,10 @@ is the deploy** (D-50): Argo CD in the cluster pulls it. CI never holds AWS or c
 | Python (ruff, pytest unit) | yes | integration marker | | |
 | Web (lint, build, component tests) | yes | | yes | |
 | `helm lint` + `kubeconform` + render check, both charts (§5.4) | yes | | yes | |
-| `kubeconform` + gitops check on `deploy/gitops/` (§5.6) | yes | | yes | |
+| `kubeconform` + gitops check on `infra/gitops/` (§5.6) | yes | | yes | |
 | Multi-arch image build (amd64 + arm64) | build only, amd64 (cache warm) | | build + push to GHCR | |
 | Package + push both charts to `oci://ghcr.io/.../charts` (D-45) | | | yes | |
-| Open the version-bump PR in `deploy/gitops/{kind,eks}` (D-37, D-50) | | | yes (`GITHUB_TOKEN` only) | |
+| Open the version-bump PR in `infra/gitops/{kind,eks}` (D-37, D-50) | | | yes (`GITHUB_TOKEN` only) | |
 | Merge the bump PR → Argo CD syncs (release) | | | | yes (a human merges; the bump PR's own `pr.yml` run must be green) |
 | kind smoke test, `helm test` (§5.4) | | yes | | |
 | Argo CD on kind: `TestArgoWaveOrder`, `TestArgoDriftSelfHeal`, PostSync smoke (§5.6) | | yes | | |

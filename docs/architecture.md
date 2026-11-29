@@ -268,7 +268,7 @@ Two loops run the same image and the same schema (D-36). Full charts, values, Ar
 
 ```mermaid
 flowchart LR
-    subgraph Compose["docker compose (deploy/compose/docker-compose.yml)"]
+    subgraph Compose["docker compose (infra/compose/docker-compose.yml)"]
         APD["agentpayd all<br/>:8080 API + admin + /metrics<br/>:8081 gateway<br/>+ worker goroutines"]
         DMC["demo-merchant :9001"]
         MF["mockfacilitator :9002"]
@@ -300,7 +300,7 @@ flowchart LR
 | `postgres` | 5432 | `postgres:16` | Named volume; the only source of truth |
 | `redis` | 6379 | `redis:7` | No persistence (D-42); stopping it is the Redis-outage test |
 | `nats` | 4222 | `nats` with `-js` | JetStream file storage on a named volume (D-43); stopping it is the NATS-outage test |
-| `web` | 3000 | `web/` | Calls `:8080/v1/admin` with the admin token (D-28) |
+| `web` | 3000 | `apps/web/` | Calls `:8080/v1/admin` with the admin token (D-28) |
 
 ### 5.2 Kubernetes: kind and minimal EKS (D-44..D-50, M6)
 
@@ -322,7 +322,7 @@ flowchart LR
     TF["Terraform<br/>(EKS, Argo CD, Secret)"]
     SEC["Secret agentpay-secrets (D-48)"]
     OCI["GHCR: images + 2 OCI charts (D-45)"]
-    GIT["git: deploy/gitops/eks +<br/>values-eks.yaml"]
+    GIT["git: infra/gitops/eks +<br/>values-eks.yaml"]
 
     API -->|"x402 over HTTP"| GWD
     GWD --> DMD

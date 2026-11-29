@@ -11,6 +11,12 @@ minimal AWS EKS cluster. Correctness of money handling matters more than feature
 
 **Planning done, M0 next.** No code yet. Milestones M0–M7 are listed in `docs/design-decisions.md`; tasks in `WBS.md`.
 
+## Layout (D-52)
+
+`apps/backend` (Go module: `cmd/`, `internal/`, `migrations/`), `apps/agent` (Python), `apps/web` (Next.js), `infra/`
+(compose, Helm, GitOps, Terraform), `test/` (black-box tests against a running stack), `docs/`. Go paths in the docs
+are relative to `apps/backend`. Run everything through the root `Makefile`.
+
 ## Source of truth
 
 `docs/design-decisions.md`: binding decisions (`D-xx`) and milestones. Never contradict it silently. To change a
@@ -28,7 +34,7 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
   Postgres. Redis fails open; every NATS consumer is idempotent on `event_id`; events reach NATS only via the outbox.
 - **Minimum resources (D-46).** Every pod has small requests/limits; don't add replicas, nodes, NAT, load balancers or
   operators without a decision row. Destroy EKS after demos.
-- **GitOps (D-50).** Never `helm install` or `kubectl apply` app resources on EKS by hand; change `deploy/gitops/` and
+- **GitOps (D-50).** Never `helm install` or `kubectl apply` app resources on EKS by hand; change `infra/gitops/` and
   merge. Argo CD self-heal reverts manual drift. Secrets never go into git (D-48).
 - **Stay inside D-07.** No Kafka, service mesh, mainnet, or new services without a decision row.
 - **Own framework (D-29):** stdlib first; no web frameworks, ORMs, DI containers, UI kits or agent frameworks.
@@ -63,7 +69,7 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
 - `make chart-push`: package and push the chart to `oci://ghcr.io/bibekgupta3333/charts`
 - `make kind-argocd`: rehearse the Argo CD GitOps layout on kind
 - `make eks-up` / `make argocd-ui` / `make eks-down`: minimal AWS EKS with Argo CD (always `eks-down` after a demo);
-  deploying = merging the version-bump PR in `deploy/gitops/eks/`
+  deploying = merging the version-bump PR in `infra/gitops/eks/`
 - `make migrate`: apply migrations
 - `make audit`: run the ledger/budget invariant queries (INV-1..INV-6)
 - `make demo`: run the four demo scenarios (non-zero exit on any failed check)

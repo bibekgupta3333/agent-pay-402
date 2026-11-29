@@ -54,6 +54,17 @@ Go 1.26 (stdlib `net/http`, `pgx`, `go-ethereum` crypto) · Python 3.12 agent ·
 components) · PostgreSQL 16 · Redis 7 · NATS JetStream · x402 V2 · USDC on Base Sepolia · Docker Compose · Helm
 (platform + app charts, OCI store on GHCR) · Argo CD (GitOps) · Terraform → AWS EKS (1 × t4g.medium Spot) · GitHub Actions.
 
+## Repository layout
+
+```text
+apps/backend   Go monolith (cmd/, internal/, migrations/)
+apps/agent     Python AI agent
+apps/web       Next.js dashboard
+infra/         docker compose, Helm charts, Argo CD apps, Terraform
+test/          black-box e2e, fault and outage tests
+docs/          design docs, wireframes, demo script
+```
+
 ## Documentation
 
 | Doc | What's in it |

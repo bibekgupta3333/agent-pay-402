@@ -133,7 +133,7 @@ make eks-up          # ~15-20 min: Terraform builds the cluster, installs Argo C
 make argocd-ui       # https://localhost:8443
 ```
 
-1. **Release:** show the CI-opened version-bump PR in `deploy/gitops/eks/` and merge it. **Say:** "Nobody runs
+1. **Release:** show the CI-opened version-bump PR in `infra/gitops/eks/` and merge it. **Say:** "Nobody runs
    `helm install`. Merging is the deploy" (D-50).
 2. **Watch the sync** in the Argo CD UI: wave 0 `agentpay-platform`, PreSync migrate Job, wave 1 `agentpay`,
    PostSync smoke Job, all Healthy.

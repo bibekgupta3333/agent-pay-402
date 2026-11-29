@@ -314,7 +314,7 @@ the money invariants live: four scripted scenarios against the real purchase pat
 Demo screen or `make demo`.
 
 **What you build.** Stats and admin list APIs (stats cached 30 s in Redis, refreshed by the `stats` consumer, D-42,
-D-43). A Next.js App Router + TypeScript app in `web/` with our own components and CSS modules, hand-written SVG
+D-43). A Next.js App Router + TypeScript app in `apps/web/` with our own components and CSS modules, hand-written SVG
 charts and no UI kit (D-28), and the operator screens from [wireframes.md](wireframes.md): Overview, Agents (budget
 top-up and pause), Transactions + Payment detail. The demo runner `internal/demo` (D-51), constructed only when
 `DEMO_MODE=true`, with the four scenarios `research-agent`, `duplicate-retry`, `concurrent-burst` and
@@ -329,7 +329,7 @@ and `POST /v1/admin/demo/scenarios/{name}`; the Demo screen (live payment feed, 
 
 **Exit criteria**
 1. The web job in `pr.yml` (lint, build, `Money.test.tsx`, `StatusChip.test.tsx`, `api.test.ts`) is green; ESLint
-   forbids `parseFloat` in `web/`.
+   forbids `parseFloat` in `apps/web/`.
 2. The four screens (Overview, Agents, Transactions + Payment detail, Demo) are implemented; a screenshot per screen
    is linked in WBS 5.6.1 and wireframes.md matches what was built.
 3. `TestStatsOverview` and `TestPaymentsCursorPagination` are green.
@@ -337,7 +337,7 @@ and `POST /v1/admin/demo/scenarios/{name}`; the Demo screen (live payment feed, 
    `TestDemoSettlementTimeout` are green.
 5. **`make demo` passes all four checks** against `make up` (exit 0, `make audit` clean afterwards), exits non-zero
    with a planted wrong expectation, and the `pr.yml` demo smoke job is green.
-6. `web/package.json` has no UI-kit or chart-library dependency (checked in the exit review).
+6. `apps/web/package.json` has no UI-kit or chart-library dependency (checked in the exit review).
 
 **Exit evidence**
 
@@ -352,16 +352,16 @@ registry and opens a version-bump PR, and merging that PR is the deploy. The lay
 first, then a minimal EKS cluster in a real AWS account (built by Terraform, with a Budgets alarm) syncs it, makes one
 real testnet payment, survives a drift and a rollback, and is torn down again with the cost recorded.
 
-**What you build.** Two Helm charts (D-44): `deploy/helm/agentpay-platform` (our own Postgres StatefulSet and Redis
-templates, the official `nats` chart as its only dependency, and the `pg_dump` CronJob, D-47) and `deploy/helm/agentpay`
+**What you build.** Two Helm charts (D-44): `infra/helm/agentpay-platform` (our own Postgres StatefulSet and Redis
+templates, the official `nats` chart as its only dependency, and the `pg_dump` CronJob, D-47) and `infra/helm/agentpay`
 (our own templates for `api`, `gateway`, `worker`, `web`, `demo-merchant`, optional `mockfacilitator`). The migrate Job
 is a plain `pre-install,pre-upgrade` hook, which Argo CD runs as **PreSync** (D-44). Per chart: `values.yaml`,
 `values-kind.yaml`, `values-eks.yaml` and `values.schema.json`; a `helm test` pod and a PostSync smoke Job. Every pod has
 requests/limits, probes and runs as non-root. Multi-arch (amd64 + arm64) images; a tag-triggered `release.yml` that
-pushes images and both charts to GHCR (D-45) and opens the bump PR in `deploy/gitops/` (D-37). `deploy/gitops/{kind,eks}/`:
+pushes images and both charts to GHCR (D-45) and opens the bump PR in `infra/gitops/` (D-37). `infra/gitops/{kind,eks}/`:
 a root Application (app-of-apps) with `agentpay-platform` (sync-wave 0) and `agentpay` (sync-wave 1), each multi-source
 (pinned OCI chart + values from git), automated with prune and self-heal (D-50). `make kind-argocd` for the rehearsal.
-Terraform in `deploy/terraform/eks` (D-46): S3 state with `use_lockfile`, a VPC with public subnets and no NAT gateway,
+Terraform in `infra/terraform/eks` (D-46): S3 state with `use_lockfile`, a VPC with public subnets and no NAT gateway,
 EKS with one Spot `t4g.medium` managed node group (min 1 / max 2), VPC CNI prefix delegation, the EBS CSI addon with
 IRSA and gp3, an `aws_budgets_budget` alarm, SSM SecureString parameters turned into the `agentpay-secrets` Kubernetes
 Secret (D-48), and a minimal Argo CD (`helm_release`) plus the root Application (D-50). `make k8s-secrets` (kind),
@@ -379,7 +379,7 @@ Secret (D-48), and a minimal Argo CD (`helm_release`) plus the root Application 
 
 **Exit criteria**
 1. The `pr.yml` chart job (`helm lint` on every values file of both charts, `helm template | kubeconform -strict`, and
-   `kubeconform` on `deploy/gitops/` with the Argo CD CRD schemas) is green; a planted bad value is rejected by
+   `kubeconform` on `infra/gitops/` with the Argo CD CRD schemas) is green; a planted bad value is rejected by
    `values.schema.json` and a planted floating `targetRevision` fails the job.
 2. `release.yml` on a tag publishes multi-arch images and both charts; `helm show chart
    oci://ghcr.io/bibekgupta3333/charts/{agentpay-platform,agentpay} --version X.Y.Z` works from a clean machine,
@@ -390,7 +390,7 @@ Secret (D-48), and a minimal Argo CD (`helm_release`) plus the root Application 
 4. `make kind-argocd`: all three Applications Synced/Healthy; `TestArgoWaveOrder` shows `agentpay-platform` Healthy
    before `agentpay` syncs and the PreSync migrate Job completing first; the PostSync smoke purchase succeeds;
    `TestArgoDriftSelfHeal` and `TestArgoRollbackByRevert` are green on kind.
-5. `terraform plan` for `deploy/terraform/eks` uses the S3 backend with `use_lockfile`, shows no NAT gateway, one Spot
+5. `terraform plan` for `infra/terraform/eks` uses the S3 backend with `use_lockfile`, shows no NAT gateway, one Spot
    `t4g.medium` node group (min 1 / max 2), the EBS CSI addon with an IRSA role and an `aws_budgets_budget`; the summed
    requests of both charts and Argo CD are shown against one node's allocatable (D-46); the budget alert email has
    been received once.
@@ -494,7 +494,7 @@ failures on compose and kind. The release candidate on EKS via its bump PR, with
 - [ ] Demo (D-51): the five `TestDemo*` tests green; `make demo` passes all four scenarios in the `pr.yml` smoke job
       on the release commit; `DEMO_MODE` is off unless set (`TestDemoModeOffByDefault`).
 - [ ] Kubernetes: both charts `1.0.0` and multi-arch images in GHCR; `helm lint`, `kubeconform` (charts and
-      `deploy/gitops/`) and the kind smoke test green; the Argo CD rehearsal on kind green (wave order, drift,
+      `infra/gitops/`) and the kind smoke test green; the Argo CD rehearsal on kind green (wave order, drift,
       rollback).
 - [ ] **All four demo scenarios pass on EKS via Argo CD:** the release reached EKS by merging its bump PR, every
       Application was Synced/Healthy at the pinned version, the Demo screen showed every check green (screenshots),

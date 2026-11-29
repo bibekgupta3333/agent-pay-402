@@ -7,6 +7,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Changed
 
+- Repository layout (D-52): monorepo with `apps/{backend,agent,web}` and top-level `infra/` (was `deploy/`),
+  `test/` (black-box Go module joined by `go.work`) and `docs/`; one root `Makefile`; CI path filters per app.
+
 - Scope trimmed for a learning v1 (2026-11-29): removed human approvals (D-23), webhooks (D-26), MCP server (D-27),
   marketplace admin (D-24 is now a seeded read-only catalog), policy allowlists/threshold (D-22), tracing/Grafana
   (D-34) and k6. Dashboard reduced to Overview, Agents, Transactions and a new Demo screen (D-28).

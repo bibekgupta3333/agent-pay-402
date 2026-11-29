@@ -92,7 +92,7 @@ stateful pods.
 ### 3.1 `agentpay-platform`
 
 ```text
-deploy/helm/agentpay-platform/
+infra/helm/agentpay-platform/
 ├── Chart.yaml              # name agentpay-platform; version = appVersion = git tag (D-45); depends on nats
 ├── Chart.lock              # pins nats; charts/ is vendored by `helm dependency build` (gitignored)
 ├── values.yaml             # minimal defaults (§3.3)
@@ -124,7 +124,7 @@ pods and never restarts Postgres or NATS.
 ### 3.2 `agentpay`
 
 ```text
-deploy/helm/agentpay/
+infra/helm/agentpay/
 ├── Chart.yaml              # name agentpay; version = appVersion = git tag (D-45); no dependencies
 ├── values.yaml             # minimal defaults (§3.3)
 ├── values-kind.yaml        # local images, pullPolicy Never, mockfacilitator on, FACILITATOR=mock, DEMO_MODE=true
@@ -270,12 +270,12 @@ Applications pin `targetRevision` to an exact chart version.
 ```bash
 # images (multi-arch so arm64 Graviton nodes and amd64 laptops both work, D-46)
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -t ghcr.io/bibekgupta3333/agentpay-agentpayd:0.1.0 --push -f cmd/agentpayd/Dockerfile .
+  -t ghcr.io/bibekgupta3333/agentpay-agentpayd:0.1.0 --push --build-arg CMD=agentpayd -f apps/backend/Dockerfile apps/backend
 
 # charts (CI on tag; GITHUB_TOKEN with packages: write)
-helm dependency build deploy/helm/agentpay-platform
+helm dependency build infra/helm/agentpay-platform
 for c in agentpay-platform agentpay; do
-  helm package deploy/helm/$c --version 0.1.0 --app-version 0.1.0 -d dist/
+  helm package infra/helm/$c --version 0.1.0 --app-version 0.1.0 -d dist/
   helm push dist/$c-0.1.0.tgz oci://ghcr.io/bibekgupta3333/charts
 done
 ```
@@ -304,7 +304,7 @@ flowchart LR
     T["git tag v0.2.0"] --> CI["CI: lint, test, helm lint,<br/>kubeconform charts + gitops (D-37)"]
     CI --> IMG["buildx amd64+arm64<br/>push 4 images to GHCR"]
     IMG --> CH["helm package + push<br/>agentpay-platform, agentpay<br/>oci://ghcr.io/.../charts"]
-    CH --> PR["CI opens PR:<br/>targetRevision 0.1.0 → 0.2.0<br/>in deploy/gitops/eks/apps/"]
+    CH --> PR["CI opens PR:<br/>targetRevision 0.1.0 → 0.2.0<br/>in infra/gitops/eks/apps/"]
     PR --> M["review + merge<br/>(= the deploy)"]
     M --> ROOT["Argo CD root app<br/>sees new commit"]
     ROOT --> W0["wave 0: agentpay-platform<br/>sync → Healthy"]
@@ -316,7 +316,7 @@ flowchart LR
 ```
 
 The bump PR changes `agentpay`'s `targetRevision` on every tag. It changes `agentpay-platform`'s only when
-`deploy/helm/agentpay-platform/` changed since the previous tag, so a routine release leaves the stateful wave
+`infra/helm/agentpay-platform/` changed since the previous tag, so a routine release leaves the stateful wave
 untouched (and §3.1 makes even a version-only bump a no-op for its pods). If the PR is opened with the default
 `GITHUB_TOKEN`, GitHub does not trigger `pull_request` workflows on it; CI opens it with a GitHub App token (or
 the checks are re-run by hand) so `kubeconform` runs on the bump before merge.
@@ -324,7 +324,7 @@ the checks are re-run by hand) so `kubeconform` runs on the bump before merge.
 ### 5.2 Layout
 
 ```text
-deploy/gitops/
+infra/gitops/
 ├── argocd-values.yaml          # minimal Argo CD Helm values (§5.5), used by Terraform and by make kind-argocd
 ├── eks/
 │   ├── root.yaml               # root Application; applied once by Terraform, not synced by itself
@@ -341,7 +341,7 @@ deploy/gitops/
 ### 5.3 Root Application (app-of-apps)
 
 ```yaml
-# deploy/gitops/eks/root.yaml
+# infra/gitops/eks/root.yaml
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -353,7 +353,7 @@ spec:
   source:
     repoURL: https://github.com/bibekgupta3333/agentpay.git
     targetRevision: main
-    path: deploy/gitops/eks/apps
+    path: infra/gitops/eks/apps
   destination: { server: https://kubernetes.default.svc, namespace: argocd }
   syncPolicy:
     automated: { prune: true, selfHeal: true }
@@ -368,7 +368,7 @@ runs before Postgres is ready.
 ### 5.4 Child Applications (multi-source)
 
 ```yaml
-# deploy/gitops/eks/apps/agentpay.yaml
+# infra/gitops/eks/apps/agentpay.yaml
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -386,7 +386,7 @@ spec:
       helm:
         releaseName: agentpay
         valueFiles:
-          - $values/deploy/helm/agentpay/values-eks.yaml
+          - $values/infra/helm/agentpay/values-eks.yaml
     - repoURL: https://github.com/bibekgupta3333/agentpay.git
       targetRevision: main
       ref: values                                  # exposes this repo as $values; renders nothing itself
@@ -397,8 +397,8 @@ spec:
     retry: { limit: 3, backoff: { duration: 10s, factor: 2, maxDuration: 2m } }
 ```
 
-`deploy/gitops/eks/apps/agentpay-platform.yaml` is the same with `name: agentpay-platform`, `sync-wave: "0"`,
-`chart: agentpay-platform`, `releaseName: agentpay-platform`, `$values/deploy/helm/agentpay-platform/values-eks.yaml`,
+`infra/gitops/eks/apps/agentpay-platform.yaml` is the same with `name: agentpay-platform`, `sync-wave: "0"`,
+`chart: agentpay-platform`, `releaseName: agentpay-platform`, `$values/infra/helm/agentpay-platform/values-eks.yaml`,
 and `PruneLast=true` added to `syncOptions`. Its PVC-producing objects carry
 `argocd.argoproj.io/sync-options: Prune=false` (D-50), so a mistaken prune can never delete Postgres or NATS
 data; the PVCs created from StatefulSet `volumeClaimTemplates` are not tracked by Argo CD at all and are only
@@ -411,7 +411,7 @@ silently ignoring it.
 ### 5.5 Minimal Argo CD values
 
 ```yaml
-# deploy/gitops/argocd-values.yaml   (chart argo-cd, version pinned in Terraform)
+# infra/gitops/argocd-values.yaml   (chart argo-cd, version pinned in Terraform)
 dex:           { enabled: false }               # no SSO (D-07); local admin only
 notifications: { enabled: false }
 applicationSet: { replicas: 0 }                 # the chart has no on/off switch; 0 replicas = no pod (D-07)
@@ -471,7 +471,7 @@ ECR pull permissions.
 ## 6. EKS via Terraform (D-46)
 
 ```text
-deploy/terraform/
+infra/terraform/
 ├── bootstrap/          # applied once, never destroyed by eks-down (D-46); its own small state
 │   └── main.tf         # S3 state bucket (private, BPA, versioned, SSE-KMS, restricted policy), aws_budgets_budget,
 │                       #   aws_ssm_parameter names (placeholder value, lifecycle ignore_changes = [value])
@@ -498,7 +498,7 @@ bucket policy limited to the operator's IAM principal, because state contains th
 Terraform ≥ 1.11 locks with an S3 lock object, so no DynamoDB table:
 
 ```hcl
-# deploy/terraform/eks/backend.tf
+# infra/terraform/eks/backend.tf
 terraform {
   backend "s3" {
     bucket       = "agentpay-tfstate-<account-id>"
@@ -655,8 +655,8 @@ flowchart LR
 ```
 
 ```bash
-terraform -chdir=deploy/terraform/bootstrap init && terraform -chdir=deploy/terraform/bootstrap apply   # once per account
-make eks-up             # terraform -chdir=deploy/terraform/eks init/apply; aws eks update-kubeconfig --name agentpay
+terraform -chdir=infra/terraform/bootstrap init && terraform -chdir=infra/terraform/bootstrap apply   # once per account
+make eks-up             # terraform -chdir=infra/terraform/eks init/apply; aws eks update-kubeconfig --name agentpay
 make argocd-password    # prints the initial admin password
 make argocd-ui          # port-forward https://localhost:8443; watch root → platform → agentpay go Synced/Healthy
 kubectl -n agentpay port-forward svc/agentpay-web 3000:3000      # dashboard
@@ -672,9 +672,9 @@ minutes). Rotate the admin password once (`argocd account update-password`), the
 |------|-----|
 | **Release** | Tag `vX.Y.Z` → CI builds and pushes → CI opens the bump PR → review and merge. Argo CD syncs within `timeout.reconciliation` (3 min) or immediately with `argocd app sync root`. |
 | **Rollback** | `git revert` the bump commit and merge. Argo CD syncs the previous chart version; migrations are additive, so older pods run on the newer schema (§4). The Argo CD UI "Rollback" button is unavailable while auto-sync is on, by design. |
-| **Values change** | PR to `deploy/helm/<chart>/values-eks.yaml`; merge = deploy. |
+| **Values change** | PR to `infra/helm/<chart>/values-eks.yaml`; merge = deploy. |
 | **Drift** | A `kubectl edit`/`scale` on a managed object is reverted by self-heal within seconds. Manual changes go through git. |
-| **Pause syncing** (debugging) | Disabling auto-sync on a child app is itself drift: the root app self-heals it back. Commit the change to `deploy/gitops/eks/apps/*.yaml`, or pause the root first: `argocd app set root --sync-policy none`, then the child. Re-enable afterwards. |
+| **Pause syncing** (debugging) | Disabling auto-sync on a child app is itself drift: the root app self-heals it back. Commit the change to `infra/gitops/eks/apps/*.yaml`, or pause the root first: `argocd app set root --sync-policy none`, then the child. Re-enable afterwards. |
 | **Inspect / force sync** | `make argocd-ui`, then `argocd login localhost:8443 --insecure --username admin`, `argocd app get agentpay`, `argocd app diff agentpay`, `argocd app sync agentpay`. |
 | **Failed migrate** | The PreSync Job fails, the sync stops before any pod is replaced, the old pods keep serving. Fix forward with a new tag. `kubectl -n agentpay logs job/agentpay-migrate`. |
 | **Testnet payment check** (WBS 6.5.2) | **Local only (D-51):** EKS stays on the mock facilitator. Run `FACILITATOR=public make up` + `make testnet-smoke` on the laptop and record the tx hash. |
@@ -693,7 +693,7 @@ kubectl -n argocd wait --for=delete application --all --timeout=10m
 kubectl -n agentpay delete pvc --all --wait               # claims left behind (StatefulSet claims, Prune=false); reclaim Delete removes the EBS volumes
 kubectl wait --for=delete pv --all --timeout=5m           # volumes really gone
 aws elbv2 describe-load-balancers --query "LoadBalancers[?contains(LoadBalancerName,'agentpay')]"   # expect [] (only if ingress was on)
-terraform -chdir=deploy/terraform/eks destroy             # Argo CD, secret, add-ons, node group, cluster, VPC
+terraform -chdir=infra/terraform/eks destroy             # Argo CD, secret, add-ons, node group, cluster, VPC
 aws ec2 describe-volumes --filters Name=tag:kubernetes.io/cluster/agentpay,Values=owned   # expect []
 ```
 
@@ -735,13 +735,13 @@ alarm emails you long before that.
 Same GitOps layout, no AWS. `make kind-argocd`:
 
 1. `make kind-up` (cluster) and `make k8s-secrets` (Secret from `.env`, D-48).
-2. `helm upgrade --install argocd argo/argo-cd --version $(ARGOCD_CHART_VERSION) -n argocd --create-namespace -f deploy/gitops/argocd-values.yaml --wait`
+2. `helm upgrade --install argocd argo/argo-cd --version $(ARGOCD_CHART_VERSION) -n argocd --create-namespace -f infra/gitops/argocd-values.yaml --wait`
    (the same values and version as Terraform).
-3. `kubectl apply -f deploy/gitops/kind/root.yaml` with `targetRevision` set to `$(BRANCH)` (default: the current
+3. `kubectl apply -f infra/gitops/kind/root.yaml` with `targetRevision` set to `$(BRANCH)` (default: the current
    branch, which must be pushed: Argo CD clones from GitHub, not from your working tree).
 
-`deploy/gitops/kind/apps/` mirrors `eks/apps/`: same multi-source Applications, same pinned GHCR chart versions,
-same waves, but `$values/deploy/helm/<chart>/values-kind.yaml`, with `image.pullPolicy: IfNotPresent` set in the
+`infra/gitops/kind/apps/` mirrors `eks/apps/`: same multi-source Applications, same pinned GHCR chart versions,
+same waves, but `$values/infra/helm/<chart>/values-kind.yaml`, with `image.pullPolicy: IfNotPresent` set in the
 kind Application's `helm.valuesObject` so the published multi-arch images are pulled from GHCR. What it proves:
 waves order correctly, the PreSync migrate runs against a ready Postgres, self-heal reverts a `kubectl scale`, a
 revert rolls back, and deleting `root` cleans up. For an unreleased chart, the Helm inner loop (`make deploy-kind`)
@@ -769,7 +769,7 @@ kubectl -n agentpay create secret generic agentpay-secrets --from-env-file=.env.
 ```
 
 The charts read the Secret through `envFrom`/`secretKeyRef` and never render secret values; `values*.yaml` and
-`deploy/gitops/` contain no secrets. `POSTGRES_PASSWORD` is the in-cluster Postgres superuser password (the same
+`infra/gitops/` contain no secrets. `POSTGRES_PASSWORD` is the in-cluster Postgres superuser password (the same
 one embedded in `DATABASE_URL`).
 
 **Migrations.** `templates/migrate/job.yaml` in the app chart runs `agentpayd migrate` with
@@ -819,15 +819,15 @@ tracing are post-1.0 (D-34).
 |--------|------|
 | `make kind-up` | `kind create cluster --name agentpay`, build images, `kind load docker-image` |
 | `make kind-down` | `kind delete cluster --name agentpay` |
-| `make kind-argocd` | GitOps rehearsal on kind: Argo CD with `deploy/gitops/argocd-values.yaml` + `deploy/gitops/kind/root.yaml` at `$(BRANCH)` (§7) |
+| `make kind-argocd` | GitOps rehearsal on kind: Argo CD with `infra/gitops/argocd-values.yaml` + `infra/gitops/kind/root.yaml` at `$(BRANCH)` (§7) |
 | `make argocd-ui` | `kubectl -n argocd port-forward svc/argocd-server 8443:443` (works on kind and EKS) |
 | `make argocd-password` | `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' \| base64 -d` |
 | `make helm-lint` | `helm dependency build` + `helm lint` for both charts with each values file |
-| `make helm-template` | `helm template` × {platform, app} × {default, kind, eks} + `deploy/gitops/**` piped to `kubeconform -strict` (Argo CD CRD schemas included) (D-35, D-37) |
+| `make helm-template` | `helm template` × {platform, app} × {default, kind, eks} + `infra/gitops/**` piped to `kubeconform -strict` (Argo CD CRD schemas included) (D-35, D-37) |
 | `make chart-push` | `helm package --version $(VERSION)` + `helm push oci://ghcr.io/bibekgupta3333/charts` for both charts (CI on tag) |
 | `make k8s-secrets` | Create/update `agentpay-secrets` from `.env` (kind only, §8) |
 | `make deploy-kind` | `helm upgrade --install` platform then app from the local chart dirs with `values-kind.yaml`, then the smoke Jobs (§8) |
 | `make deploy-eks` | **Not a Helm install.** Prints the steps (merge the bump PR) and, with `SYNC=1`, runs `argocd app sync root` through `make argocd-ui`'s port-forward to skip the 3-minute poll |
-| `make eks-up` | `terraform apply` in `deploy/terraform/eks` + `aws eks update-kubeconfig` (Argo CD and the root app included); `bootstrap` is applied once by hand |
+| `make eks-up` | `terraform apply` in `infra/terraform/eks` + `aws eks update-kubeconfig` (Argo CD and the root app included); `bootstrap` is applied once by hand |
 | `make db-dump` | Optional, before teardown: `pg_dump` from the Postgres pod copied to the laptop (D-50) |
 | `make eks-down` | Delete the root app with cascade, wait until PVCs/volumes and any ALB are gone, `terraform destroy` on `eks` only, check for leftovers (§6.3, WBS 6.5.5) |

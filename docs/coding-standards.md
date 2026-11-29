@@ -80,7 +80,7 @@ func Next(s State, e Event) (State, error) { /* transition table lookup */ }
 | Interface | role nouns: `Signer`, `Facilitator`, `Repository`, `Clock` |
 | Errors | `ErrInsufficientBudget`, `ErrIllegalTransition` |
 
-## 3. Python (`agent/`)
+## 3. Python (`apps/agent/`)
 
 - Python 3.12, type hints everywhere, `ruff` + `pytest`. Deps: `httpx` (+ optional `anthropic`). No agent frameworks.
 - **Classes** for clients and agents (`AgentPayClient`, `ResearchAgent`, `BudgetPlanner`); **pure functions** for
@@ -88,9 +88,9 @@ func Next(s State, e Event) (State, error) { /* transition table lookup */ }
 - `@dataclass(frozen=True)` for value objects (`Service`, `Purchase`). Money as `int` atomic units; format only at
   display.
 
-## 4. TypeScript (`web/`)
+## 4. TypeScript (`apps/web/`)
 
-- Next.js App Router, strict TypeScript, ESLint. **No UI kit**: own components in `web/components/` (`Table`, `Chip`,
+- Next.js App Router, strict TypeScript, ESLint. **No UI kit**: own components in `apps/web/components/` (`Table`, `Chip`,
   `KpiTile`, `BarChart` as SVG), CSS modules.
 - Components are functions (React's model); data access lives in small classes or modules (`AdminApiClient`) so pages
   stay thin. Money arrives as atomic-unit strings and is formatted with `BigInt` (never `Number` arithmetic on money).
@@ -100,7 +100,7 @@ func Next(s State, e Event) (State, error) { /* transition table lookup */ }
 - Helm templates stay boring: one Deployment/Service per file, shared labels and probes in `_helpers.tpl`, no logic
   beyond `if .Values.x.enabled`. Every value is documented in `values.yaml` and typed in `values.schema.json`.
 - Every container sets `resources.requests` and `limits`, probes and `securityContext.runAsNonRoot: true`.
-- Terraform: one root module in `deploy/terraform/eks`, pinned provider versions, no hand-made resources in the
+- Terraform: one root module in `infra/terraform/eks`, pinned provider versions, no hand-made resources in the
   console.
 
 ## 6. Commits and reviews
