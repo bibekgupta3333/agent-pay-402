@@ -38,6 +38,32 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   (`git rebase --onto origin/main <last catalog commit>`).
 - **`make all ... | tail` hides failures** in a `&&` chain (the pipeline's status is `tail`'s); check `make all`'s
   own exit code before committing.
+## 2026-11-29 — Facilitator client and the public facilitator
+
+- **Live `GET https://x402.org/facilitator/supported`, 2026-11-29 22:22 UTC, HTTP 200, no API key** (trimmed below;
+  the test fixture `internal/facilitator/testdata/supported_x402org.json` keeps one Solana kind and drops the rest):
+  ```json
+  {"kinds":[{"x402Version":2,"scheme":"exact","network":"eip155:84532"},
+    {"x402Version":2,"scheme":"upto","network":"eip155:84532","extra":{"facilitatorAddress":"0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf"}},
+    {"x402Version":2,"scheme":"batch-settlement","network":"eip155:84532"},
+    {"x402Version":1,"scheme":"exact","network":"base-sepolia"}, "...solana/algorand/aptos/stellar/hedera/xrpl testnets..."],
+   "extensions":["builder-code","eip2612GasSponsoring","erc20ApprovalGasSponsoring"],
+   "signers":{"eip155:*":["0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf"], "...":[]}}
+  ```
+  v2 `exact` on `eip155:84532` is listed, so `https://x402.org/facilitator` is the `FACILITATOR=public` default.
+  New since 2026-11-28: `upto` and `batch-settlement` kinds on Base Sepolia (we only use `exact`, D-03).
+- **"Was the request sent?" is decided by `httptrace.GotConn`.** Before a connection exists nothing reached the
+  facilitator, so a dial failure on `/settle` is plain `ErrUnavailable`. From `GotConn` on, any error is
+  `ErrOutcomeUnknown` (D-17). This is conservative: a reused keep-alive connection that fails before writing (Go
+  retries those itself) also reads as unknown, which only costs a reconciler lookup.
+- **`/settle` 4xx with a parseable `success:false` is a definite rejection; 5xx and 429 are not.** A proxy can answer
+  5xx for a facilitator that already broadcast. An unparseable 4xx (e.g. a 404 page from a wrong base URL) is
+  unknown too: we cannot read the facilitator's answer, so we cannot claim it said no.
+- **httptest gotcha:** a handler that blocks on `r.Context().Done()` without reading the request body never sees the
+  client disconnect (the server only watches the connection once the body is consumed), and `srv.Close` then hangs.
+  The test `hang` handler drains the body first.
+- **Redirects are not followed.** A redirected POST would be resent elsewhere (or turned into a GET); a facilitator
+  answer is never a redirect, so 3xx is `ErrBadResponse` (on `/settle`, unknown).
 
 ## 2026-11-29 — EIP-712 / signer
 

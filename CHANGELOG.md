@@ -49,6 +49,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   response is reported as outcome unknown and counted under Pending (D-17). The report shows per-item status, total
   spent and remaining budget in int units (D-08); the API key comes from `AGENTPAY_API_KEY` and is never printed.
   `TransportFailure` is now `retryable` in the client.
+- `internal/facilitator` (D-04, D-17): the `Facilitator` interface (`Verify`, `Settle`, `Supported`) and `HTTPClient`
+  with per-call deadlines (verify 10 s, settle 20 s, supported 5 s), a 64 KiB response cap, no redirects and strict
+  JSON (new `x402.DecodeJSON` / `x402.ParseSettlement`). Rejections, `success:false` and `settlement_pending` are
+  values; `ErrUnavailable` (+ `ErrTimeout`) means nothing happened, and any `/settle` error after a connection existed
+  matches `ErrOutcomeUnknown`, never a failure. Logs carry only a signature prefix. `FACILITATOR_URL` config with
+  defaults `http://mockfacilitator:9002` (mock) and the live-validated `https://x402.org/facilitator` (public, https
+  only).
 - Python `agentpay` client (`apps/agent`, D-29): `AgentPayClient` for services, budget and purchases with frozen
   value objects and int atomic-unit money parsed strictly (D-08), a generated `Idempotency-Key` that is returned on
   results and errors for safe retries (D-15), problem+json codes mapped to typed exceptions (D-33), and a redacted
