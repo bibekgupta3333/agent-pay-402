@@ -146,6 +146,12 @@ class AgentPayClient:
             raise TransportFailure(
                 f"{method} {path}: {type(err).__name__}", idempotency_key=idempotency_key
             ) from err
+        except httpx.RequestError as err:
+            # DecodingError, TooManyRedirects: the server answered but the reply is unusable. A purchase may
+            # still have happened, so the key travels with the error like every other failure (D-15).
+            raise ProtocolError(
+                f"{method} {path}: {type(err).__name__}", idempotency_key=idempotency_key
+            ) from err
         if not response.is_success:
             raise error_from_response(response, idempotency_key=idempotency_key)
         return response

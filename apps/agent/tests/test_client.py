@@ -284,6 +284,26 @@ def test_purchase_rejects_invalid_key_before_sending(api: FakeApi, client: Agent
     assert api.requests == []
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        lambda req: httpx.DecodingError("bad gzip", request=req),
+        lambda req: httpx.TooManyRedirects("loop", request=req),
+    ],
+)
+def test_unusable_reply_is_a_protocol_error_carrying_the_key(
+    api: FakeApi, client: AgentPayClient, error: Callable[[httpx.Request], httpx.RequestError]
+) -> None:
+    def fail(req: httpx.Request) -> httpx.Response:
+        raise error(req)
+
+    api.handler = fail
+    with pytest.raises(ProtocolError) as caught:
+        client.purchase(SERVICE["id"])
+
+    assert caught.value.idempotency_key == api.requests[0].headers["Idempotency-Key"]
+
+
 # --- contract violations -----------------------------------------------------------------------------------
 
 
