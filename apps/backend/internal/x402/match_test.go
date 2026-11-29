@@ -1,7 +1,9 @@
 package x402
 
 import (
+	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +40,14 @@ func TestMatch(t *testing.T) {
 		{"accepted amount lower", func(p *PaymentPayload) { p.Accepted.Amount = 9999 }, now, ErrAmountMismatch},
 		{"value lower", func(p *PaymentPayload) { p.Payload.Authorization.Value = 9999 }, now, ErrAmountMismatch},
 		{"value higher", func(p *PaymentPayload) { p.Payload.Authorization.Value = 10001 }, now, ErrAmountMismatch},
+		{"accepted extra has an extra key", func(p *PaymentPayload) {
+			p.Accepted.Extra.Unknown = map[string]json.RawMessage{"feePayer": json.RawMessage(`"0x01"`)}
+		}, now, ErrExtraMismatch},
+		{"accepted extra.paymentFlow", func(p *PaymentPayload) { p.Accepted.Extra.PaymentFlow = "upfront" }, now, ErrExtraMismatch},
+		{"accepted maxTimeoutSeconds", func(p *PaymentPayload) { p.Accepted.MaxTimeoutSeconds = 3600 }, now, ErrTimeoutMismatch},
+		{"window at maxTimeout + skew", func(p *PaymentPayload) { p.Payload.Authorization.ValidBefore = 1740672100 + 65 }, now, nil},
+		{"window past maxTimeout + skew", func(p *PaymentPayload) { p.Payload.Authorization.ValidBefore = 1740672100 + 66 }, now, ErrWindowTooLong},
+		{"window of a day", func(p *PaymentPayload) { p.Payload.Authorization.ValidBefore = 1740672100 + 86400 }, now, ErrWindowTooLong},
 		{"before validAfter", func(*PaymentPayload) {}, time.Unix(1740672088, 0), ErrNotYetValid},
 		{"less than MinValidity left", func(*PaymentPayload) {}, time.Unix(1740672154-5, 0), ErrExpired},
 		{"at validBefore", func(*PaymentPayload) {}, time.Unix(1740672154, 0), ErrExpired},
@@ -55,6 +65,17 @@ func TestMatch(t *testing.T) {
 				t.Fatalf("Match err = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestMatchHugeMaxTimeout: the window cap cannot overflow on an absurd maxTimeoutSeconds.
+func TestMatchHugeMaxTimeout(t *testing.T) {
+	req := fixtureRequirements()
+	req.MaxTimeoutSeconds = math.MaxInt64
+	p := fixturePayload()
+	p.Accepted.MaxTimeoutSeconds = math.MaxInt64
+	if err := Match(req, p, time.Unix(1740672100, 0)); err != nil {
+		t.Fatalf("Match: %v", err)
 	}
 }
 
