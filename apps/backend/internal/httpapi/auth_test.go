@@ -80,6 +80,9 @@ func wantProblem(t *testing.T, rec *httptest.ResponseRecorder, status int, code 
 	if p := decodeProblem(t, rec); p["code"] != string(code) {
 		t.Fatalf("code %v, want %s", p["code"], code)
 	}
+	if got := rec.Header().Get("WWW-Authenticate"); (status == http.StatusUnauthorized) != (got == "Bearer") {
+		t.Fatalf("status %d with WWW-Authenticate %q", status, got)
+	}
 }
 
 func TestAgentAuthRejects(t *testing.T) {

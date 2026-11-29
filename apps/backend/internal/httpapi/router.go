@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -76,7 +78,14 @@ func NewRouter(deps Deps) *Router {
 	mw = append(mw, RequestLogger(deps.Log, deps.Clock), Recovery(deps.Log), Problems(deps.Log))
 	r.Use(mw...)
 	r.NoRoute(func(c *gin.Context) { Abort(c, NewError(CodeNotFound, "no such route")) })
-	r.NoMethod(func(c *gin.Context) { Abort(c, NewError(CodeMethodNotAllowed, "method not allowed on this route")) })
+	r.NoMethod(func(c *gin.Context) {
+		// RFC 9110 §15.5.6: a 405 lists the methods the path does accept. Routes are read
+		// per request because handlers mount after NewRouter returns.
+		if allow := AllowedMethods(r.Routes(), c.Request.URL.Path); allow != "" {
+			c.Header("Allow", allow)
+		}
+		Abort(c, NewError(CodeMethodNotAllowed, "method not allowed on this route"))
+	})
 
 	// Unauthenticated: probes and Prometheus (api-design.md §5).
 	r.GET("/livez", h.Livez)
@@ -125,4 +134,42 @@ func (h *HealthHandler) Readyz(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+// AllowedMethods returns the sorted, comma-separated methods whose route template
+// matches path, for the Allow header. Pure.
+func AllowedMethods(routes gin.RoutesInfo, path string) string {
+	var methods []string
+	for _, rt := range routes {
+		if routeMatches(rt.Path, path) && !slices.Contains(methods, rt.Method) {
+			methods = append(methods, rt.Method)
+		}
+	}
+	slices.Sort(methods)
+	return strings.Join(methods, ", ")
+}
+
+// routeMatches reports whether a Gin route template (":param" one segment, "*rest" the
+// remainder) matches a request path. Pure.
+func routeMatches(template, path string) bool {
+	ts := strings.Split(strings.Trim(template, "/"), "/")
+	ps := strings.Split(strings.Trim(path, "/"), "/")
+	for i, seg := range ts {
+		if strings.HasPrefix(seg, "*") {
+			return true
+		}
+		if i >= len(ps) {
+			return false
+		}
+		if strings.HasPrefix(seg, ":") {
+			if ps[i] == "" {
+				return false
+			}
+			continue
+		}
+		if seg != ps[i] {
+			return false
+		}
+	}
+	return len(ts) == len(ps)
 }

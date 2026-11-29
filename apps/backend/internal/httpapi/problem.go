@@ -234,6 +234,9 @@ func WriteProblem(c *gin.Context, e *Error) {
 		body = fmt.Appendf(nil, `{"type":%q,"status":500,"code":"internal"}`, ProblemTypeBase+"internal")
 		p.Status = http.StatusInternalServerError
 	}
+	if p.Code == CodeUnauthenticated {
+		c.Header("WWW-Authenticate", "Bearer") // RFC 9110 §11.6.1: a 401 names the scheme
+	}
 	c.Data(p.Status, ProblemContentType, body)
 	c.Abort()
 }

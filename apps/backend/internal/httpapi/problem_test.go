@@ -183,6 +183,38 @@ func TestNoRouteAndNoMethodAreProblems(t *testing.T) {
 	if p := decodeProblem(t, rec); rec.Code != 405 || p["code"] != "method_not_allowed" {
 		t.Fatalf("no method: %d %v", rec.Code, p)
 	}
+	if got := rec.Header().Get("Allow"); got != "GET" {
+		t.Fatalf("Allow = %q, want GET", got)
+	}
+	r.Engine.POST("/items/:id", func(*gin.Context) {})
+	r.Engine.PUT("/items/:id", func(*gin.Context) {})
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/items/42", nil))
+	if got := rec.Header().Get("Allow"); rec.Code != 405 || got != "POST, PUT" {
+		t.Fatalf("templated route: %d Allow = %q, want POST, PUT", rec.Code, got)
+	}
+}
+
+func TestAllowedMethods(t *testing.T) {
+	routes := gin.RoutesInfo{
+		{Method: "GET", Path: "/v1/purchases"},
+		{Method: "POST", Path: "/v1/purchases"},
+		{Method: "GET", Path: "/v1/purchases/:id"},
+		{Method: "GET", Path: "/files/*rest"},
+	}
+	for path, want := range map[string]string{
+		"/v1/purchases":        "GET, POST",
+		"/v1/purchases/abc":    "GET",
+		"/v1/purchases/a/b":    "",
+		"/v1":                  "",
+		"/files/a/b/c":         "GET",
+		"/v1/purchases/":       "GET, POST",
+		"/nothing/here/at/all": "",
+	} {
+		if got := httpapi.AllowedMethods(routes, path); got != want {
+			t.Errorf("AllowedMethods(%q) = %q, want %q", path, got, want)
+		}
+	}
 }
 
 func TestErrorWrapsCause(t *testing.T) {
