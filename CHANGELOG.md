@@ -7,6 +7,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- `internal/evm` and `internal/signer` (D-16, D-19, D-21): EIP-712 domain and EIP-3009 `TransferWithAuthorization`
+  digest hand-rolled on go-ethereum `crypto` (golden vector: live Base Sepolia `DOMAIN_SEPARATOR` and the x402 spec
+  signature recovering to its payer), signature recovery (v 27/28, low-s), a cached RPC `DomainReader`, pure
+  `BuildAuthorization` and `NewNonce`; a `Signer` interface with `EncryptedSigner` (per-agent keys sealed with
+  AES-256-GCM, agent ID as AAD, redacted in every fmt/slog path), an in-memory `KeyStore`, and the Base Sepolia USDC
+  signing allowlist. New dependency: `github.com/ethereum/go-ethereum` v1.17.10 (crypto/ABI/RPC only, D-29).
 - Python `agentpay` client (`apps/agent`, D-29): `AgentPayClient` for services, budget and purchases with frozen
   value objects and int atomic-unit money parsed strictly (D-08), a generated `Idempotency-Key` that is returned on
   results and errors for safe retries (D-15), problem+json codes mapped to typed exceptions (D-33), and a redacted

@@ -52,6 +52,11 @@ func (s *EncryptedSigner) Address(ctx context.Context, agentID string) (common.A
 
 // SignAuthorization signs the EIP-3009 authorization in req with the agent's key and returns r‖s‖v (v ∈ {27,28}).
 func (s *EncryptedSigner) SignAuthorization(ctx context.Context, agentID string, req Request) ([]byte, error) {
+	// D-21: refuse foreign networks, tokens and domains before the key is even loaded.
+	if err := CheckAllowlist(req); err != nil {
+		s.log.WarnContext(ctx, "signing refused", "agent_id", agentID, "err", err)
+		return nil, err
+	}
 	ek, err := s.keys.Get(ctx, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("load key: %w", err)

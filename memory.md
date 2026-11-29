@@ -2,6 +2,24 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — EIP-712 / signer
+
+- **The x402 doc truncates the spec signature** (`0x2d6a7588...148b571c`). The full value is in
+  `x402-foundation/x402` `specs/transports-v2/http.md`; it is now in `internal/evm/testdata/x402_exact_evm_vector.json`
+  with the live `DOMAIN_SEPARATOR` and a digest computed once with go-ethereum `apitypes.TypedDataAndHash`
+  (`0xf2569928…22e6`). Our hand-rolled hash matches all three, so `apitypes` is not imported at all.
+- **`crypto.Sign` returns v ∈ {0,1}; x402 wants 27/28.** `evm.SignDigest` adds 27; `RecoverSigner` only accepts 27/28
+  and rejects high-s (the facilitator's `non_canonical_signature`). Domain name is `"USDC"` on Base Sepolia, not
+  `"USD Coin"`; a test proves the mainnet name changes the digest and the allowlist refuses it.
+- **The signer takes the full request, not an opaque digest.** A `SignAuthorization(ctx, agent, hash)` signature
+  could not enforce the D-21 allowlist (network/asset/domain are not recoverable from a hash), so `signer.Request`
+  carries network, asset, domain and authorization and the signer hashes it itself. It also refuses an
+  authorization whose `from` is not the agent's wallet.
+- **Zeroing the private key scalar is not possible portably:** `ecdsa.PrivateKey.D` is deprecated in Go 1.26
+  (staticcheck SA1019) and crypto/ecdsa keeps its own internal copy. We clear the byte buffers we own (decrypted
+  plaintext, `FromECDSA` output) and drop the key after one signature.
+- `go get go-ethereum` bumped some indirect deps of golangci-lint (prometheus client etc.) through MVS; harmless.
+
 ## 2026-11-29 — Python client: idempotency keys on errors, bool-is-int
 
 - **Every exception the client raises carries `idempotency_key`.** `purchase()` generates the key when the caller
