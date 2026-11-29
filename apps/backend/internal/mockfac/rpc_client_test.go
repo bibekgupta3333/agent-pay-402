@@ -17,7 +17,7 @@ import (
 // TestRPCWithGethClient: go-ethereum's rpc.Client (what the reconciler is wired with) reads
 // authorizationState from the fake chain view unchanged (D-04).
 func TestRPCWithGethClient(t *testing.T) {
-	r, fac := newTestRouter(t)
+	r, fac, _ := newTestRouter(t)
 	srv := httptest.NewServer(r)
 	defer srv.Close()
 	client, err := rpc.DialHTTP(srv.URL + "/rpc")

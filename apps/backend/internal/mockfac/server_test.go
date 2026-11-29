@@ -13,7 +13,7 @@ import (
 )
 
 func TestServerServesAndShutsDown(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	ready := httpapi.NewReadiness()
 	addrc := make(chan string, 1)
 	srv := &mockfac.Server{

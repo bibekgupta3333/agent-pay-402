@@ -13,7 +13,7 @@ import (
 )
 
 func TestVerifyHappyPathRealSignature(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	key := testKey(t)
 	var got mockfac.VerifyResponse
 	if code := do(t, r, http.MethodPost, "/verify", signedRequest(t, key, 1, nil), &got); code != http.StatusOK {
@@ -110,7 +110,7 @@ func TestVerifyRejects(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r, _ := newTestRouter(t)
+			r, _, _ := newTestRouter(t)
 			var got mockfac.VerifyResponse
 			if code := do(t, r, http.MethodPost, "/verify", tc.req(), &got); code != http.StatusOK {
 				t.Fatalf("status %d", code)
@@ -123,7 +123,7 @@ func TestVerifyRejects(t *testing.T) {
 }
 
 func TestVerifyMalformedBodyIs400(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	for _, body := range [][]byte{[]byte("{"), []byte(`{"paymentPayload":{"payload":{"authorization":{"value":"1.5"}}}}`)} {
 		var got mockfac.VerifyResponse
 		if code := do(t, r, http.MethodPost, "/verify", body, &got); code != http.StatusBadRequest {
@@ -136,7 +136,7 @@ func TestVerifyMalformedBodyIs400(t *testing.T) {
 }
 
 func TestSupportedShape(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	var got map[string]any
 	if code := do(t, r, http.MethodGet, "/supported", nil, &got); code != http.StatusOK {
 		t.Fatalf("status %d", code)
@@ -159,7 +159,7 @@ func TestSupportedShape(t *testing.T) {
 }
 
 func TestHealthEndpoints(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	for _, p := range []string{"/livez", "/readyz"} {
 		if code := do(t, r, http.MethodGet, p, nil, nil); code != http.StatusOK {
 			t.Fatalf("%s: status %d", p, code)

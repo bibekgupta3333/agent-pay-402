@@ -15,7 +15,7 @@ import (
 // TestMockSettleRejectsReusedNonce: the second settle of one authorization fails like the USDC contract
 // (D-16), and /verify then reports the nonce as used.
 func TestMockSettleRejectsReusedNonce(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	key := testKey(t)
 	payer := crypto.PubkeyToAddress(key.PublicKey)
 	req := signedRequest(t, key, 7, nil)
@@ -57,7 +57,7 @@ func TestMockSettleRejectsReusedNonce(t *testing.T) {
 // TestSettleConcurrentOnlyOneWins: the check and the record are one critical section, so concurrent
 // settles of one authorization produce exactly one success.
 func TestSettleConcurrentOnlyOneWins(t *testing.T) {
-	_, fac := newTestRouter(t)
+	_, fac, _ := newTestRouter(t)
 	req := signedRequest(t, testKey(t), 9, nil)
 	const n = 50
 	var wg sync.WaitGroup
@@ -82,7 +82,7 @@ func TestSettleConcurrentOnlyOneWins(t *testing.T) {
 
 // TestSettleReverifies: an invalid authorization is never recorded, so it cannot burn the nonce.
 func TestSettleReverifies(t *testing.T) {
-	r, fac := newTestRouter(t)
+	r, fac, _ := newTestRouter(t)
 	key := testKey(t)
 	req := signedRequest(t, key, 10, func(a *x402.Authorization) { a.Value = testAmount - 1 })
 	var got x402.SettlementResponse
@@ -98,7 +98,7 @@ func TestSettleReverifies(t *testing.T) {
 }
 
 func TestSettleMalformedBodyIs400(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	var got x402.SettlementResponse
 	if code := do(t, r, http.MethodPost, "/settle", []byte("not json"), &got); code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400", code)

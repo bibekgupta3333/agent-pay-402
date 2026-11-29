@@ -102,8 +102,8 @@ func sign(t *testing.T, key *ecdsa.PrivateKey, a x402.Authorization) string {
 	return "0x" + hex.EncodeToString(sig)
 }
 
-// newTestRouter returns the mock's router on a fake clock at testNow.
-func newTestRouter(t *testing.T, opts ...func(*mockfac.Deps)) (*gin.Engine, *mockfac.Facilitator) {
+// newTestRouter returns the mock's router, its facilitator and the fake clock it runs on (starting at testNow).
+func newTestRouter(t *testing.T, opts ...func(*mockfac.Deps)) (*gin.Engine, *mockfac.Facilitator, *clock.Fake) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	clk := clock.NewFake(testNow)
@@ -114,7 +114,7 @@ func newTestRouter(t *testing.T, opts ...func(*mockfac.Deps)) (*gin.Engine, *moc
 	for _, o := range opts {
 		o(&deps)
 	}
-	return mockfac.NewRouter(deps), fac
+	return mockfac.NewRouter(deps), fac, clk
 }
 
 // do sends method path with body (marshalled to JSON unless it is already []byte) and decodes into out.

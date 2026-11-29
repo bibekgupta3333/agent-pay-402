@@ -52,7 +52,7 @@ func TestSelectorMatchesChain(t *testing.T) {
 
 // TestRPCAuthorizationStateBeforeAndAfterSettle: the fake chain view reads the settlement record.
 func TestRPCAuthorizationStateBeforeAndAfterSettle(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	key := testKey(t)
 	payer := crypto.PubkeyToAddress(key.PublicKey)
 	req := signedRequest(t, key, 3, nil)
@@ -102,7 +102,7 @@ func TestRPCRejects(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r, _ := newTestRouter(t)
+			r, _, _ := newTestRouter(t)
 			got := rpcCall(t, r, tc.body)
 			if got.Error == nil || got.Error.Code != tc.code || got.Result != "" {
 				t.Fatalf("reply = %+v, want error %d", got, tc.code)
@@ -112,7 +112,7 @@ func TestRPCRejects(t *testing.T) {
 }
 
 func TestRPCChainID(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	got := rpcCall(t, r, map[string]any{"jsonrpc": "2.0", "id": "a", "method": "eth_chainId"})
 	if got.Error != nil || got.Result != "0x14a34" || string(got.ID) != `"a"` {
 		t.Fatalf("eth_chainId = %+v", got)

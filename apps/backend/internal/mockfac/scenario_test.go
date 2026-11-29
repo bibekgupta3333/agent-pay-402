@@ -27,7 +27,7 @@ func TestScenarioEndpointValidates(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r, fac := newTestRouter(t, withScenarios)
+			r, fac, _ := newTestRouter(t, withScenarios)
 			if code := do(t, r, http.MethodPost, "/_scenario", tc.body, nil); code != tc.want {
 				t.Fatalf("status %d, want %d", code, tc.want)
 			}
@@ -39,7 +39,7 @@ func TestScenarioEndpointValidates(t *testing.T) {
 }
 
 func TestScenarioEndpointRecordsCount(t *testing.T) {
-	r, fac := newTestRouter(t, withScenarios)
+	r, fac, _ := newTestRouter(t, withScenarios)
 	var got mockfac.ScenarioRequest
 	if code := do(t, r, http.MethodPost, "/_scenario", []byte(`{"name":"ok","count":2}`), &got); code != http.StatusOK {
 		t.Fatalf("status %d", code)
@@ -51,7 +51,7 @@ func TestScenarioEndpointRecordsCount(t *testing.T) {
 
 // TestScenarioEndpointOffByDefault: without MOCKFAC_SCENARIOS the route does not exist.
 func TestScenarioEndpointOffByDefault(t *testing.T) {
-	r, _ := newTestRouter(t)
+	r, _, _ := newTestRouter(t)
 	if code := do(t, r, http.MethodPost, "/_scenario", []byte(`{"name":"ok"}`), nil); code != http.StatusNotFound {
 		t.Fatalf("status %d, want 404", code)
 	}
