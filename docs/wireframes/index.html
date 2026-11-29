@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentPay Wireframes</title>
+<style>
+:root {
+  --bg: #f4f4f4; --panel: #ffffff; --ink: #1d1d1d; --muted: #6b6b6b; --line: #cfcfcf; --fill: #e6e6e6;
+  --hatch: #bdbdbd; --focus: #000;
+  --ok-bg: #dcefdc; --ok-ink: #1f5d1f; --pend-bg: #f5e9c8; --pend-ink: #6b4e00;
+  --deny-bg: #e2e2e2; --deny-ink: #3a3a3a; --unk-bg: #e7def3; --unk-ink: #4b2f78;
+  --fail-bg: #f6d9d6; --fail-ink: #8a1f14;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161616; --panel: #202020; --ink: #e8e8e8; --muted: #9a9a9a; --line: #3a3a3a; --fill: #2c2c2c;
+    --hatch: #555; --focus: #fff;
+    --ok-bg: #1f3a1f; --ok-ink: #a6dca6; --pend-bg: #3d3216; --pend-ink: #f0d58a;
+    --deny-bg: #333; --deny-ink: #cfcfcf; --unk-bg: #33264a; --unk-ink: #cdb6f0;
+    --fail-bg: #4a1f1b; --fail-ink: #f3aea6;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161616; --panel: #202020; --ink: #e8e8e8; --muted: #9a9a9a; --line: #3a3a3a; --fill: #2c2c2c;
+  --hatch: #555; --focus: #fff;
+  --ok-bg: #1f3a1f; --ok-ink: #a6dca6; --pend-bg: #3d3216; --pend-ink: #f0d58a;
+  --deny-bg: #333; --deny-ink: #cfcfcf; --unk-bg: #33264a; --unk-ink: #cdb6f0;
+  --fail-bg: #4a1f1b; --fail-ink: #f3aea6;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.mono, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+a { color: inherit; }
+button, input, select { font: inherit; color: inherit; }
+.top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line);
+  background: var(--panel); flex-wrap: wrap; }
+.brand { font-weight: 700; }
+.badge { border: 1px dashed var(--ink); border-radius: 999px; padding: 2px 10px; font-size: 12px; }
+.spacer { flex: 1; }
+.note { font-size: 12px; color: var(--muted); }
+.layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); min-height: calc(100vh - 48px); }
+nav { border-right: 1px solid var(--line); background: var(--panel); padding: 12px 8px; }
+nav button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px;
+  border-radius: 6px; cursor: pointer; }
+nav button[aria-current="page"] { background: var(--fill); font-weight: 600; }
+main { padding: 16px; min-width: 0; }
+section.screen { display: none; }
+section.screen.on { display: block; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+.head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 14px; min-width: 0; }
+.grid { display: grid; gap: 14px; }
+.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.g21 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.g2 > .box, .g4 > .box { margin-bottom: 0; }
+.kpi .v { font-size: 24px; font-weight: 700; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sub { display: block; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tbl { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+tr.link { cursor: pointer; }
+tr.link:hover td { background: var(--fill); }
+tfoot td { font-weight: 600; border-bottom: 0; }
+.chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  letter-spacing: .03em; white-space: nowrap; }
+.settled { background: var(--ok-bg); color: var(--ok-ink); }
+.pending { background: var(--pend-bg); color: var(--pend-ink); }
+.denied { background: var(--deny-bg); color: var(--deny-ink); }
+.unknown { background: var(--unk-bg); color: var(--unk-ink); }
+.failed { background: var(--fail-bg); color: var(--fail-ink); }
+.btn { border: 1px solid var(--ink); background: var(--panel); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.btn.primary { background: var(--ink); color: var(--panel); }
+.btn:focus-visible, nav button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.bar { height: 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--fill); overflow: hidden; min-width: 90px; }
+.bar i { display: block; height: 100%; background: var(--ink); }
+.bar i.hot { background: repeating-linear-gradient(45deg, var(--ink) 0 4px, var(--hatch) 4px 8px); }
+.chart { height: 160px; display: flex; align-items: flex-end; gap: 8px; border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line); padding: 8px 8px 0; }
+.chart div { flex: 1; background: var(--fill); border: 1px dashed var(--muted); border-bottom: 0; }
+.days { display: flex; gap: 8px; padding: 4px 8px 0 9px; font-size: 11px; color: var(--muted); }
+.days span { flex: 1; text-align: center; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.timeline { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
+.timeline li { position: relative; padding: 0 0 10px 6px; }
+.timeline li::before { content: ""; position: absolute; left: -21px; top: 5px; width: 10px; height: 10px;
+  border-radius: 50%; background: var(--panel); border: 2px solid var(--ink); }
+.timeline li.cur::before { background: var(--ink); }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.filters select, .filters input, .field input, .field select { border: 1px solid var(--line); background: var(--panel);
+  border-radius: 6px; padding: 6px 8px; max-width: 100%; }
+.field { display: grid; gap: 4px; margin-bottom: 10px; }
+.field label { font-size: 12px; color: var(--muted); }
+.check { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.decision { padding: 10px; border: 1px solid var(--line); border-radius: 6px; margin-top: 10px; }
+.sample { font-size: 11px; color: var(--muted); border: 1px dashed var(--muted); padding: 1px 6px; border-radius: 4px; }
+.crumb { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; color: var(--muted); }
+@media (max-width: 860px) {
+  .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .g2 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 6px 16px; gap: 4px; }
+  nav button { width: auto; white-space: nowrap; }
+  main { padding: 16px; }
+  .g4 { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="brand">AgentPay</span>
+  <span class="badge">Sandbox · Base Sepolia</span>
+  <span class="spacer"></span>
+  <span class="note">Low-fi wireframe · all figures are <b>sample data</b></span>
+</header>
+<div class="layout">
+<nav aria-label="Screens">
+  <button data-go="overview">Overview</button>
+  <button data-go="agents">Agents</button>
+  <button data-go="marketplace">Marketplace</button>
+  <button data-go="transactions">Transactions</button>
+  <button data-go="recon">Reconciliation</button>
+  <button data-go="webhooks">Webhooks</button>
+  <button data-go="sim">Agent simulator</button>
+</nav>
+<main>
+
+<!-- 1. OVERVIEW -->
+<section class="screen" id="overview" data-nav="overview">
+  <div class="head"><h1>Overview</h1><span class="sample">sample data</span><span class="spacer"></span>
+    <select class="btn" aria-label="Range"><option>Last 7 days</option><option>Last 24 hours</option></select></div>
+  <div class="grid g4">
+    <div class="box kpi"><h2>Total volume</h2><div class="v num" style="text-align:left">$412.37</div><span class="sub">412.370000 USDC</span></div>
+    <div class="box kpi"><h2>Transactions</h2><div class="v">1,284</div><span class="sub">97.2% success</span></div>
+    <div class="box kpi"><h2>Active agents</h2><div class="v">6</div><span class="sub">of 8 registered</span></div>
+    <div class="box kpi"><h2>Blocked payments</h2><div class="v">23</div><span class="sub"><a href="#" data-go="transactions">denied by policy →</a></span></div>
+  </div>
+  <div class="box" style="margin-top:14px"><h2>Payment volume · last 7 days (chart placeholder)</h2>
+    <div class="chart"><div style="height:30%"></div><div style="height:45%"></div><div style="height:40%"></div><div style="height:55%"></div><div style="height:90%"></div><div style="height:50%"></div><div style="height:62%"></div></div>
+    <div class="days"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+  </div>
+  <div class="box"><div class="head" style="margin:0 0 8px"><h2 style="margin:0">Recent transactions</h2><span class="spacer"></span><a href="#" data-go="transactions">View all</a></div>
+    <div class="tbl"><table><thead><tr><th>Time</th><th>Agent</th><th>Service</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody id="recent"></tbody></table></div>
+  </div>
+</section>
+
+<!-- 2. AGENTS -->
+<section class="screen" id="agents" data-nav="agents">
+  <div class="head"><h1>Agents</h1><span class="sample">sample data</span><span class="spacer"></span>
+    <input class="btn" placeholder="Search name" aria-label="Search agents" style="width:140px">
+    <button class="btn primary" onclick="alert('POST /v1/admin/agents {name} → wallet, $0 budget, default policy. API key shown once.')">+ Register agent</button></div>
+  <div class="box tbl"><table><thead><tr><th>Name</th><th>Status</th><th>Budget used / limit</th><th class="num">Used</th><th>Last activity</th></tr></thead>
+    <tbody id="agentRows"></tbody></table></div>
+</section>
+
+<!-- 3. AGENT DETAIL -->
+<section class="screen" id="agent" data-nav="agents">
+  <div class="head"><button class="crumb" data-go="agents">Agents</button><span>/</span><h1>research-agent-01</h1>
+    <span class="chip settled">ACTIVE</span><span class="sample">sample data</span><span class="spacer"></span>
+    <button class="btn" onclick="alert('POST /v1/admin/agents/{id}/fund {amount} with a required Idempotency-Key (one per modal open). Confirm first.')">Top up budget</button>
+    <button class="btn" onclick="alert('PATCH /v1/admin/agents/{id} {status: "paused"}. New purchases are DENIED (agent_paused).')">Pause agent</button></div>
+  <div class="grid g2">
+    <div class="box"><h2>Identity</h2><dl>
+      <dt>Agent ID</dt><dd class="mono">agt_01HZX4…K2</dd>
+      <dt>Wallet</dt><dd class="mono">0x3f2a…9c1d</dd>
+      <dt>Network</dt><dd>base-sepolia</dd>
+      <dt>Created</dt><dd>2026-11-20 09:14</dd></dl></div>
+    <div class="box"><h2>Budget</h2>
+      <div class="tbl"><table><thead><tr><th class="num">Limit</th><th class="num">Spent</th><th class="num">Reserved</th><th class="num">Available</th></tr></thead>
+      <tbody><tr><td class="num">$1.00<span class="sub">1.000000</span></td><td class="num">$0.67<span class="sub">0.670000</span></td>
+      <td class="num">$0.05<span class="sub">0.050000</span></td><td class="num">$0.28<span class="sub">0.280000</span></td></tr></tbody></table></div>
+      <div class="bar" style="margin-top:8px"><i style="width:72%"></i></div><span class="sub">spent + reserved = 72% of limit</span></div>
+  </div>
+  <div class="box" style="margin-top:14px"><div class="head" style="margin:0 0 8px"><h2 style="margin:0">Spending policy</h2><span class="spacer"></span><button class="btn">Edit policy</button></div>
+    <dl><dt>Per-tx max</dt><dd class="num" style="text-align:left">$0.50</dd><dt>Daily limit</dt><dd>$1.00</dd>
+      <dt>Approval threshold</dt><dd>$0.25 (above needs human approval)</dd>
+      <dt>Merchant allowlist</dt><dd>Market data, Company fundamentals, News search, AI sentiment</dd></dl></div>
+  <div class="box"><h2>Recent payments</h2><div class="tbl"><table><thead><tr><th>Time</th><th>Service</th><th class="num">Amount</th><th>Status</th></tr></thead>
+    <tbody id="agentPays"></tbody></table></div></div>
+</section>
+
+<!-- 4. MARKETPLACE -->
+<section class="screen" id="marketplace" data-nav="marketplace">
+  <div class="head"><h1>Marketplace</h1><span class="sample">sample data</span></div>
+  <div class="grid g2 g21">
+    <div class="box tbl"><table><thead><tr><th>Name</th><th>Endpoint</th><th class="num">Price / call</th><th>Network</th><th>Merchant payTo</th></tr></thead>
+      <tbody id="svcRows"></tbody></table></div>
+    <form class="box" onsubmit="event.preventDefault();alert('POST /v1/admin/services')"><h2>Register service</h2>
+      <div class="field"><label for="sn">Name</label><input id="sn" placeholder="Weather API"></div>
+      <div class="field"><label for="se">Method + upstream URL</label><input id="se" placeholder="GET https://…/weather"></div>
+      <div class="field"><label for="sp">Price per call (USD)</label><input id="sp" inputmode="decimal" placeholder="0.03"></div>
+      <div class="field"><label for="sw">Network</label><select id="sw"><option>base-sepolia</option></select></div>
+      <div class="field"><label for="st">Merchant (payTo comes from it)</label><select id="st"><option>Demo Data Co · 0x9a1b…77e0</option></select></div>
+      <button class="btn primary">Register service</button></form>
+  </div>
+</section>
+
+<!-- 5. TRANSACTIONS -->
+<section class="screen" id="transactions" data-nav="transactions">
+  <div class="head"><h1>Transactions</h1><span class="sample">sample data</span></div>
+  <div class="box filters">
+    <select id="fStatus" aria-label="Status"><option value="">Status: all</option><option>SETTLED</option><option>SUBMITTED</option><option>DENIED</option><option>UNKNOWN</option><option>FAILED</option></select>
+    <select aria-label="Agent"><option>Agent: all</option></select><select aria-label="Service"><option>Service: all</option></select>
+    <input type="date" aria-label="From" value="2026-11-21"><input type="date" aria-label="To" value="2026-11-28"></div>
+  <div class="box tbl"><table><thead><tr><th>Created</th><th>Payment ID</th><th>Agent</th><th>Service</th><th class="num">Amount</th><th>Status</th></tr></thead>
+    <tbody id="txRows"></tbody></table></div>
+</section>
+
+<!-- 5b. PAYMENT DETAIL -->
+<section class="screen" id="payment" data-nav="transactions">
+  <div class="head"><button class="crumb" data-go="transactions">Transactions</button><span>/</span><h1 class="mono">pay_01HZY…A1</h1>
+    <span class="chip settled">SETTLED</span><span class="num">$0.05 <span class="sub">0.050000 USDC</span></span><span class="sample">sample data</span></div>
+  <div class="grid g2">
+    <div class="box"><h2>State machine timeline</h2><ol class="timeline">
+      <li>CREATED <span class="sub">14:02:11.020</span></li><li>APPROVED <span class="sub">14:02:11.034 · policy ok</span></li>
+      <li>RESERVED <span class="sub">14:02:11.041 · hold $0.05</span></li><li>SIGNED <span class="sub">14:02:11.210 · EIP-3009 authorization</span></li>
+      <li>SUBMITTED <span class="sub">14:02:11.480 · facilitator</span></li><li class="cur"><b>SETTLED</b> <span class="sub">14:02:13.902 · block 1928374</span></li></ol>
+      <p class="note">Unknown path: SUBMITTED → UNKNOWN → reconciled → SETTLED or FAILED. Denied path stops at DENIED. A payment awaiting approval shows Approve / Deny (POST /v1/admin/payments/{id}/approve · /deny).</p></div>
+    <div class="box"><h2>x402 details</h2><dl>
+      <dt>Version</dt><dd>x402 v2</dd><dt>Scheme</dt><dd>exact</dd><dt>Network</dt><dd>eip155:84532 (base-sepolia)</dd>
+      <dt>Amount</dt><dd class="mono">50000 units = 0.050000 USDC</dd><dt>payTo</dt><dd class="mono">0x9a1b…77e0</dd>
+      <dt>Nonce</dt><dd class="mono">0x5be1…02af</dd>
+      <dt>Tx hash</dt><dd class="mono"><a href="https://sepolia.basescan.org/tx/0x0" target="_blank" rel="noopener">0x8c4d…e1f0 ↗</a></dd>
+      <dt>Idempotency key</dt><dd class="mono">agt01-mkt-20261128-0007</dd></dl></div>
+  </div>
+  <div class="box" style="margin-top:14px"><h2>Ledger entries (double-entry)</h2><div class="tbl"><table>
+    <thead><tr><th>Entry</th><th>Kind</th><th>Account</th><th class="num">Amount (USDC, signed)</th></tr></thead>
+    <tbody><tr><td>812</td><td>reserve</td><td class="mono">agent:research-agent-01:available</td><td class="num">-0.050000</td></tr>
+      <tr><td>812</td><td>reserve</td><td class="mono">agent:research-agent-01:reserved</td><td class="num">+0.050000</td></tr>
+      <tr><td>813</td><td>settle</td><td class="mono">agent:research-agent-01:reserved</td><td class="num">-0.050000</td></tr>
+      <tr><td>813</td><td>settle</td><td class="mono">agent:research-agent-01:spent</td><td class="num">+0.050000</td></tr></tbody>
+    <tfoot><tr><td></td><td></td><td>Sum of each entry (balanced)</td><td class="num">0.000000</td></tr></tfoot></table></div></div>
+</section>
+
+<!-- 6. RECONCILIATION -->
+<section class="screen" id="recon" data-nav="recon">
+  <div class="head"><h1>Reconciliation</h1><span class="sample">sample data</span><span class="spacer"></span>
+    <span class="note">Worker running · next sweep 00:42</span><button class="btn">Run sweep now</button></div>
+  <div class="box"><h2>UNKNOWN queue (3)</h2><div class="tbl"><table>
+    <thead><tr><th>Payment</th><th>Agent</th><th class="num">Amount</th><th>Submitted</th><th>Last checked</th><th>authorizationState</th><th>Outcome</th></tr></thead>
+    <tbody><tr><td class="mono"><a href="#" data-go="payment">pay_…3C</a></td><td>analyst-7</td><td class="num">$0.15</td><td>13:57:02</td><td>13:59:30</td><td>used (true)</td><td><span class="chip settled">→ SETTLED</span></td></tr>
+      <tr><td class="mono"><a href="#" data-go="payment">pay_…2B</a></td><td>news-bot</td><td class="num">$0.02</td><td>13:50:44</td><td>13:59:30</td><td>unused (false)</td><td><button class="btn" onclick="alert('POST /v1/admin/reconciliation/{payment_id}/recheck: query the chain now; the reconciler applies D-18 (inconclusive ⇒ unchanged).')">Recheck</button></td></tr>
+      <tr><td class="mono"><a href="#" data-go="payment">pay_…0A</a></td><td>analyst-7</td><td class="num">$0.10</td><td>13:41:09</td><td>13:59:31</td><td>rpc error (retry 3)</td><td><button class="btn" onclick="alert('POST /v1/admin/reconciliation/{payment_id}/recheck')">Recheck</button></td></tr></tbody></table></div>
+    <p class="note">No manual resolve: only the reconciler resolves UNKNOWN (D-17/D-18). Recheck applies the same rules: used → SETTLED · unused and authorization expired → FAILED · inconclusive → unchanged.</p></div>
+  <div class="box"><h2>Mismatches (1)</h2><div class="tbl"><table>
+    <thead><tr><th>Detected</th><th>Payment</th><th>Ledger says</th><th>Chain says</th><th class="num">Delta (USDC)</th><th></th></tr></thead>
+    <tbody><tr><td>11-27 22:10</td><td class="mono">pay_…7D</td><td><span class="chip settled">SETTLED</span></td><td>not found</td><td class="num">0.100000</td><td><button class="btn">Investigate</button></td></tr></tbody></table></div></div>
+</section>
+
+<!-- 7. WEBHOOKS -->
+<section class="screen" id="webhooks" data-nav="webhooks">
+  <div class="head"><h1>Webhooks</h1><span class="sample">sample data</span><span class="spacer"></span><button class="btn primary">+ Add endpoint</button></div>
+  <div class="box"><h2>Endpoints</h2><div class="tbl"><table>
+    <thead><tr><th>URL</th><th>Events</th><th>Status</th><th>Secret</th></tr></thead>
+    <tbody><tr><td class="mono">https://localhost:9000/hooks/agentpay</td><td>payment.*</td><td><span class="chip settled">ENABLED</span></td><td class="mono">whsec_… <button class="btn">Rotate</button></td></tr>
+      <tr><td class="mono">https://example.test/ops</td><td>payment.unknown</td><td><span class="chip denied">DISABLED</span></td><td class="mono">whsec_… <button class="btn">Rotate</button></td></tr></tbody></table></div></div>
+  <div class="box"><h2>Delivery attempts (outbox)</h2><div class="tbl"><table>
+    <thead><tr><th>Time</th><th>Event</th><th>Payment</th><th>Endpoint</th><th>Status</th><th class="num">Attempts</th><th>Next retry</th><th></th></tr></thead>
+    <tbody><tr><td>14:02:14</td><td>payment.settled</td><td class="mono">pay_…A1</td><td>localhost:9000</td><td><span class="chip settled">DELIVERED</span></td><td class="num">1</td><td>–</td><td></td></tr>
+      <tr><td>13:57:05</td><td>payment.unknown</td><td class="mono">pay_…3C</td><td>example.test</td><td><span class="chip pending">RETRYING</span></td><td class="num">3 / 8</td><td>14:05:00</td><td></td></tr>
+      <tr><td>13:20:11</td><td>payment.failed</td><td class="mono">pay_…5E</td><td>localhost:9000</td><td><span class="chip failed">DEAD</span></td><td class="num">8 / 8</td><td>–</td>
+        <td><button class="btn" onclick="alert('POST /v1/admin/webhooks/deliveries/{id}/replay: same event ID, attempts reset.')">Replay</button></td></tr></tbody></table></div></div>
+</section>
+
+<!-- 8. SIMULATOR -->
+<section class="screen" id="sim" data-nav="sim">
+  <div class="head"><h1>Agent simulator · Financial Research Agent</h1><span class="sample">sample data</span></div>
+  <div class="grid g2">
+    <div class="box"><div class="field"><label for="budget">Task budget (USD)</label><input id="budget" value="1.00" inputmode="decimal"></div>
+      <h2>Paid APIs to call</h2><div id="apis"></div>
+      <div class="head" style="margin:12px 0 0"><button class="btn primary">Simulate (dry run)</button></div><p class="note">Real runs: the Python demo agent calls <code>POST /v1/purchases</code>; payments then show in Transactions.</p></div>
+    <div class="box"><h2>Summary</h2><div class="tbl"><table><tbody>
+      <tr><td>Budget</td><td class="num" id="sBudget"></td></tr>
+      <tr><td>Requested spend</td><td class="num" id="sReq"></td></tr>
+      <tr><td>Remaining budget</td><td class="num" id="sRem"></td></tr></tbody></table></div>
+      <div class="decision" id="decision"></div>
+      <p class="note">Sample policy: per-tx max $0.50. Client math uses integer USDC units; the real decision comes from POST /v1/admin/simulate (dry run: no rows written, no money moves).</p></div>
+  </div>
+</section>
+
+</main>
+</div>
+<script>
+// Sample data only. Amounts are integer USDC atomic units (6 decimals); never floats.
+const fmtUsd = u => { const s = u < 0 ? "-" : ""; u = Math.abs(u); const c = (u - (u % 10000)) / 10000;
+  return s + "$" + (c - (c % 100)) / 100 + "." + String(c % 100).padStart(2, "0"); };
+const fmtUsdc = u => { const s = u < 0 ? "-" : ""; u = Math.abs(u); return s + (u - (u % 1e6)) / 1e6 + "." + String(u % 1e6).padStart(6, "0"); };
+const money = u => fmtUsd(u) + '<span class="sub">' + fmtUsdc(u) + " USDC</span>";
+const CHIP = { SETTLED: "settled", SUBMITTED: "pending", DENIED: "denied", UNKNOWN: "unknown", FAILED: "failed" };
+const chip = s => '<span class="chip ' + CHIP[s] + '">' + s + "</span>";
+const PAYS = [
+  ["11-28 14:02:11", "pay_…A1", "research-agent-01", "Market data API", 50000, "SETTLED", ""],
+  ["11-28 14:01:58", "pay_…9F", "research-agent-01", "Premium report", 800000, "DENIED", "per-tx max exceeded"],
+  ["11-28 13:59:40", "pay_…7B", "news-bot", "News search", 20000, "SUBMITTED", ""],
+  ["11-28 13:57:02", "pay_…3C", "analyst-7", "AI sentiment", 150000, "UNKNOWN", ""],
+  ["11-28 13:55:19", "pay_…5E", "analyst-7", "Company fundamentals", 100000, "FAILED", "facilitator rejected"]];
+const statusCell = p => chip(p[5]) + (p[6] ? '<span class="sub">' + p[6] + "</span>" : "");
+const SERVICES = [["Market data", "GET /paid/market-data", 50000, "0x9a1b…77e0"], ["Company fundamentals", "GET /paid/fundamentals", 100000, "0x9a1b…77e0"],
+  ["News search", "GET /paid/news", 20000, "0x41cc…0b3a"], ["AI sentiment", "POST /paid/sentiment", 150000, "0x41cc…0b3a"], ["Premium report", "GET /paid/report", 800000, "0x7d02…e991"]];
+const AGENTS = [["research-agent-01", "ACTIVE", 720000, 1000000, "2 min ago"], ["news-bot", "ACTIVE", 1400000, 10000000, "5 min ago"],
+  ["analyst-7", "ACTIVE", 4750000, 5000000, "12 min ago"], ["scraper-legacy", "PAUSED", 2500000, 5000000, "3 days ago"]];
+const $ = id => document.getElementById(id);
+
+$("recent").innerHTML = PAYS.map(p => `<tr class="link" data-go="payment"><td>${p[0].slice(6)}</td><td>${p[2]}</td><td>${p[3]}</td><td class="num">${money(p[4])}</td><td>${statusCell(p)}</td></tr>`).join("");
+const txRender = () => { const f = $("fStatus").value;
+  $("txRows").innerHTML = PAYS.filter(p => !f || p[5] === f).map(p => `<tr class="link" data-go="payment"><td>${p[0]}</td><td class="mono">${p[1]}</td><td>${p[2]}</td><td>${p[3]}</td><td class="num">${money(p[4])}</td><td>${statusCell(p)}</td></tr>`).join("")
+    || '<tr><td colspan="6" class="note">No payments match these filters.</td></tr>'; };
+$("fStatus").onchange = txRender; txRender();
+$("agentPays").innerHTML = PAYS.slice(0, 2).map(p => `<tr class="link" data-go="payment"><td>${p[0].slice(6)}</td><td>${p[3]}</td><td class="num">${money(p[4])}</td><td>${statusCell(p)}</td></tr>`).join("");
+$("agentRows").innerHTML = AGENTS.map(a => { const pct = Math.round(a[2] * 100 / a[3]);
+  return `<tr class="link" data-go="agent"><td>${a[0]}</td><td><span class="chip ${a[1] === "ACTIVE" ? "settled" : "denied"}">${a[1]}</span></td>
+  <td><div class="bar"><i class="${pct >= 90 ? "hot" : ""}" style="width:${pct}%"></i></div></td><td class="num">${fmtUsd(a[2])} / ${fmtUsd(a[3])}</td><td>${a[4]}</td></tr>`; }).join("");
+$("svcRows").innerHTML = SERVICES.map(s => `<tr><td>${s[0]}</td><td class="mono">${s[1]}</td><td class="num">${money(s[2])}</td><td>base-sepolia</td><td class="mono">${s[3]}</td></tr>`).join("");
+
+// Simulator: parse "1.00" into integer units without floats.
+const toUnits = str => { const m = String(str).trim().match(/^(\d+)(?:\.(\d{0,6}))?$/); if (!m) return null;
+  return parseInt(m[1], 10) * 1e6 + parseInt((m[2] || "").padEnd(6, "0"), 10); };
+const PER_TX_MAX = 500000;
+$("apis").innerHTML = SERVICES.map((s, i) => `<label class="check"><span><input type="checkbox" data-i="${i}" checked> ${s[0]}</span><span class="num">${fmtUsd(s[2])}</span></label>`).join("");
+const sim = () => {
+  const b = toUnits($("budget").value), picked = [...document.querySelectorAll("#apis input:checked")].map(c => SERVICES[c.dataset.i]);
+  const req = picked.reduce((t, s) => t + s[2], 0), reasons = [];
+  if (b === null) reasons.push("budget must be a USD amount with up to 6 decimals");
+  else if (req > b) reasons.push(`requested ${fmtUsd(req)} exceeds task budget ${fmtUsd(b)}`);
+  picked.filter(s => s[2] > PER_TX_MAX).forEach(s => reasons.push(`${s[0]} ${fmtUsd(s[2])} exceeds per-tx max ${fmtUsd(PER_TX_MAX)}`));
+  $("sBudget").innerHTML = b === null ? "–" : money(b); $("sReq").innerHTML = money(req); $("sRem").innerHTML = b === null ? "–" : money(b - req);
+  $("decision").innerHTML = "<h2>Policy decision</h2>" + (reasons.length ? chip("DENIED") + "<ul>" + reasons.map(r => "<li>" + r + "</li>").join("") + "</ul>"
+    : '<span class="chip settled">APPROVED</span><p class="note">' + picked.length + " paid calls within budget and policy.</p>");
+};
+$("apis").onchange = sim; $("budget").oninput = sim; sim();
+
+// Navigation: any element with data-go switches screens.
+const go = id => { document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
+  const nav = $(id).dataset.nav; document.querySelectorAll("nav button").forEach(b => b.toggleAttribute("aria-current", b.dataset.go === nav));
+  document.querySelectorAll("nav button[aria-current]").forEach(b => b.setAttribute("aria-current", "page")); history.replaceState(null, "", "#" + id); window.scrollTo(0, 0); };
+document.addEventListener("click", e => { const t = e.target.closest("[data-go]"); if (!t || e.target.closest("button:not([data-go]),input")) return; e.preventDefault(); go(t.dataset.go); });
+go($(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+</script>
+</body>
+</html>

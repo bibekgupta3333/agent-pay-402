@@ -1,0 +1,72 @@
+# AgentPay
+
+**Payment infrastructure for autonomous AI agents.** An x402 V2 payment gateway and agent payment broker that lets AI
+agents discover, buy and consume paid APIs on their own, inside budgets and spending policies, with idempotent payment
+processing, a double-entry ledger and settlement reconciliation. Testnet only: USDC on Base Sepolia.
+
+> **Status: planning complete, implementation starting (M0).** Nothing below is built yet. Targets are test targets,
+> not achieved benchmarks.
+
+## Why
+
+APIs assume human customers: sign-ups, cards, subscriptions, API keys. Agents need to pay per request, within a
+budget, without a checkout page, without paying twice, and with an audit trail. x402 says *how* to pay over HTTP.
+AgentPay decides *whether* an agent may pay, makes sure it pays at most once, and keeps the books.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Python AI agent / MCP client"] -->|"POST /v1/purchases<br/>Idempotency-Key"| B["agentpayd<br/>buyer broker"]
+    B -->|"policy · reserve budget · sign EIP-3009"| B
+    B -->|"PAYMENT-SIGNATURE"| G["agentpayd<br/>seller gateway"]
+    G -->|"/verify · /settle"| F["Facilitator<br/>(public or mock)"]
+    F --> C[("Base Sepolia<br/>USDC")]
+    G --> M["Paid API<br/>(demo merchant)"]
+    B --> P[("PostgreSQL<br/>ledger · payments · outbox")]
+    D["Dashboard (Next.js)"] --> B
+```
+
+Example: a research agent with a $1.00 budget buys market data ($0.05), news ($0.02) and sentiment ($0.15) — spend
+$0.22, remaining $0.78 — and is denied the $0.80 premium report by policy. AgentPay handles authorization, budget
+enforcement, verification and accounting; the agent only does research.
+
+## The engineering problems it solves
+
+| Problem | Approach |
+|---------|----------|
+| Concurrent budget reservations | One conditional `UPDATE` + CHECK constraint; zero overspend under 1,000 concurrent requests (D-12) |
+| Duplicate payments | `Idempotency-Key` + one stored EIP-3009 nonce reused on every retry (D-15, D-16) |
+| Settlement succeeded, gateway crashed | Persist-before-acting state machine; `UNKNOWN` resolved on chain via `authorizationState` (D-13, D-14, D-18) |
+| Accounting | Append-only double-entry ledger; every entry sums to zero (D-09) |
+| Agent governance | Pure-function policy engine: per-tx max, daily limit, allowlists, approval threshold (D-22) |
+| Reliable events | Transactional outbox + signed, retried webhooks (D-25, D-26) |
+
+## Tech stack
+
+Go 1.26 (stdlib `net/http`, `pgx`, `go-ethereum` crypto) · Python 3.12 agent · Next.js + TypeScript dashboard (own
+components) · PostgreSQL 16 · x402 V2 · USDC on Base Sepolia · Docker Compose · GitHub Actions · OpenTelemetry +
+Grafana (M6) · optional Terraform on AWS ECS (M6).
+
+## Documentation
+
+| Doc | What's in it |
+|-----|--------------|
+| [docs/investigation.md](docs/investigation.md) | Problem analysis, scope cuts, risks, key insight |
+| [docs/design-decisions.md](docs/design-decisions.md) | **Binding** decisions (`D-xx`) and milestones |
+| [docs/architecture.md](docs/architecture.md) | Components, dependencies, deployment |
+| [docs/system-design.md](docs/system-design.md) | Flows, payment state machine, crash matrix, reconciliation |
+| [docs/api-design.md](docs/api-design.md) | REST API, gateway, webhooks, MCP tools |
+| [docs/data-model.md](docs/data-model.md) | PostgreSQL schema and key queries |
+| [docs/x402-protocol.md](docs/x402-protocol.md) | x402 V2 wire format and EIP-3009 notes |
+| [docs/coding-standards.md](docs/coding-standards.md) | 70 % OOP / 30 % functional, own-framework rule |
+| [docs/testing.md](docs/testing.md) | Test pyramid, fault injection, invariants |
+| [docs/wireframes.md](docs/wireframes.md) | Dashboard wireframes ([clickable](docs/wireframes/index.html)) |
+| [docs/implementation-roadmap.md](docs/implementation-roadmap.md) | Milestones, exit criteria, schedule |
+| [WBS.md](WBS.md) | Task-level checklist |
+
+## Project targets (to be tested, not yet achieved)
+
+1,000 concurrent agents · 100,000 simulated payments · zero duplicate settlements in retry testing · zero overspend
+under concurrency · recovery from gateway crashes and settlement timeouts · gateway overhead p95 < 50 ms (excluding
+upstream and chain).

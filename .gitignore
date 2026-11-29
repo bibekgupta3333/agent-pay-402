@@ -1,0 +1,25 @@
+# Go
+/bin/
+/out/
+*.test
+coverage.out
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+# Web
+node_modules/
+.next/
+# Env and secrets
+.env
+.env.*
+!.env.example
+*.key
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+# Claude local settings
+.claude/settings.local.json
