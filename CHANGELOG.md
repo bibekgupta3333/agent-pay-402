@@ -17,6 +17,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   `POST /rpc` is the fake chain view: `eth_call` of USDC `authorizationState` and `eth_chainId` from the same record
   (receipts and blocks come with the reconciler). `x402.CheckPayload`/`CheckRequirements` are exported for JSON
   bodies. Compose now runs `mockfacilitator` on host port 19002 with scenarios enabled.
+- Agents (D-20, D-21): migration `0003_agents.sql` (`agents`, `agent_api_keys` with the SHA-256 key hash, `wallets`
+  with AES-GCM ciphertext and nonce, `forbid_mutation()`); `internal/agent` creates an agent, its `apk_test_` key
+  and its encrypted wallet in one transaction and shows the key once (redacted in every fmt/JSON/slog path);
+  `POST/GET /v1/admin/agents`, `GET/PATCH /v1/admin/agents/{id}` (cursor pagination, status and name-prefix
+  filters, pause/resume with optional `If-Match`); `signer.PostgresKeyStore` on a pool or a transaction;
+  `internal/ids` (stdlib UUIDv7). `agentpayd` now authenticates agent keys from Postgres instead of rejecting
+  them all. Budgets and policies join the agent in M2/M3.
 - `internal/evm` and `internal/signer` (D-16, D-19, D-21): EIP-712 domain and EIP-3009 `TransferWithAuthorization`
   digest hand-rolled on go-ethereum `crypto` (golden vector: live Base Sepolia `DOMAIN_SEPARATOR` and the x402 spec
   signature recovering to its payer), signature recovery (v 27/28, low-s), a cached RPC `DomainReader`, pure

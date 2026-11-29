@@ -18,6 +18,26 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   fails loudly. geth clients may send calldata as `input` instead of `data`; both are read.
 - The mock has no balances and no simulation step, so `insufficient_funds` cannot happen in mock mode until a
   scenario scripts it.
+## 2026-11-29 — Agents, keys and wallets
+
+- **The agent ID must exist before the wallet key is sealed**: `signer.GenerateKey` uses the agent ID as GCM AAD,
+  so `Service.Create` makes the UUIDv7 in Go first, seals the key, then inserts agent, key hash and wallet in one
+  `WithTx`. `signer.PostgresKeyStore` takes a `Querier` (pool or `pgx.Tx`) so the wallet commits with its agent
+  without a second "PutTx" API.
+- **`EncryptedKey.Sealed` is nonce ‖ ciphertext ‖ tag, but `wallets` has separate `encrypted_key` and `key_nonce`
+  columns** (data model). The key store splits on write and concatenates on read; `key_version` other than 1 is
+  refused instead of being tried with the current master key.
+- **Key format follows api-design (`apk_test_` + unpadded base32), not `ap_test_` + base64url** that was floated
+  in the task brief; the doc is the source of truth. Only `sha256(whole key)` and a 13-char display prefix are
+  stored, matching what `AgentAuth` hashes.
+- **Name prefix filter uses `left(name, length($q)) = $q`**, not `LIKE $q || '%'`, so `%` and `_` in `?q=` are
+  literal without escaping. Duplicate names are `400 invalid_request` on field `name`: the code catalogue has no
+  generic conflict code and `409 version_conflict` means something else.
+- **A migration numbered after an unmerged one cannot pass `make all` alone**: the runner refuses version gaps, so
+  `0003_agents.sql` was developed on top of the catalog PR's commits and rebased onto main once `0002` merged
+  (`git rebase --onto origin/main <last catalog commit>`).
+- **`make all ... | tail` hides failures** in a `&&` chain (the pipeline's status is `tail`'s); check `make all`'s
+  own exit code before committing.
 
 ## 2026-11-29 — EIP-712 / signer
 

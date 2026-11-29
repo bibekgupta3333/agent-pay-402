@@ -36,7 +36,8 @@ Authorization: Bearer apk_test_5J3mQ9x2...    # agent key: shown once, stored as
 Authorization: Bearer <AGENTPAY_ADMIN_TOKEN>   # admin token from config, compared in constant time
 ```
 
-- Agent keys are `apk_test_` + 32 random bytes (base32). Lookup is by `sha256(key)`; there is no other secret.
+- Agent keys are `apk_test_` + 32 random bytes (unpadded RFC 4648 base32, 52 uppercase chars). Lookup is by
+  `sha256(key)`; there is no other secret.
 - Anything but the admin token on `/v1/admin/*`, an agent key included, ⇒ `401 unauthenticated`: admin auth never
   looks up agent keys, so a guessed token costs no database query and a database outage cannot turn it into a `500`.
   The admin token on agent routes ⇒ `403 forbidden` (the admin has no wallet; it acts on agents through admin routes).
@@ -293,10 +294,10 @@ transaction (D-31).
 
 | Method & path | Purpose | Notes |
 |---------------|---------|-------|
-| `POST /agents` | Create agent + wallet + budget(0) + default policy | `{name}` ⇒ `201 {agent, wallet_address, api_key}`. Key shown **once** |
-| `GET /agents` | List | `?status=&q=` (name prefix); rows include `budget` |
+| `POST /agents` | Create agent + wallet + budget(0) + default policy | `{name}` ⇒ `201 {agent, wallet_address, api_key}`, `Cache-Control: no-store`. Key shown **once**. Taken name ⇒ `400 invalid_request` (field `name`) |
+| `GET /agents` | List | `?status=&q=` (name prefix), paginated (§1.6); rows include `budget` |
 | `GET /agents/{id}` | Detail | Identity, wallet address, `budget`, `policy` |
-| `PATCH /agents/{id}` | Pause/resume, rename | `{status: "paused"}`; `If-Match: <version>` optional |
+| `PATCH /agents/{id}` | Pause/resume, rename | `{status: "paused"}`; `If-Match: <version>` optional (stale ⇒ `409 version_conflict`) |
 | `POST /agents/{id}/rotate-key` | New key, old one revoked | `201 {api_key}` |
 | `POST /agents/{id}/fund` † | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
 | `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` | Read / replace policy JSON (D-22) | Body below; `PUT` bumps `version` |
@@ -310,6 +311,9 @@ transaction (D-31).
 | `GET /stats/volume` | Daily settled volume | `?days=7` ⇒ `[{date, volume, tx_count}]`, UTC days, zero-filled |
 | `POST /demo/reset` † | Fresh demo agent + budget (D-51) | `DEMO_MODE` only (else `404`). §3.4 |
 | `POST /demo/scenarios/{name}` † | Run one demo scenario, return steps and checks (D-51) | `DEMO_MODE` only. §3.4 |
+
+Built so far (M1): the four agent routes without `budget`/`policy` (their tables arrive in M2/M3, and the create
+then also writes `budget(0)` and the default policy in the same transaction) and without rename on `PATCH`.
 
 ### 3.1 Policy body (`PUT /v1/admin/agents/{id}/policy`)
 
