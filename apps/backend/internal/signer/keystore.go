@@ -6,7 +6,7 @@ import (
 	"sync"
 )
 
-// KeyStore persists sealed keys. The Postgres implementation arrives with the wallets migration.
+// KeyStore persists sealed keys: PostgresKeyStore in production, MemoryKeyStore in unit tests.
 type KeyStore interface {
 	Get(ctx context.Context, agentID string) (EncryptedKey, error)
 	Put(ctx context.Context, agentID string, key EncryptedKey) error
