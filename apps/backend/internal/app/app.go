@@ -9,6 +9,8 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 )
 
@@ -20,25 +22,24 @@ const (
 	DefaultHeartbeat       = 30 * time.Second
 )
 
-// Clock is the time source (D-32). internal/clock.Clock satisfies it.
-type Clock interface {
-	Now() time.Time
-}
-
-// Migrator applies the embedded migrations. internal/store's runner satisfies it.
+// Migrator applies the embedded migrations and reports how many it applied.
+// *store.Migrator satisfies it.
 type Migrator interface {
-	Migrate(ctx context.Context) error
+	Migrate(ctx context.Context) (int, error)
 }
 
 // Deps are everything App needs. Config, Log, Clock, NewTicker and After are required.
 type Deps struct {
-	Config    Config
+	Config    config.Config // only the listen addresses are read here
 	Log       *slog.Logger
-	Clock     Clock
+	Clock     clock.Clock
 	NewTicker TickerFactory
 	// After waits for the D-49 drain delay; main passes time.After, tests a channel they control.
 	After    func(time.Duration) <-chan time.Time
 	Migrator Migrator // only used by ModeMigrate
+	// ReadinessCheck runs on each /readyz of the api and gateway servers; main passes
+	// the D-44 schema check (SchemaCheck). nil means readiness only tracks draining.
+	ReadinessCheck httpapi.ReadinessCheck
 
 	// Optional; zero means the default above.
 	DrainDelay      time.Duration
@@ -112,10 +113,11 @@ func (a *App) migrate(ctx context.Context) error {
 	if a.deps.Migrator == nil {
 		return errors.New("migrate: no migrator configured")
 	}
-	if err := a.deps.Migrator.Migrate(ctx); err != nil {
+	n, err := a.deps.Migrator.Migrate(ctx)
+	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	a.deps.Log.Info("migrations applied")
+	a.deps.Log.InfoContext(ctx, "migrations done", "applied", n)
 	return nil
 }
 
@@ -138,6 +140,7 @@ func (a *App) server(name, addr string) *Server {
 			Log:   log,
 			Clock: a.deps.Clock,
 			Ready: ready,
+			Check: a.deps.ReadinessCheck,
 		}),
 		ready:           ready,
 		log:             log,

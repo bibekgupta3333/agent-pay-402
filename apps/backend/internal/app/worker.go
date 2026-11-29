@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 )
 
 // Ticker is the part of *time.Ticker the worker uses, so tests can drive ticks.
@@ -19,7 +21,7 @@ type TickerFactory func(d time.Duration) Ticker
 // NATS consumers, reconciler and restart sweep plug in here in later milestones.
 type Worker struct {
 	log       *slog.Logger
-	clock     Clock
+	clock     clock.Clock
 	newTicker TickerFactory
 	interval  time.Duration
 }

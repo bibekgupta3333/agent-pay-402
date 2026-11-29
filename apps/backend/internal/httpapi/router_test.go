@@ -2,7 +2,9 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -71,6 +73,49 @@ func TestReadyz(t *testing.T) {
 	ready.Set(false) // D-49: shutdown flips readiness first
 	if rec := get(r, "/readyz", nil); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("draining: got %d, want 503", rec.Code)
+	}
+}
+
+func TestReadyzRunsCheck(t *testing.T) {
+	ready := httpapi.NewReadiness()
+	ready.Set(true)
+	var checkErr error
+	calls := 0
+	gin.SetMode(gin.TestMode)
+	r := httpapi.NewRouter(httpapi.Deps{
+		Log:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		Clock: fixedClock{},
+		Ready: ready,
+		Check: func(ctx context.Context) error {
+			calls++
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("check ctx has no deadline")
+			}
+			return checkErr
+		},
+	})
+
+	if rec := get(r, "/readyz", nil); rec.Code != http.StatusOK {
+		t.Fatalf("check ok: got %d, want 200", rec.Code)
+	}
+	checkErr = errors.New("schema version 0 < 1")
+	rec := get(r, "/readyz", nil)
+	if rec.Code != http.StatusServiceUnavailable || status(t, rec) != "not_ready" {
+		t.Fatalf("check failing: got %d %s, want 503 not_ready", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "schema") {
+		t.Fatalf("probe body leaks the check error: %s", rec.Body)
+	}
+	if rec := get(r, "/livez", nil); rec.Code != http.StatusOK {
+		t.Fatalf("livez must ignore the check: got %d", rec.Code)
+	}
+	ready.Set(false)
+	before := calls
+	if rec := get(r, "/readyz", nil); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("draining: got %d, want 503", rec.Code)
+	}
+	if calls != before {
+		t.Fatal("check ran while draining")
 	}
 }
 

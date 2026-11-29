@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,9 +13,14 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/app"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/version"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/migrations"
 )
 
 func main() { os.Exit(run()) }
@@ -36,42 +40,70 @@ func run() int {
 		return 0
 	}
 
-	cfg := app.LoadConfig(os.LookupEnv)
-	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()}))
-	if !cfg.Debug() {
-		gin.SetMode(gin.ReleaseMode)
-	}
-
-	a, err := app.New(app.Deps{
-		Config:    cfg,
-		Log:       log.With("mode", string(cmd.Mode)),
-		Clock:     realClock{}, // TODO: replace with clock.Real once internal/clock lands.
-		NewTicker: newTicker,
-		After:     time.After,
-		Migrator:  notWiredMigrator{}, // TODO: replace with internal/store's migrator.
-	})
+	// Config errors never echo secret values (internal/config), so printing them is safe.
+	cfg, err := config.Load(os.LookupEnv)
 	if err != nil {
-		log.Error("startup failed", "err", err)
+		fmt.Fprintf(os.Stderr, "agentpayd: config: %v\n", err)
 		return 1
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})).
+		With("mode", string(cmd.Mode))
+	if cfg.LogLevel > slog.LevelDebug {
+		gin.SetMode(gin.ReleaseMode)
 	}
 
 	// D-49: SIGTERM/SIGINT start the graceful shutdown order.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	log.Info("agentpayd starting", "mode", cmd.Mode, "version", version.String())
-	if err := a.Run(ctx, cmd.Mode); err != nil {
-		log.Error("agentpayd failed", "mode", cmd.Mode, "err", err)
+	// cfg is logged only through its redacting LogValue.
+	log.InfoContext(ctx, "agentpayd starting", "version", version.String(), "config", cfg)
+
+	deps := app.Deps{
+		Config:    cfg,
+		Log:       log,
+		Clock:     clock.System{},
+		NewTicker: newTicker,
+		After:     time.After,
+	}
+	if needsDB(cmd.Mode) {
+		pool, err := store.NewPool(ctx, cfg.DatabaseURL)
+		if err != nil {
+			log.ErrorContext(ctx, "open database", "err", err)
+			return 1
+		}
+		defer pool.Close()
+		migrator := store.NewMigrator(pool, migrations.FS, log)
+		latest, err := migrator.LatestVersion()
+		if err != nil {
+			log.ErrorContext(ctx, "read embedded migrations", "err", err)
+			return 1
+		}
+		deps.Migrator = migrator
+		// D-44: api and gateway are ready only once the schema has caught up with this binary.
+		deps.ReadinessCheck = app.SchemaCheck(schemaVersion(pool), latest)
+	}
+
+	a, err := app.New(deps)
+	if err != nil {
+		log.ErrorContext(ctx, "startup failed", "err", err)
 		return 1
 	}
-	log.Info("agentpayd stopped", "mode", cmd.Mode)
+	if err := a.Run(ctx, cmd.Mode); err != nil {
+		log.ErrorContext(ctx, "agentpayd failed", "err", err)
+		return 1
+	}
+	log.InfoContext(ctx, "agentpayd stopped")
 	return 0
 }
 
-// realClock is a stand-in for internal/clock until that package lands (D-32).
-type realClock struct{}
+// needsDB reports whether mode talks to Postgres yet. The worker gets a pool when
+// its loops (relay, reconciler) land.
+func needsDB(m app.Mode) bool { return m != app.ModeWorker }
 
-func (realClock) Now() time.Time { return time.Now() }
+func schemaVersion(pool *pgxpool.Pool) func(context.Context) (int, error) {
+	return func(ctx context.Context) (int, error) { return store.SchemaVersion(ctx, pool) }
+}
 
 // stdTicker adapts *time.Ticker to app.Ticker.
 type stdTicker struct{ t *time.Ticker }
@@ -80,10 +112,3 @@ func (s stdTicker) C() <-chan time.Time { return s.t.C }
 func (s stdTicker) Stop()               { s.t.Stop() }
 
 func newTicker(d time.Duration) app.Ticker { return stdTicker{time.NewTicker(d)} }
-
-// notWiredMigrator is a placeholder until internal/store's migration runner lands.
-type notWiredMigrator struct{}
-
-func (notWiredMigrator) Migrate(context.Context) error {
-	return errors.New("not wired yet") // App.Run reports it as "migrate: not wired yet", exit 1.
-}

@@ -13,6 +13,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/app"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
 )
 
 func TestModeDispatch(t *testing.T) {
@@ -58,24 +60,12 @@ func TestModeDispatch(t *testing.T) {
 	}
 }
 
-func TestLoadConfig(t *testing.T) {
-	none := func(string) (string, bool) { return "", false }
-	got := app.LoadConfig(none)
-	want := app.Config{APIAddr: ":8080", GatewayAddr: ":8081", LogLevel: "info"}
-	if got != want || got.Debug() {
-		t.Fatalf("defaults: got %+v", got)
-	}
+func fakeClock() *clock.Fake { return clock.NewFake(time.Unix(1_700_000_000, 0)) }
 
-	env := map[string]string{"API_ADDR": ":1", "GATEWAY_ADDR": ":2", "LOG_LEVEL": "DEBUG"}
-	got = app.LoadConfig(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
-	if got.APIAddr != ":1" || got.GatewayAddr != ":2" || !got.Debug() || got.SlogLevel() != slog.LevelDebug {
-		t.Fatalf("env: got %+v", got)
-	}
+// randomPorts listens on loopback ports picked by the OS.
+func randomPorts() config.Config {
+	return config.Config{APIAddr: "127.0.0.1:0", GatewayAddr: "127.0.0.1:0"}
 }
-
-type fakeClock struct{}
-
-func (fakeClock) Now() time.Time { return time.Unix(1_700_000_000, 0) }
 
 // manualTicker only ticks when the test sends on ch.
 type manualTicker struct {
@@ -87,17 +77,20 @@ type manualTicker struct {
 func (m *manualTicker) C() <-chan time.Time { return m.ch }
 func (m *manualTicker) Stop()               { m.mu.Lock(); m.stopped = true; m.mu.Unlock() }
 
-type fakeMigrator struct{ err error }
+type fakeMigrator struct {
+	applied int
+	err     error
+}
 
-func (f fakeMigrator) Migrate(context.Context) error { return f.err }
+func (f fakeMigrator) Migrate(context.Context) (int, error) { return f.applied, f.err }
 
 func newApp(t *testing.T, ticker *manualTicker, onListen func(name, addr string), m app.Migrator) *app.App {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	a, err := app.New(app.Deps{
-		Config:          app.Config{APIAddr: "127.0.0.1:0", GatewayAddr: "127.0.0.1:0", LogLevel: "info"},
+		Config:          randomPorts(),
 		Log:             slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Clock:           fakeClock{},
+		Clock:           fakeClock(),
 		NewTicker:       func(time.Duration) app.Ticker { return ticker },
 		After:           time.After,
 		Migrator:        m,
@@ -179,9 +172,9 @@ func TestReadinessFailsFirst(t *testing.T) {
 	release := make(chan time.Time)
 	waited := make(chan time.Duration, 1)
 	a, err := app.New(app.Deps{
-		Config:     app.Config{APIAddr: "127.0.0.1:0"},
+		Config:     randomPorts(),
 		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Clock:      fakeClock{},
+		Clock:      fakeClock(),
 		NewTicker:  func(time.Duration) app.Ticker { return &manualTicker{ch: make(chan time.Time)} },
 		After:      func(d time.Duration) <-chan time.Time { waited <- d; return release },
 		DrainDelay: app.DefaultDrainDelay,
@@ -238,6 +231,59 @@ func TestReadinessFailsFirst(t *testing.T) {
 	}
 }
 
+// TestSchemaBehindNotReady proves D-44 end to end through a real server: with the
+// schema behind the binary's latest migration, /readyz is 503 while /livez is 200.
+func TestSchemaBehindNotReady(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		have   int
+		latest int
+		want   int // /readyz status
+	}{
+		{"behind", 0, 1, http.StatusServiceUnavailable},
+		{"current", 1, 1, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			addrc := make(chan string, 1)
+			a, err := app.New(app.Deps{
+				Config:    randomPorts(),
+				Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+				Clock:     fakeClock(),
+				NewTicker: func(time.Duration) app.Ticker { return &manualTicker{ch: make(chan time.Time)} },
+				After:     time.After,
+				ReadinessCheck: app.SchemaCheck(
+					func(context.Context) (int, error) { return tc.have, nil }, tc.latest),
+				NoDrainDelay: true,
+				OnListen:     func(_, addr string) { addrc <- addr },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- a.Run(ctx, app.ModeGateway) }()
+			base := "http://" + <-addrc
+			defer func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Errorf("Run: %v", err)
+				}
+			}()
+
+			for path, want := range map[string]int{"/readyz": tc.want, "/livez": http.StatusOK} {
+				resp, err := http.Get(base + path)
+				if err != nil {
+					t.Fatalf("GET %s: %v", path, err)
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode != want {
+					t.Fatalf("%s: got %d, want %d", path, resp.StatusCode, want)
+				}
+			}
+		})
+	}
+}
+
 // TestRunFailsWhenPortTaken proves one failing runner stops the whole group.
 func TestRunFailsWhenPortTaken(t *testing.T) {
 	addrc := make(chan string, 1)
@@ -259,9 +305,9 @@ func TestRunFailsWhenPortTaken(t *testing.T) {
 	})
 
 	b, err := app.New(app.Deps{
-		Config:       app.Config{APIAddr: taken, GatewayAddr: "127.0.0.1:0"},
+		Config:       config.Config{APIAddr: taken, GatewayAddr: "127.0.0.1:0"},
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Clock:        fakeClock{},
+		Clock:        fakeClock(),
 		NewTicker:    func(time.Duration) app.Ticker { return &manualTicker{ch: make(chan time.Time)} },
 		After:        time.After,
 		NoDrainDelay: true,
@@ -285,7 +331,7 @@ func TestMigrate(t *testing.T) {
 	ticker := &manualTicker{ch: make(chan time.Time)}
 	ctx := context.Background()
 
-	if err := newApp(t, ticker, nil, fakeMigrator{}).Run(ctx, app.ModeMigrate); err != nil {
+	if err := newApp(t, ticker, nil, fakeMigrator{applied: 1}).Run(ctx, app.ModeMigrate); err != nil {
 		t.Fatalf("ok migrator: %v", err)
 	}
 	boom := errors.New("boom")
