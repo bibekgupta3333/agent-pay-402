@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
@@ -67,6 +69,51 @@ func TestGatewayHasNoAuthGroups(t *testing.T) {
 	rt, ok := wiredApp(t).gatewayServer().handler.(*httpapi.Router)
 	if !ok || rt.Agent != nil || rt.Admin != nil {
 		t.Fatalf("gateway router must not have /v1 groups: %#v", rt)
+	}
+}
+
+// fakeCatalog serves one fixed service.
+type fakeCatalog struct{}
+
+func (fakeCatalog) List(context.Context) ([]catalog.Service, error) {
+	return []catalog.Service{{
+		ID: "0193a0b1-1111-7000-8000-000000000001", Name: "Market data API",
+		GatewayPath: "/paid/market-data", Price: 50000,
+	}}, nil
+}
+
+func (fakeCatalog) Get(context.Context, string) (catalog.Service, error) {
+	return catalog.Service{}, catalog.ErrNotFound
+}
+
+// TestAPIServesCatalog: the api server mounts the catalog (agent auth on /v1/services, the
+// admin view on /v1/admin/services) with gateway_url under GatewayPublicURL; the gateway does not.
+func TestAPIServesCatalog(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	a, err := New(Deps{
+		Config: config.Config{
+			AdminToken:       config.NewSecret([]byte("admin-secret")),
+			GatewayPublicURL: "http://gw.test",
+		},
+		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Clock:     clock.NewFake(time.Unix(1_700_000_000, 0)),
+		NewTicker: func(time.Duration) Ticker { return nil },
+		After:     time.After,
+		Catalog:   fakeCatalog{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := a.apiServer().handler
+	if rec := call(api, "/v1/services", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("/v1/services without a key: %d", rec.Code)
+	}
+	rec := call(api, "/v1/admin/services", "Bearer admin-secret")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"gateway_url":"http://gw.test/paid/market-data"`) {
+		t.Fatalf("/v1/admin/services: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(a.gatewayServer().handler, "/v1/services", "Bearer admin-secret"); rec.Code != http.StatusNotFound {
+		t.Fatalf("gateway must not serve the catalog: %d", rec.Code)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/app"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
@@ -84,6 +85,7 @@ func run() int {
 			return 1
 		}
 		deps.Migrator = migrator
+		deps.Catalog = catalog.NewPostgresRepository(pool) // D-24: read-only, seeded by migration
 		// D-44: api and gateway are ready only once the schema has caught up with this binary.
 		deps.ReadinessCheck = app.SchemaCheck(schemaVersion(pool), latest)
 	}

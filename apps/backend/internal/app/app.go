@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
@@ -48,6 +49,9 @@ type Deps struct {
 	// AgentKeys resolves agent API keys for /v1 (D-20). nil means RejectAllKeys until the
 	// Postgres lookup lands with the agents migration.
 	AgentKeys httpapi.AgentKeyLookup
+	// Catalog serves GET /v1/services and /v1/admin/services on the api server (D-24).
+	// nil leaves those routes unmounted (404).
+	Catalog catalog.Repository
 
 	// Optional; zero means the default above.
 	DrainDelay      time.Duration
@@ -174,27 +178,38 @@ func runAll(ctx context.Context, rs ...runner) error {
 
 // apiServer serves the agent API (/v1, agent key) and admin API (/v1/admin, admin
 // token) plus health and /metrics (D-20, D-34).
-func (a *App) apiServer() *Server { return a.server("api", a.deps.Config.APIAddr, a.auth) }
+func (a *App) apiServer() *Server {
+	return a.server("api", a.deps.Config.APIAddr, a.auth, func(rt *httpapi.Router) {
+		if a.deps.Catalog != nil {
+			catalog.NewHandler(a.deps.Catalog, a.deps.Config.GatewayPublicURL).Register(rt.Agent, rt.Admin)
+		}
+	})
+}
 
 // gatewayServer has no /v1 groups: x402 payment is its only auth (D-03). It still
 // serves health and /metrics.
-func (a *App) gatewayServer() *Server { return a.server("gateway", a.deps.Config.GatewayAddr, nil) }
+func (a *App) gatewayServer() *Server {
+	return a.server("gateway", a.deps.Config.GatewayAddr, nil, func(*httpapi.Router) {})
+}
 
-func (a *App) server(name, addr string, auth *httpapi.Authenticator) *Server {
+// server builds one listener; mount adds the mode's handlers to the router.
+func (a *App) server(name, addr string, auth *httpapi.Authenticator, mount func(*httpapi.Router)) *Server {
 	ready := httpapi.NewReadiness()
 	log := a.deps.Log.With("server", name)
+	rt := httpapi.NewRouter(httpapi.Deps{
+		Log:     log,
+		Clock:   a.deps.Clock,
+		Ready:   ready,
+		Check:   a.deps.ReadinessCheck,
+		Server:  name,
+		Metrics: a.metrics,
+		Auth:    auth,
+	})
+	mount(rt)
 	return &Server{
-		name: name,
-		addr: addr,
-		handler: httpapi.NewRouter(httpapi.Deps{
-			Log:     log,
-			Clock:   a.deps.Clock,
-			Ready:   ready,
-			Check:   a.deps.ReadinessCheck,
-			Server:  name,
-			Metrics: a.metrics,
-			Auth:    auth,
-		}),
+		name:            name,
+		addr:            addr,
+		handler:         rt,
 		ready:           ready,
 		log:             log,
 		drainDelay:      a.deps.DrainDelay,
