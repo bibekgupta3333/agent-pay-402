@@ -49,7 +49,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 | Milestone | Theme | Done / Leaves | Est. weeks | Status | Tag |
 |-----------|-------|---------------|------------|--------|-----|
-| M0 | Repo setup, tooling, skeleton, local stack | 4/17 | 0.5 | Not started | `v0.0.1` |
+| M0 | Repo setup, tooling, skeleton, local stack | 4/17 | 0.5 | In progress | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 0/24 | 1 | Not started | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 0/28 | 1 | Not started | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
