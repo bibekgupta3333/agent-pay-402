@@ -22,14 +22,18 @@ type fixedClock struct{}
 
 func (fixedClock) Now() time.Time { return time.Unix(0, 0) }
 
-func newRouter(t *testing.T, ready *httpapi.Readiness, out io.Writer) *gin.Engine {
+func newRouter(t *testing.T, ready *httpapi.Readiness, out io.Writer) *httpapi.Router {
+	t.Helper()
+	return routerWith(t, httpapi.Deps{Ready: ready}, out)
+}
+
+// routerWith fills in Log (writing JSON to out) and Clock, and builds the router.
+func routerWith(t *testing.T, deps httpapi.Deps, out io.Writer) *httpapi.Router {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	return httpapi.NewRouter(httpapi.Deps{
-		Log:   slog.New(slog.NewJSONHandler(out, nil)),
-		Clock: fixedClock{},
-		Ready: ready,
-	})
+	deps.Log = slog.New(slog.NewJSONHandler(out, nil))
+	deps.Clock = fixedClock{}
+	return httpapi.NewRouter(deps)
 }
 
 func get(r http.Handler, path string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -145,7 +149,7 @@ func TestRequestIDEcho(t *testing.T) {
 func TestRecoveryReturnsProblemAndLogs(t *testing.T) {
 	var logs bytes.Buffer
 	r := newRouter(t, httpapi.NewReadiness(), &logs)
-	r.GET("/panic", func(*gin.Context) { panic("kaboom") })
+	r.Engine.GET("/panic", func(*gin.Context) { panic("kaboom") })
 
 	rec := get(r, "/panic", map[string]string{httpapi.RequestIDHeader: "req-panic"})
 	if rec.Code != http.StatusInternalServerError {

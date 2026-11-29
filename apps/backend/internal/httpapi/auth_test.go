@@ -52,9 +52,11 @@ func (f *fakeKeys) LookupByKeyHash(_ context.Context, h [32]byte) (httpapi.Agent
 func authRouter(t *testing.T, keys *fakeKeys, admin string) (http.Handler, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
-	r := newRouter(t, httpapi.NewReadiness(), &logs)
-	auth := httpapi.NewAuthenticator(keys, config.NewSecret([]byte(admin)))
-	r.Group("/v1", auth.AgentAuth()).GET("/whoami", func(c *gin.Context) {
+	r := routerWith(t, httpapi.Deps{
+		Ready: httpapi.NewReadiness(),
+		Auth:  httpapi.NewAuthenticator(keys, config.NewSecret([]byte(admin))),
+	}, &logs)
+	r.Agent.GET("/whoami", func(c *gin.Context) {
 		p, ok := httpapi.PrincipalFrom(c)
 		if !ok {
 			httpapi.Abort(c, errors.New("no principal"))
@@ -62,7 +64,7 @@ func authRouter(t *testing.T, keys *fakeKeys, admin string) (http.Handler, *byte
 		}
 		c.JSON(http.StatusOK, gin.H{"agent_id": p.AgentID, "status": p.Status})
 	})
-	r.Group("/v1/admin", auth.AdminAuth()).GET("/ping", func(c *gin.Context) {
+	r.Admin.GET("/ping", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 	return r, &logs

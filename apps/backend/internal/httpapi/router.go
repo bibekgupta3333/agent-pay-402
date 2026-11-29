@@ -33,12 +33,32 @@ type Deps struct {
 	Clock Clock
 	Ready ReadyChecker
 	Check ReadinessCheck // optional
+
+	// Server names this listener ("api", "gateway") in metric labels.
+	Server string
+	// Metrics, if set, records every request and serves GET /metrics (D-34).
+	Metrics *Metrics
+	// Auth, if set, adds the /v1 (agent key) and /v1/admin (admin token) groups (D-20).
+	// The gateway has none: x402 payment is its only authentication (D-03).
+	Auth *Authenticator
 }
 
+// Router is the Gin engine plus the authenticated route groups handlers mount on.
+// Agent and Admin are nil when Deps.Auth is nil.
+type Router struct {
+	Engine *gin.Engine
+	Agent  *gin.RouterGroup // /v1, agent key required
+	Admin  *gin.RouterGroup // /v1/admin, admin token required
+}
+
+// ServeHTTP makes Router an http.Handler.
+func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) { r.Engine.ServeHTTP(w, req) }
+
 // NewRouter builds the Gin engine shared by the api and gateway modes: request IDs,
-// slog request logging, slog recovery (D-29, D-33, D-34) and the health endpoints.
+// metrics, slog request logging, slog recovery, problem+json errors (D-29, D-33, D-34),
+// the unauthenticated /livez, /readyz and /metrics, and the authenticated groups.
 // Missing dependencies are a wiring bug, so NewRouter panics on them.
-func NewRouter(deps Deps) *gin.Engine {
+func NewRouter(deps Deps) *Router {
 	if deps.Log == nil || deps.Clock == nil || deps.Ready == nil {
 		panic("httpapi.NewRouter: Log, Clock and Ready are required")
 	}
@@ -46,15 +66,32 @@ func NewRouter(deps Deps) *gin.Engine {
 
 	r := gin.New()
 	r.HandleMethodNotAllowed = true
-	// Order matters: the ID exists before anything logs, the logger wraps Recovery so a
-	// recovered panic is still logged as a 500 request, and Problems sits innermost so it
-	// turns every Abort(c, err) into problem+json before the outer layers see the status.
-	r.Use(RequestID(), RequestLogger(deps.Log, deps.Clock), Recovery(deps.Log), Problems(deps.Log))
+	// Order matters: the ID exists before anything logs; metrics and the logger wrap
+	// Recovery so a recovered panic still counts and logs as a 500; Problems sits
+	// innermost so every Abort(c, err) is problem+json before the outer layers read the status.
+	mw := []gin.HandlerFunc{RequestID()}
+	if deps.Metrics != nil {
+		mw = append(mw, deps.Metrics.Middleware(deps.Server, deps.Clock))
+	}
+	mw = append(mw, RequestLogger(deps.Log, deps.Clock), Recovery(deps.Log), Problems(deps.Log))
+	r.Use(mw...)
 	r.NoRoute(func(c *gin.Context) { Abort(c, NewError(CodeNotFound, "no such route")) })
 	r.NoMethod(func(c *gin.Context) { Abort(c, NewError(CodeMethodNotAllowed, "method not allowed on this route")) })
+
+	// Unauthenticated: probes and Prometheus (api-design.md §5).
 	r.GET("/livez", h.Livez)
 	r.GET("/readyz", h.Readyz)
-	return r
+	if deps.Metrics != nil {
+		r.GET("/metrics", deps.Metrics.Handler())
+	}
+
+	rt := &Router{Engine: r}
+	if deps.Auth != nil {
+		// Siblings, not nested: /v1/admin must not also run agent auth.
+		rt.Agent = r.Group("/v1", deps.Auth.AgentAuth())
+		rt.Admin = r.Group("/v1/admin", deps.Auth.AdminAuth())
+	}
+	return rt
 }
 
 // HealthHandler serves the liveness and readiness probes.

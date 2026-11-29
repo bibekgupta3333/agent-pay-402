@@ -54,11 +54,11 @@ func TestCodeCatalogue(t *testing.T) {
 }
 
 // problemRouter returns a router with one route that aborts with err, and the log buffer.
-func problemRouter(t *testing.T, err error) (*gin.Engine, *bytes.Buffer) {
+func problemRouter(t *testing.T, err error) (*httpapi.Router, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
 	r := newRouter(t, httpapi.NewReadiness(), &logs)
-	r.POST("/v1/thing", func(c *gin.Context) { httpapi.Abort(c, err) })
+	r.Engine.POST("/v1/thing", func(c *gin.Context) { httpapi.Abort(c, err) })
 	return r, &logs
 }
 
