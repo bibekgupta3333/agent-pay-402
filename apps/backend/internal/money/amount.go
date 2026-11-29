@@ -248,8 +248,15 @@ func echo(s string) string {
 // MarshalJSON writes the amount as a JSON string of atomic units, e.g. "50000" (D-08).
 // Negative amounts (signed ledger postings) are written with a leading "-".
 func (a Amount) MarshalJSON() ([]byte, error) {
+	// Refuse what no reader of the wire contract accepts: |a| must fit in 18 digits (D-08).
+	if a >= maxWire || a <= -maxWire {
+		return nil, fmt.Errorf("money: marshal %d: %w", int64(a), ErrOverflow)
+	}
 	return []byte(`"` + a.String() + `"`), nil
 }
+
+// maxWire is the first magnitude that needs 19 digits, the canonical wire form's limit.
+const maxWire Amount = 1_000_000_000_000_000_000
 
 // UnmarshalJSON accepts only a JSON string holding a canonical count of atomic units,
 // ^"-?(0|[1-9][0-9]{0,17})"$ with "-0" rejected, so every accepted input re-marshals to the same

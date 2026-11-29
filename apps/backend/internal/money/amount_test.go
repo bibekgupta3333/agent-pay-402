@@ -317,6 +317,14 @@ func TestParseFormatRoundTrip(t *testing.T) {
 	}
 }
 
+func TestJSONMarshalRejectsBeyondWireRange(t *testing.T) {
+	for _, a := range []Amount{Max, Min, 1_000_000_000_000_000_000, -1_000_000_000_000_000_000} {
+		if _, err := json.Marshal(a); !errors.Is(err, ErrOverflow) {
+			t.Errorf("Marshal(%d) err = %v, want ErrOverflow", int64(a), err)
+		}
+	}
+}
+
 func TestJSONMarshal(t *testing.T) {
 	type body struct {
 		Amount Amount `json:"amount"`
@@ -328,7 +336,8 @@ func TestJSONMarshal(t *testing.T) {
 		{50_000, `{"amount":"50000"}`},
 		{0, `{"amount":"0"}`},
 		{-50_000, `{"amount":"-50000"}`},
-		{Max, `{"amount":"9223372036854775807"}`},
+		{999_999_999_999_999_999, `{"amount":"999999999999999999"}`},
+		{-999_999_999_999_999_999, `{"amount":"-999999999999999999"}`},
 	}
 	for _, tt := range tests {
 		b, err := json.Marshal(body{tt.a})
