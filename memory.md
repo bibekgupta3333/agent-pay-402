@@ -32,7 +32,8 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   and the seed went into one `0002`; data-model's table now numbers later files in merge order (`NNNN_*`), because
   parallel branches (agents, gateway sales) each take the next free number when they merge.
 - **`asset` and `pay_to` are lowercase on the wire**, although api-design §2.1 shows the EIP-55 checksummed USDC
-  address: the table CHECK requires lowercase and checksumming needs keccak (go-ethereum is not a dependency yet).
+  address: lowercase is the canonical form by choice (table CHECKs, wallets, catalog validation); comparisons are
+  case-insensitive and EIP-55 checksums are never stored or required.
   Compare addresses case-insensitively when matching a seller's 402 (D-24 `price_mismatch`).
 - **A malformed service ID is a 404 without a query.** Passing `not-a-uuid` to `WHERE id = $1` makes Postgres fail
   the cast, which would surface as a 500. `PostgresRepository.Get` checks `IsID` first.

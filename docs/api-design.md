@@ -51,12 +51,15 @@ There is **no** `amount_usd` helper field: one representation means no rounding 
 formats with integer math (wireframes rule 4).
 
 ```json
-{ "amount": "50000", "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "network": "eip155:84532" }
+{ "amount": "50000", "asset": "0x036cbd53842c5426634e7929541ec2318f3dcf7e", "network": "eip155:84532" }
 ```
 
 `"50000"` = 0.05 USDC. The canonical form is `^-?(0|[1-9][0-9]{0,17})$` (no leading zeros, at most 18 digits,
 no `-0`); request bodies use `money.ParseUnitsPositive`, so signs, zero where a price or amount is expected,
 decimals, exponents and JSON numbers are rejected with `400 invalid_request` (pure functions, D-30).
+
+Addresses (`asset`, `pay_to`, wallet addresses) are **lowercase hex** in every response; that is the canonical form
+stored in Postgres. Clients and the broker compare addresses case-insensitively (EIP-55 checksums are not used).
 
 ### 1.4 Idempotency (D-15)
 
@@ -187,7 +190,7 @@ resource". Only the seller gateway (§4) returns 402.
     "gateway_url": "http://localhost:8081/paid/market-data",
     "price": "50000",
     "network": "eip155:84532",
-    "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "asset": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
     "pay_to": "0x9a1b3c...77e0",
     "merchant": { "id": "0193a0b0-...", "name": "Demo Data Co" }
   }],
@@ -232,7 +235,7 @@ transaction**: if D-12 updates zero rows it rolls back and a new transaction rec
     "service_id": "0193a0b1-1111-7000-8000-000000000001",
     "amount": "50000",
     "network": "eip155:84532",
-    "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "asset": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
     "pay_to": "0x9a1b3c...77e0",
     "payer": "0x4f0e21...c9a2",
     "tx_hash": "0x8c1d...e4f0",
@@ -297,7 +300,7 @@ transaction (D-31).
 | `POST /agents/{id}/rotate-key` | New key, old one revoked | `201 {api_key}` |
 | `POST /agents/{id}/fund` † | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
 | `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` | Read / replace policy JSON (D-22) | Body below; `PUT` bumps `version` |
-| `GET /services` | Seeded catalog, read-only (D-24) | Admin view adds `upstream_url`. No create/patch: the catalog changes only by migration |
+| `GET /services` | Seeded catalog, read-only (D-24) | Admin view adds `gateway_path` and `upstream_url`. No create/patch: the catalog changes only by migration |
 | `GET /payments` | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
 | `GET /payments/{id}` | Detail | payment + `x402` + `events` + `ledger` |
 | `GET /payments/{id}/events` | State history only | `[{from, to, event, at, note}]` |
@@ -462,7 +465,7 @@ Content-Type: application/json
     "scheme": "exact",
     "network": "eip155:84532",
     "amount": "50000",
-    "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "asset": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
     "payTo": "0x9a1b3c...77e0",
     "maxTimeoutSeconds": 120,
     "extra": { "name": "USDC", "version": "2" }
