@@ -31,6 +31,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   test); and pure `Match(req, payload, now)` for amount, recipient, asset, network, scheme, `maxTimeoutSeconds`, the
   whole `extra` and the validity window (at least 6 s left as the reference facilitator requires, at most
   `maxTimeoutSeconds` + 5 s, D-19).
+- `demo-merchant` (D-24): five upstream APIs (`/market-data`, `/fundamentals`, `/news`, `/sentiment`,
+  `/premium-report`) with canned JSON derived deterministically from `?ticker=`, `?delay_ms=` (≤ 30000) and
+  `?fail=1` test knobs, `/livez`/`/readyz` and graceful shutdown; dev `apps/backend/Dockerfile` (one image per
+  `--build-arg CMD=`, version ldflags, non-root Alpine runtime) with `.dockerignore`; compose app services (D-36):
+  one-shot `migrate`, `agentpayd all` (healthy via `/readyz`, host ports 18080 api / 18081 gateway) and
+  `demo-merchant` (19001); `make up` builds the images and waits until all are healthy. `mockfacilitator` joins
+  compose once it serves HTTP.
 
 ### Changed
 

@@ -1,12 +1,38 @@
-# Local dependencies for the inner loop (D-36). App services (agentpayd, demo-merchant,
-# mockfacilitator, web) are added by later milestones.
+# Local stack for the inner loop (D-36): Postgres, Redis, NATS, then the app services built from
+# apps/backend/Dockerfile (a one-shot migrate, agentpayd all, demo-merchant). The dashboard joins in M5.
 #
-#   make up         # start and wait until every service is healthy
+#   make up         # build the app images, start everything and wait until every service is healthy
 #   make down V=1   # stop and delete the named volumes
 #
 # Host ports sit in the 1xxxx range: off the default ports, and below Linux's ephemeral range (32768+),
 # where CI runners hand out outgoing ports and binds can collide. Redis and NATS are never on the money path (D-42, D-43).
+#
+#   15432 postgres   16379 redis   14222/18222 nats
+#   18080 api        18081 gateway 19001 demo-merchant
 name: agentpay
+
+# Shared build and env for the agentpayd image (migrate and the long-running process use the same one, D-01).
+x-agentpayd-build: &agentpayd-build
+  context: ../../apps/backend
+  args:
+    CMD: agentpayd
+    VERSION: ${VERSION:-dev}
+    COMMIT: ${COMMIT:-unknown}
+
+# Dummy dev-only values (master key = base64 of 32 zero bytes), the same as the Makefile; never used
+# outside compose (D-48).
+x-agentpayd-env: &agentpayd-env
+  DATABASE_URL: postgres://agentpay:agentpay@postgres:5432/agentpay?sslmode=disable
+  REDIS_URL: redis://redis:6379/0
+  NATS_URL: nats://nats:4222
+  AGENTPAY_MASTER_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  AGENTPAY_ADMIN_TOKEN: dev-admin-token
+  API_ADDR: ":8080"
+  GATEWAY_ADDR: ":8081"
+  NETWORK: eip155:84532
+  FACILITATOR: mock
+  DEMO_MODE: "false"
+  LOG_LEVEL: info
 
 services:
   postgres:
@@ -52,6 +78,66 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # One-shot: applies the embedded migrations, then exits 0. agentpayd starts only after it
+  # succeeded, like the PreSync migrate Job on Kubernetes (D-44).
+  migrate:
+    image: agentpay-agentpayd:dev
+    build: *agentpayd-build
+    command: ["migrate"]
+    environment: *agentpayd-env
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  agentpayd:
+    image: agentpay-agentpayd:dev
+    build: *agentpayd-build
+    command: ["all"]
+    environment: *agentpayd-env
+    ports:
+      - "18080:8080" # api
+      - "18081:8081" # gateway
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    # /readyz is 200 only once the schema is at the binary's version (D-44); check both servers.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/readyz && wget -q -O /dev/null http://127.0.0.1:8081/readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    # D-49: 5 s drain delay + 20 s HTTP drain fit inside the 32 s pod grace period; match it here.
+    stop_grace_period: 32s
+
+  demo-merchant:
+    image: agentpay-demo-merchant:dev
+    build:
+      context: ../../apps/backend
+      args:
+        CMD: demo-merchant
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
+    environment:
+      MERCHANT_ADDR: ":9001"
+      LOG_LEVEL: info
+    ports:
+      - "19001:9001"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9001/readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    # In-flight ?delay_ms= requests (up to 30 s) get to finish on shutdown.
+    stop_grace_period: 35s
+
+  # TODO(M1): add mockfacilitator (host port 19002) once it serves HTTP. Today it is a stub that
+  # prints its version and exits, so it has nothing to health-check and would fail `up --wait`.
 
 volumes:
   pgdata:

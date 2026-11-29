@@ -76,8 +76,8 @@ build: ## Build agentpayd, demo-merchant, mockfacilitator into bin/
 		(cd $(BACKEND_DIR) && go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$$c ./cmd/$$c) || exit 1; \
 	done
 
-up: ## Start Postgres, Redis and NATS and wait until healthy
-	$(COMPOSE) up -d --wait
+up: ## Build the app images, start the compose stack and wait until every service is healthy
+	VERSION='$(VERSION)' COMMIT='$(COMMIT)' $(COMPOSE) up -d --build --wait --wait-timeout 180
 
 down: ## Stop the compose stack (V=1 also deletes volumes)
 	$(COMPOSE) down $(if $(filter 1,$(V)),-v,)
