@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- `agentpayd` run modes (D-01): `api`, `gateway`, `worker`, `all`, `migrate`, `--version`, `--help`; Gin servers
+  (D-29) with request IDs, slog request logs and a slog recovery returning problem+json; `/livez`, and `/readyz` that
+  is ready only when the schema is at least the binary's version (D-44); graceful SIGTERM shutdown within the 32 s
+  grace period (D-49).
 - Storage and config: pgx pool with `WithTx` (rolls back on error, panic and `Goexit`), our own embedded migration
   runner (contiguous versions, checksums, advisory lock, out-of-order refusal, `SchemaVersion` for readiness, D-29,
   D-44), `internal/clock` (`System`, `Fake`, D-32), and `internal/config` with a `Secret` type and URL redaction so
