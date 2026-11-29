@@ -50,14 +50,14 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | Milestone | Theme | Done / Leaves | Est. weeks | Status | Tag |
 |-----------|-------|---------------|------------|--------|-----|
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
-| M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 13/26 | 1 | In progress | `v0.1.0` |
+| M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 15/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 0/28 | 1 | Not started | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **30/173** | **6.5** | | |
+| **Total** | | **32/173** | **6.5** | | |
 
 ---
 
@@ -97,7 +97,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 - [ ] **1.2 EVM signing and keys (internal/evm, internal/signer)**
   - [x] 1.2.1 EIP-712 domain for Base Sepolia USDC (`name`/`version` read once from the contract and cached, `chainId` 84532, `verifyingContract`) and the EIP-3009 `TransferWithAuthorization` typed-data hash → `TestTypedDataHashVector` matches a vector produced by an independent implementation, committed in `testdata/` (#16)
   - [x] 1.2.2 Pure `BuildAuthorization(from, to, value, validAfter, validBefore, nonce)` and a crypto-random 32-byte nonce (D-16, D-19) → `TestBuildAuthorization` table; `TestSignatureRecoversToSigner` (#16)
-  - [ ] 1.2.3 `Signer` interface and encrypted-key signer: one key per agent, AES-GCM with the master key from env, ciphertext only in Postgres (D-21) → `TestEncryptedSignerRoundTrip`, `TestWrongMasterKeyFails`, `TestSignerNeverLogsKey` (captures slog output)
+  - [x] 1.2.3 `Signer` interface and encrypted-key signer: one key per agent, AES-GCM with the master key from env, ciphertext only in Postgres (D-21) → `TestEncryptedSignerRoundTrip`, `TestWrongMasterKeyFails`, `TestSignerNeverLogsKey` (captures slog output) (#22)
 - [ ] **1.3 Facilitators (D-04)**
   - [ ] 1.3.1 `Facilitator` interface (`Verify`, `Settle`, `Supported`) and HTTP client with timeouts → `TestFacilitatorClient` against `httptest`
   - [x] 1.3.2 `cmd/mockfacilitator`: `/verify` (real signature check via `internal/evm`), `/settle` (records the nonce, rejects reuse like the USDC contract), `/supported`, `POST /_scenario` switch (only `ok` for now; faults in 2.6.3) → `TestMockSettleRejectsReusedNonce` (#21)
@@ -109,7 +109,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 1.4.4 Gateway paid path in D-05 order: decode → `verify` → forward → `settle` only on upstream 2xx → `PAYMENT-RESPONSE` → `TestGatewaySettlesAfterUpstream`, `TestGatewayNoSettleOnUpstreamFailure`
 - [ ] **1.5 Buyer side: agents and minimal purchase path**
   - [x] 1.5.1 `internal/httpapi` skeleton: Gin router, bearer auth (agent key) and admin-token middleware (D-20), problem+json errors (D-33), slog JSON with request ID, `/livez`, `/readyz` (schema version ≥ embedded migrations, D-44), `/metrics` (D-34) → handler tests incl. `TestProblemJSONShape`, a router-level readiness test next to `internal/app`'s existing `TestSchemaBehindNotReady` (#15)
-  - [ ] 1.5.2 `agents`, `api_keys` (SHA-256), `wallets` (address, encrypted key) migrations; `POST /v1/admin/agents` creates agent + EOA and returns the key once (D-20, D-21) → `TestCreateAgentShowsKeyOnce` (integration)
+  - [x] 1.5.2 `agents`, `api_keys` (SHA-256), `wallets` (address, encrypted key) migrations; `POST /v1/admin/agents` creates agent + EOA and returns the key once (D-20, D-21) → `TestCreateAgentShowsKeyOnce` (integration) (#22)
   - [ ] 1.5.3 Minimal `POST /v1/purchases {service_id}`: call gateway → 402 → match → sign → retry with `PAYMENT-SIGNATURE` → return upstream body and settlement; payment row written at the end (no ledger or state machine yet, that is M2) → `TestMinimalPurchaseMock` (integration, mockfacilitator)
   - [ ] 1.5.4 `FACILITATOR=mock|public` switch on the compose stack from 1.5.6 (D-36) → `make up`, then one `curl` purchase returns 200 with a `PAYMENT-RESPONSE`
   - [x] 1.5.5 Dev `apps/backend/Dockerfile` (multi-stage, `--build-arg CMD=`), hardened to distroless/multi-arch in 6.2.1 → `docker build --build-arg CMD=<cmd>` succeeds for `agentpayd`, `demo-merchant` and `mockfacilitator`; `docker run <agentpayd image> --version` prints the version (#14)
