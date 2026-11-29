@@ -31,6 +31,19 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   with the Postgres `LookupByKeyHash` (return `httpapi.ErrUnknownAgentKey` for unknown/revoked keys).
 - **Route label = `c.FullPath()`.** It is empty for NoRoute and NoMethod, so those collapse to `unmatched`; raw paths
   would let a scanner create unbounded series.
+## 2026-11-29 — Demo merchant, dev Dockerfile, compose app services
+
+- **The runtime image is Alpine for now, not distroless.** Compose healthchecks run inside the container and need a
+  client; busybox `wget` is the smallest one. Kubernetes probes are HTTP from the kubelet, so M6 can move to
+  distroless (and multi-arch) without losing health checks. Don't add curl or a shell-based entrypoint to it.
+- **`mockfacilitator` stays out of compose until it is a real server.** The stub prints its version and exits, so
+  `up --wait` would treat it as failed, and a placeholder `/livez` server would just be deleted later. It joins (host
+  port 19002) with the mock facilitator task.
+- **The merchant's max `delay_ms` (30 s) deliberately exceeds the gateway's 20 s seller timeout**, so tests can make
+  the upstream outlast the gateway and prove it answers 502 without settling (D-05). When the gateway gives up, the
+  merchant logs 499. Its own shutdown drain is capped at 28 s (D-49), so a request still sleeping is cut off.
+- **Only `migrate` builds `agentpay-agentpayd:dev` in compose**; `agentpayd` reuses the tag with `pull_policy: never`.
+  Two services with the same `build` + `image` build it twice.
 
 ## 2026-11-29 — x402 codec (M1)
 

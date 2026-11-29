@@ -305,9 +305,9 @@ flowchart LR
 
 | Service | Port (container → host) | Image | Notes |
 |---------|------|-------|-------|
-| `agentpayd` | 8080, 8081 | built from `cmd/agentpayd`, command `all` | *Added in M1* (`make build` / `go run` locally until then). Every mode in one process (D-01); migrations via `agentpayd migrate` before start; `/livez`, `/readyz`; `DEMO_MODE=true` (D-51) |
-| `demo-merchant` | 9001 | `cmd/demo-merchant` | *Added in M1.* Upstream only; never exposed to agents directly |
-| `mockfacilitator` | 9002 | `cmd/mockfacilitator` | *Added in M1.* Fault script via `POST /_faults` (D-04, D-35); fake chain view (JSON-RPC: USDC `authorizationState` via `eth_call`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`) so the reconciler runs unchanged in mock mode (D-04); used by `make demo` (D-51) |
+| `agentpayd` | 8080 → 18080, 8081 → 18081 | `apps/backend/Dockerfile` (`CMD=agentpayd`), command `all` | *Added in M1.* Every mode in one process (D-01); a one-shot `migrate` service (same image) runs `agentpayd migrate` first and `agentpayd` starts after it exits 0; healthy when `/readyz` passes on both ports; `/livez`, `/readyz`; `DEMO_MODE=true` (D-51) |
+| `demo-merchant` | 9001 → 19001 | `apps/backend/Dockerfile` (`CMD=demo-merchant`) | *Added in M1.* Five canned APIs keyed by `?ticker=`, test knobs `?delay_ms=` (≤ 30000) and `?fail=1`; upstream only; never exposed to agents directly |
+| `mockfacilitator` | 9002 → 19002 (planned) | `apps/backend/Dockerfile` (`CMD=mockfacilitator`) | *Joins compose in M1 once it serves HTTP.* Fault script via `POST /_faults` (D-04, D-35); fake chain view (JSON-RPC: USDC `authorizationState` via `eth_call`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`) so the reconciler runs unchanged in mock mode (D-04); used by `make demo` (D-51) |
 | `postgres` | 5432 → 15432 | `postgres:16` | Named volume `pgdata`; healthcheck `pg_isready`; the only source of truth |
 | `redis` | 6379 → 16379 | `redis:7` | No persistence (`--save "" --appendonly no`, D-42); stopping it is the Redis-outage test |
 | `nats` | 4222 → 14222, monitoring 8222 → 18222 | `nats:2.15.3-alpine` with `-js -sd /data -m 8222` | JetStream file storage on named volume `natsdata` (D-43); healthcheck `/healthz`; stopping it is the NATS-outage test |
