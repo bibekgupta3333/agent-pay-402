@@ -65,6 +65,10 @@ func run() int {
 		Clock:     clock.System{},
 		NewTicker: newTicker,
 		After:     time.After,
+		Registry:  app.NewRegistry(), // D-34: one non-global registry per process
+		// D-20: every agent key is rejected until the agents migration brings the
+		// Postgres lookup by sha256(key); the admin API already works.
+		AgentKeys: app.RejectAllKeys{},
 	}
 	if needsDB(cmd.Mode) {
 		pool, err := store.NewPool(ctx, cfg.DatabaseURL)

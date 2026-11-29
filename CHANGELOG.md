@@ -16,6 +16,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   `internal`, `request_in_progress`, `rate_limited` retry with the same key; everything else is final). Every
   httpx request error, including decoding and redirect errors, now carries the `Idempotency-Key`, and a payment with
   a zero or negative amount is rejected as a protocol error.
+- `internal/httpapi` (D-20, D-33, D-34): the full api-design error-code catalogue as Go values and a typed
+  `*httpapi.Error` turned into problem+json (`type` URI, `instance`, `request_id`, no internal text on 500s) by one
+  middleware; agent-key auth (SHA-256 lookup through an injected `AgentKeyLookup`) and constant-time admin-token
+  auth on sibling `/v1` and `/v1/admin` groups (401 `unauthenticated`, 403 `forbidden` for the wrong credential
+  kind); Prometheus `/metrics` with `http_requests_total` and `http_request_duration_seconds` labelled by Gin route
+  template, on a non-global registry shared by the api and gateway servers. Agent keys are all rejected until the
+  agents migration brings the Postgres lookup.
 
 ### Changed
 

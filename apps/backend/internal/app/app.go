@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
@@ -40,6 +42,12 @@ type Deps struct {
 	// ReadinessCheck runs on each /readyz of the api and gateway servers; main passes
 	// the D-44 schema check (SchemaCheck). nil means readiness only tracks draining.
 	ReadinessCheck httpapi.ReadinessCheck
+	// Registry holds every Prometheus metric of the process (D-34); nil means
+	// NewRegistry(). In `all` mode api and gateway share it under different server labels.
+	Registry *prometheus.Registry
+	// AgentKeys resolves agent API keys for /v1 (D-20). nil means RejectAllKeys until the
+	// Postgres lookup lands with the agents migration.
+	AgentKeys httpapi.AgentKeyLookup
 
 	// Optional; zero means the default above.
 	DrainDelay      time.Duration
@@ -53,7 +61,9 @@ type Deps struct {
 
 // App runs one agentpayd mode.
 type App struct {
-	deps Deps
+	deps    Deps
+	metrics *httpapi.Metrics
+	auth    *httpapi.Authenticator
 }
 
 // New validates deps and fills in defaults.
@@ -79,7 +89,39 @@ func New(deps Deps) (*App, error) {
 	if deps.Heartbeat == 0 {
 		deps.Heartbeat = DefaultHeartbeat
 	}
-	return &App{deps: deps}, nil
+	if deps.Registry == nil {
+		deps.Registry = NewRegistry()
+	}
+	if deps.AgentKeys == nil {
+		deps.AgentKeys = RejectAllKeys{}
+	}
+	metrics, err := httpapi.NewMetrics(deps.Registry)
+	if err != nil {
+		return nil, fmt.Errorf("app: metrics: %w", err)
+	}
+	return &App{
+		deps:    deps,
+		metrics: metrics,
+		auth:    httpapi.NewAuthenticator(deps.AgentKeys, deps.Config.AdminToken),
+	}, nil
+}
+
+// NewRegistry returns a Prometheus registry with the Go runtime and process collectors
+// (D-34). It is never the global default registry, so tests stay isolated.
+func NewRegistry() *prometheus.Registry {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	return reg
+}
+
+// RejectAllKeys is the AgentKeyLookup used until the agents and api_keys tables exist:
+// every key is unknown, so every /v1 agent request is 401. The Postgres lookup by
+// sha256(key) replaces it in the PR that adds the agents migration (D-20).
+type RejectAllKeys struct{}
+
+// LookupByKeyHash always reports an unknown key.
+func (RejectAllKeys) LookupByKeyHash(context.Context, [32]byte) (httpapi.AgentPrincipal, error) {
+	return httpapi.AgentPrincipal{}, httpapi.ErrUnknownAgentKey
 }
 
 // runner is one long-running part of a mode.
@@ -93,15 +135,15 @@ func (a *App) Run(ctx context.Context, mode Mode) error {
 	case ModeMigrate:
 		return a.migrate(ctx)
 	case ModeAPI:
-		return runAll(ctx, a.server("api", a.deps.Config.APIAddr))
+		return runAll(ctx, a.apiServer())
 	case ModeGateway:
-		return runAll(ctx, a.server("gateway", a.deps.Config.GatewayAddr))
+		return runAll(ctx, a.gatewayServer())
 	case ModeWorker:
 		return runAll(ctx, a.worker())
 	case ModeAll:
 		return runAll(ctx,
-			a.server("api", a.deps.Config.APIAddr),
-			a.server("gateway", a.deps.Config.GatewayAddr),
+			a.apiServer(),
+			a.gatewayServer(),
 			a.worker(),
 		)
 	default:
@@ -130,17 +172,28 @@ func runAll(ctx context.Context, rs ...runner) error {
 	return g.Wait()
 }
 
-func (a *App) server(name, addr string) *Server {
+// apiServer serves the agent API (/v1, agent key) and admin API (/v1/admin, admin
+// token) plus health and /metrics (D-20, D-34).
+func (a *App) apiServer() *Server { return a.server("api", a.deps.Config.APIAddr, a.auth) }
+
+// gatewayServer has no /v1 groups: x402 payment is its only auth (D-03). It still
+// serves health and /metrics.
+func (a *App) gatewayServer() *Server { return a.server("gateway", a.deps.Config.GatewayAddr, nil) }
+
+func (a *App) server(name, addr string, auth *httpapi.Authenticator) *Server {
 	ready := httpapi.NewReadiness()
 	log := a.deps.Log.With("server", name)
 	return &Server{
 		name: name,
 		addr: addr,
 		handler: httpapi.NewRouter(httpapi.Deps{
-			Log:   log,
-			Clock: a.deps.Clock,
-			Ready: ready,
-			Check: a.deps.ReadinessCheck,
+			Log:     log,
+			Clock:   a.deps.Clock,
+			Ready:   ready,
+			Check:   a.deps.ReadinessCheck,
+			Server:  name,
+			Metrics: a.metrics,
+			Auth:    auth,
 		}),
 		ready:           ready,
 		log:             log,
