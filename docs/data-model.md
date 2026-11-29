@@ -65,12 +65,13 @@ END $$;
 
 CREATE TABLE agents (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  name       TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 64),
+  name       TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
   status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused')),       -- D-20
   version    INT  NOT NULL DEFAULT 1,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX agents_name_lower ON agents (lower(name));   -- names are unique ignoring case
 
 CREATE TABLE agent_api_keys (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),

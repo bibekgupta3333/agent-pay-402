@@ -37,10 +37,10 @@ type newAgent struct {
 	Now       time.Time
 }
 
-// uniqueViolation is SQLSTATE 23505; agentsNameKey is the UNIQUE (name) constraint.
+// uniqueViolation is SQLSTATE 23505; agentsNameKey is the unique index on lower(name).
 const (
 	uniqueViolation = "23505"
-	agentsNameKey   = "agents_name_key"
+	agentsNameKey   = "agents_name_lower"
 )
 
 // insert writes the agent row and its key hash on tx. A taken name is ErrNameTaken.

@@ -111,8 +111,10 @@ func TestServiceCreateRefusals(t *testing.T) {
 	if _, err := svc.Create(ctx, "dup"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Create(ctx, "dup"); !errors.Is(err, ErrNameTaken) {
-		t.Fatalf("duplicate name: err = %v, want ErrNameTaken", err)
+	for _, name := range []string{"dup", "DUP", "Dup"} {
+		if _, err := svc.Create(ctx, name); !errors.Is(err, ErrNameTaken) {
+			t.Fatalf("duplicate name %q: err = %v, want ErrNameTaken (names are unique ignoring case)", name, err)
+		}
 	}
 	if _, err := svc.Create(ctx, " bad"); !errors.Is(err, ErrInvalidName) {
 		t.Fatalf("bad name: err = %v, want ErrInvalidName", err)
