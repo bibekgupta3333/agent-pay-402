@@ -64,13 +64,18 @@ func RequestLogger(log *slog.Logger, clk Clock) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := clk.Now()
 		c.Next()
-		log.LogAttrs(c.Request.Context(), slog.LevelInfo, "http request",
+		// Only these fields are logged: never headers (Authorization carries keys) or the query.
+		attrs := []slog.Attr{
 			slog.String("method", c.Request.Method),
 			slog.String("path", c.Request.URL.Path),
 			slog.Int("status", c.Writer.Status()),
 			slog.Float64("latency_ms", float64(clk.Now().Sub(start).Microseconds())/1000),
 			slog.String("request_id", RequestIDFrom(c)),
-		)
+		}
+		if p, ok := PrincipalFrom(c); ok {
+			attrs = append(attrs, slog.String("agent_id", p.AgentID)) // D-34
+		}
+		log.LogAttrs(c.Request.Context(), slog.LevelInfo, "http request", attrs...)
 	}
 }
 
