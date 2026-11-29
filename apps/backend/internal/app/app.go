@@ -95,7 +95,7 @@ func New(deps Deps) (*App, error) {
 	if deps.AgentKeys == nil {
 		deps.AgentKeys = RejectAllKeys{}
 	}
-	metrics, err := httpapi.NewMetrics(deps.Registry)
+	metrics, err := httpapi.NewMetrics(deps.Registry, deps.Log)
 	if err != nil {
 		return nil, fmt.Errorf("app: metrics: %w", err)
 	}

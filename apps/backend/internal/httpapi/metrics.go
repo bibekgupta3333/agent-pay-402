@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -22,20 +23,24 @@ type Metrics struct {
 	handler  http.Handler
 }
 
-// NewMetrics registers the HTTP collectors on reg and serves reg's metrics. It returns
-// an error if they are already registered (create one Metrics per registry).
-func NewMetrics(reg *prometheus.Registry) (*Metrics, error) {
+// NewMetrics registers the HTTP collectors on reg and serves reg's metrics; errors while
+// gathering go to log. It returns an error if the collectors are already registered
+// (create one Metrics per registry).
+func NewMetrics(reg *prometheus.Registry, log *slog.Logger) (*Metrics, error) {
 	m := &Metrics{
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "http_requests_total",
+			Name: "agentpay_http_requests_total",
 			Help: "HTTP requests by server, route template, method and status.",
 		}, []string{"server", "route", "method", "status"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
-			Name:    "http_request_duration_seconds",
+			Name:    "agentpay_http_request_duration_seconds",
 			Help:    "HTTP request latency by server, route template and method.",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"server", "route", "method"}),
-		handler: promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}),
+		handler: promhttp.HandlerFor(reg, promhttp.HandlerOpts{
+			Registry: reg,
+			ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError), // D-34: slog only
+		}),
 	}
 	for _, c := range []prometheus.Collector{m.requests, m.duration} {
 		if err := reg.Register(c); err != nil {

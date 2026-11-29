@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +18,7 @@ import (
 func metricsRouter(t *testing.T, auth *httpapi.Authenticator) (*httpapi.Router, *prometheus.Registry) {
 	t.Helper()
 	reg := prometheus.NewRegistry()
-	m, err := httpapi.NewMetrics(reg)
+	m, err := httpapi.NewMetrics(reg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +28,7 @@ func metricsRouter(t *testing.T, auth *httpapi.Authenticator) (*httpapi.Router, 
 	return r, reg
 }
 
-// requestCounts returns http_requests_total as "route method status" -> count for server.
+// requestCounts returns agentpay_http_requests_total as "route method status" -> count for server.
 func requestCounts(t *testing.T, reg *prometheus.Registry, server string) map[string]float64 {
 	t.Helper()
 	mfs, err := reg.Gather()
@@ -36,7 +37,7 @@ func requestCounts(t *testing.T, reg *prometheus.Registry, server string) map[st
 	}
 	out := map[string]float64{}
 	for _, mf := range mfs {
-		if mf.GetName() != "http_requests_total" {
+		if mf.GetName() != "agentpay_http_requests_total" {
 			continue
 		}
 		for _, m := range mf.GetMetric() {
@@ -89,8 +90,8 @@ func TestMetricsEndpoint(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`http_requests_total{method="GET",route="/livez",server="api",status="200"} 1`,
-		`http_request_duration_seconds_bucket{method="GET",route="/livez",server="api",le="+Inf"} 1`,
+		`agentpay_http_requests_total{method="GET",route="/livez",server="api",status="200"} 1`,
+		`agentpay_http_request_duration_seconds_bucket{method="GET",route="/livez",server="api",le="+Inf"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics output lacks %q:\n%s", want, body)
@@ -135,10 +136,10 @@ func TestNoAuthNoGroups(t *testing.T) {
 
 func TestNewMetricsRejectsDoubleRegistration(t *testing.T) {
 	reg := prometheus.NewRegistry()
-	if _, err := httpapi.NewMetrics(reg); err != nil {
+	if _, err := httpapi.NewMetrics(reg, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := httpapi.NewMetrics(reg); err == nil {
+	if _, err := httpapi.NewMetrics(reg, slog.New(slog.DiscardHandler)); err == nil {
 		t.Fatal("second NewMetrics on one registry succeeded")
 	}
 }
