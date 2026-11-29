@@ -1,8 +1,12 @@
 package money
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"math/big"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -56,6 +60,85 @@ func TestAmountMethodsDelegate(t *testing.T) {
 	}
 	if _, err := Max.Add(1); !errors.Is(err, ErrOverflow) {
 		t.Fatalf("Max.Add(1) err = %v", err)
+	}
+}
+
+func TestNeg(t *testing.T) {
+	tests := []struct {
+		a, want Amount
+		wantErr error
+	}{
+		{0, 0, nil},
+		{50_000, -50_000, nil},
+		{-50_000, 50_000, nil},
+		{Max, -Max, nil},
+		{Min + 1, Max, nil},
+		{Min, 0, ErrOverflow},
+	}
+	for _, tt := range tests {
+		got, err := tt.a.Neg()
+		if !errors.Is(err, tt.wantErr) || got != tt.want {
+			t.Errorf("Neg(%d) = %d, %v; want %d, %v", tt.a, got, err, tt.want, tt.wantErr)
+		}
+	}
+}
+
+func TestSum(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      []Amount
+		want    Amount
+		wantErr error
+	}{
+		{"empty", nil, 0, nil},
+		{"one", []Amount{7}, 7, nil},
+		{"balanced posting", []Amount{-50_000, 50_000}, 0, nil},
+		{"many", []Amount{1, 2, 3, -10}, -4, nil},
+		{"recovers below max", []Amount{Max, -1, 1}, Max, nil},
+		{"overflow at max", []Amount{Max, 1, -1}, 0, ErrOverflow},
+		{"overflow at min", []Amount{Min, -1}, 0, ErrOverflow},
+	}
+	for _, tt := range tests {
+		got, err := Sum(tt.in...)
+		if !errors.Is(err, tt.wantErr) || got != tt.want {
+			t.Errorf("%s: Sum = %d, %v; want %d, %v", tt.name, got, err, tt.want, tt.wantErr)
+		}
+	}
+}
+
+func TestParsePositive(t *testing.T) {
+	tests := []struct {
+		in      string
+		parse   func(string) (Amount, error)
+		want    Amount
+		wantErr error
+	}{
+		{"0.05", ParsePositive, 50_000, nil},
+		{"0.000001", ParsePositive, 1, nil},
+		{"0", ParsePositive, 0, ErrNotPositive},
+		{"0.000000", ParsePositive, 0, ErrNotPositive},
+		{"-1", ParsePositive, 0, ErrSyntax},
+		{"50000", ParseUnitsPositive, 50_000, nil},
+		{"0", ParseUnitsPositive, 0, ErrNotPositive},
+		{"-1", ParseUnitsPositive, 0, ErrSyntax},
+		{"00", ParseUnitsPositive, 0, ErrSyntax},
+	}
+	for _, tt := range tests {
+		got, err := tt.parse(tt.in)
+		if !errors.Is(err, tt.wantErr) || got != tt.want {
+			t.Errorf("parse(%q) = %d, %v; want %d, %v", tt.in, got, err, tt.want, tt.wantErr)
+		}
+	}
+}
+
+func TestErrorEchoTruncated(t *testing.T) {
+	in := strings.Repeat("x", 1000)
+	_, err := Parse(in)
+	if !errors.Is(err, ErrSyntax) {
+		t.Fatalf("err = %v", err)
+	}
+	if msg := err.Error(); len(msg) > 100 || !strings.HasPrefix(msg, "money: ") {
+		t.Fatalf("error not truncated or unprefixed (%d bytes): %s", len(msg), msg)
 	}
 }
 
@@ -175,9 +258,14 @@ func TestParseUnits(t *testing.T) {
 	}{
 		{"50000", 50_000, nil},
 		{"0", 0, nil},
-		{"9223372036854775807", Max, nil},
-		{"9223372036854775808", 0, ErrOverflow},
+		{"999999999999999999", 999_999_999_999_999_999, nil}, // 18 digits: the canonical maximum
+		{"1000000000000000000", 0, ErrOverflow},              // 19 digits
+		{"9223372036854775807", 0, ErrOverflow},              // 19 digits, even though it fits int64
 		{"18446744073709551616", 0, ErrOverflow},
+		{"050000", 0, ErrSyntax}, // zero-padded
+		{"00", 0, ErrSyntax},
+		{"-0", 0, ErrSyntax},
+		{"0000000000000000000001", 0, ErrSyntax},
 		{"", 0, ErrSyntax},
 		{"-50000", 0, ErrSyntax},
 		{"+50000", 0, ErrSyntax},
@@ -208,6 +296,9 @@ func TestParseFormatRoundTrip(t *testing.T) {
 		}
 		if got != a {
 			t.Fatalf("round trip %d -> %q -> %d", a, s, got)
+		}
+		if a > 999_999_999_999_999_999 {
+			continue // beyond the 18-digit canonical units form
 		}
 		u, err := ParseUnits(a.String())
 		if err != nil || u != a {
@@ -254,7 +345,7 @@ func TestJSONRoundTrip(t *testing.T) {
 	type body struct {
 		Amount Amount `json:"amount"`
 	}
-	for _, a := range []Amount{0, 1, 50_000, USDC, Max} {
+	for _, a := range []Amount{0, 1, 50_000, USDC, -50_000, -1, 999_999_999_999_999_999, -999_999_999_999_999_999} {
 		b, err := json.Marshal(body{a})
 		if err != nil {
 			t.Fatal(err)
@@ -276,11 +367,18 @@ func TestJSONUnmarshalRejects(t *testing.T) {
 		`null`,                  // null
 		`true`,                  // bool
 		`"0.05"`,                // decimal USDC is not the wire form
-		`"-50000"`,              // negative inbound
-		`"+50000"`,              // sign
+		`"+50000"`,              // plus sign
+		`"-0"`,                  // negative zero
+		`"--5"`,                 // double sign
+		`"-"`,                   // bare sign
+		`"00"`,                  // leading zero
+		`"050000"`,              // zero-padded
+		`"-050000"`,             // zero-padded negative
+		`"1000000000000000000"`, // 19 digits
+		`"9223372036854775807"`, // 19 digits, even though it fits int64
 		`""`,                    // empty
 		`" 50000"`,              // space
-		`"9223372036854775808"`, // overflow
+		`"\u0035"`,              // escape: would not re-marshal to the same bytes
 		`"50000`,                // malformed string
 		`{"amount":"50000"}`,    // object
 	} {
@@ -297,6 +395,14 @@ func TestJSONUnmarshalRejects(t *testing.T) {
 	if !errors.Is(err, ErrOverflow) {
 		t.Fatalf("err = %v, want ErrOverflow", err)
 	}
+	err = json.Unmarshal([]byte(`{"amount":"-0"}`), &v)
+	if !errors.Is(err, ErrSyntax) {
+		t.Fatalf("err = %v, want ErrSyntax", err)
+	}
+	err = json.Unmarshal([]byte(`{"amount":"-1000000000000000000"}`), &v)
+	if !errors.Is(err, ErrOverflow) {
+		t.Fatalf("err = %v, want ErrOverflow", err)
+	}
 }
 
 func FuzzParse(f *testing.F) {
@@ -309,14 +415,24 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		a, err := Parse(s)
-		if err != nil {
+		want, ok := parseOracle(s)
+		if !ok {
+			if err == nil {
+				t.Fatalf("Parse(%q) = %d, oracle rejects it", s, a)
+			}
 			if a != 0 {
 				t.Fatalf("Parse(%q) returned %d with error %v", s, a, err)
 			}
+			if !errors.Is(err, ErrSyntax) && !errors.Is(err, ErrTooPrecise) && !errors.Is(err, ErrOverflow) {
+				t.Fatalf("Parse(%q) err = %v, not a package sentinel", s, err)
+			}
 			return
 		}
-		if a.IsNegative() {
-			t.Fatalf("Parse(%q) = %d, negative", s, a)
+		if err != nil {
+			t.Fatalf("Parse(%q) err = %v, oracle accepts it as %d", s, err, want)
+		}
+		if a != want {
+			t.Fatalf("Parse(%q) = %d, oracle says %d", s, a, want)
 		}
 		formatted := a.Format()
 		b, err := Parse(formatted)
@@ -329,9 +445,53 @@ func FuzzParse(f *testing.F) {
 		if formatted != b.Format() {
 			t.Fatalf("Format not canonical: %q vs %q", formatted, b.Format())
 		}
-		u, err := ParseUnits(a.String())
-		if err != nil || u != a {
-			t.Fatalf("ParseUnits(String(%d)) = %d, %v", a, u, err)
+	})
+}
+
+// decimalUSDC is the oracle's grammar for Parse, written independently of the implementation.
+var decimalUSDC = regexp.MustCompile(`^([0-9]+)(?:\.([0-9]{1,6}))?$`)
+
+// parseOracle computes Parse's expected result with math/big: ok is false whenever Parse must fail.
+func parseOracle(s string) (Amount, bool) {
+	m := decimalUSDC.FindStringSubmatch(s)
+	if m == nil {
+		return 0, false
+	}
+	whole, ok := new(big.Int).SetString(m[1], 10)
+	if !ok {
+		return 0, false
+	}
+	frac := big.NewInt(0)
+	if m[2] != "" {
+		frac.SetString(m[2]+strings.Repeat("0", 6-len(m[2])), 10)
+	}
+	v := whole.Mul(whole, big.NewInt(1_000_000))
+	v.Add(v, frac)
+	if !v.IsInt64() {
+		return 0, false
+	}
+	return Amount(v.Int64()), true
+}
+
+func FuzzUnmarshalJSON(f *testing.F) {
+	for _, s := range []string{
+		`"0"`, `"50000"`, `"-50000"`, `"999999999999999999"`, `"-999999999999999999"`,
+		`"1000000000000000000"`, `"-0"`, `"00"`, `"050000"`, `"+1"`, `"0.05"`, `""`, `"-"`,
+		`"\u0035"`, `50000`, `null`, `"`, `"5`, `{}`, `[]`,
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, in []byte) {
+		var a Amount
+		if err := a.UnmarshalJSON(in); err != nil {
+			return
+		}
+		out, err := a.MarshalJSON()
+		if err != nil {
+			t.Fatalf("MarshalJSON(%d): %v", a, err)
+		}
+		if !bytes.Equal(in, out) {
+			t.Fatalf("UnmarshalJSON(%q) = %d re-marshals to %q", in, a, out)
 		}
 	})
 }

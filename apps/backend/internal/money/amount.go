@@ -1,15 +1,21 @@
 package money
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 )
 
 // Decimals is the number of decimal places of USDC.
 const Decimals = 6
+
+// maxUnitsDigits bounds the canonical units string: 18 digits always fit in int64, 19 may not.
+const maxUnitsDigits = 18
+
+// maxEcho is how much of a rejected input an error message repeats.
+const maxEcho = 32
 
 // Amount is a count of atomic USDC units: 1 USDC = 1_000_000 units (D-08).
 type Amount int64
@@ -28,9 +34,10 @@ const (
 
 // Errors returned by arithmetic and parsing. Callers match them with errors.Is.
 var (
-	ErrOverflow   = errors.New("money: amount overflows int64")
-	ErrSyntax     = errors.New("money: invalid amount syntax")
-	ErrTooPrecise = errors.New("money: more than 6 decimal places")
+	ErrOverflow    = errors.New("money: amount overflows int64")
+	ErrSyntax      = errors.New("money: invalid amount syntax")
+	ErrTooPrecise  = errors.New("money: more than 6 decimal places")
+	ErrNotPositive = errors.New("money: amount must be positive")
 )
 
 // Add returns a+b, or ErrOverflow if the result does not fit in int64.
@@ -38,7 +45,7 @@ func Add(a, b Amount) (Amount, error) {
 	s := a + b
 	// Overflow happened iff both operands have the same sign and the result's sign differs.
 	if (a >= 0) == (b >= 0) && (s >= 0) != (a >= 0) {
-		return 0, fmt.Errorf("add %d + %d: %w", a, b, ErrOverflow)
+		return 0, fmt.Errorf("%w: add %d + %d", ErrOverflow, a, b)
 	}
 	return s, nil
 }
@@ -48,9 +55,22 @@ func Sub(a, b Amount) (Amount, error) {
 	d := a - b
 	// Overflow happened iff the operands have different signs and the result's sign differs from a's.
 	if (a >= 0) != (b >= 0) && (d >= 0) != (a >= 0) {
-		return 0, fmt.Errorf("sub %d - %d: %w", a, b, ErrOverflow)
+		return 0, fmt.Errorf("%w: sub %d - %d", ErrOverflow, a, b)
 	}
 	return d, nil
+}
+
+// Sum adds all amounts, or returns ErrOverflow if any partial sum does not fit in int64.
+// Sum of nothing is Zero.
+func Sum(amounts ...Amount) (Amount, error) {
+	var total Amount
+	for _, a := range amounts {
+		var err error
+		if total, err = Add(total, a); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
 }
 
 // Add returns a+b; see the package-level Add.
@@ -58,6 +78,14 @@ func (a Amount) Add(b Amount) (Amount, error) { return Add(a, b) }
 
 // Sub returns a-b; see the package-level Sub.
 func (a Amount) Sub(b Amount) (Amount, error) { return Sub(a, b) }
+
+// Neg returns -a, or ErrOverflow for Min, whose negation does not fit in int64.
+func (a Amount) Neg() (Amount, error) {
+	if a == Min {
+		return 0, fmt.Errorf("%w: neg %d", ErrOverflow, a)
+	}
+	return -a, nil
+}
 
 // Cmp returns -1 if a < b, 0 if a == b and +1 if a > b.
 func (a Amount) Cmp(b Amount) int {
@@ -96,9 +124,7 @@ func (a Amount) Format() string {
 	}
 	whole := strconv.FormatUint(mag/uint64(USDC), 10)
 	frac := strconv.FormatUint(mag%uint64(USDC), 10)
-	for len(frac) < Decimals {
-		frac = "0" + frac
-	}
+	frac = strings.Repeat("0", Decimals-len(frac)) + frac
 	if neg {
 		return "-" + whole + "." + frac
 	}
@@ -106,81 +132,99 @@ func (a Amount) Format() string {
 }
 
 // Parse parses a non-negative decimal USDC string such as "0.05", "12" or "1.000001" into atomic units.
-// The grammar is DIGITS [ "." DIGITS ]. It rejects empty input, signs, spaces, exponents, a leading or
-// trailing dot, more than six decimals (ErrTooPrecise) and values above Max (ErrOverflow).
+// The grammar is DIGITS [ "." DIGITS ]; leading zeros are allowed. It rejects empty input, signs,
+// spaces, exponents, a leading or trailing dot (ErrSyntax), more than six decimals (ErrTooPrecise) and
+// values above Max (ErrOverflow). Zero is accepted; use ParsePositive at an API boundary.
 func Parse(s string) (Amount, error) {
-	whole, frac, hasDot := cut(s, '.')
-	if hasDot && frac == "" {
-		return 0, fmt.Errorf("parse %q: %w", s, ErrSyntax)
-	}
+	whole, frac, hasDot := strings.Cut(s, ".")
 	w, err := parseDigits(whole)
 	if err != nil {
-		return 0, fmt.Errorf("parse %q: %w", s, err)
+		return 0, fmt.Errorf("%w: parse %s", err, echo(s))
 	}
 	var f uint64
 	if hasDot {
-		if err := checkDigits(frac); err != nil {
-			return 0, fmt.Errorf("parse %q: %w", s, err)
+		if !isDigits(frac) {
+			return 0, fmt.Errorf("%w: parse %s", ErrSyntax, echo(s))
 		}
 		if len(frac) > Decimals {
-			return 0, fmt.Errorf("parse %q: %w", s, ErrTooPrecise)
+			return 0, fmt.Errorf("%w: parse %s", ErrTooPrecise, echo(s))
 		}
-		f, _ = parseDigits(frac) // at most 6 checked digits: cannot fail
-		for i := len(frac); i < Decimals; i++ {
+		for i := 0; i < Decimals; i++ {
 			f *= 10
+			if i < len(frac) {
+				f += uint64(frac[i] - '0')
+			}
 		}
 	}
-	if w > uint64(Max)/uint64(USDC) {
-		return 0, fmt.Errorf("parse %q: %w", s, ErrOverflow)
+	if w > uint64(Max)/uint64(USDC) || w*uint64(USDC)+f > uint64(Max) {
+		return 0, fmt.Errorf("%w: parse %s", ErrOverflow, echo(s))
 	}
-	v := w*uint64(USDC) + f
-	if v > uint64(Max) {
-		return 0, fmt.Errorf("parse %q: %w", s, ErrOverflow)
-	}
-	return Amount(v), nil
+	return Amount(w*uint64(USDC) + f), nil
 }
 
-// ParseUnits parses a non-negative decimal integer count of atomic units such as "50000".
-// It rejects empty input, signs, spaces, dots and values above Max (ErrOverflow).
+// ParsePositive is Parse that also rejects zero with ErrNotPositive.
+func ParsePositive(s string) (Amount, error) {
+	return positive(s)(Parse(s))
+}
+
+// ParseUnits parses a canonical non-negative count of atomic units such as "50000":
+// "0" or 1–18 digits without a leading zero. Anything else is ErrSyntax, more than 18 digits is
+// ErrOverflow. Zero is accepted; use ParseUnitsPositive at an API boundary.
 func ParseUnits(s string) (Amount, error) {
-	v, err := parseDigits(s)
-	if err != nil {
-		return 0, fmt.Errorf("parse units %q: %w", s, err)
+	if len(s) > maxUnitsDigits && isDigits(s) && s[0] != '0' {
+		return 0, fmt.Errorf("%w: parse units %s", ErrOverflow, echo(s))
 	}
-	if v > uint64(Max) {
-		return 0, fmt.Errorf("parse units %q: %w", s, ErrOverflow)
+	if !isCanonicalUnits(s) {
+		return 0, fmt.Errorf("%w: parse units %s", ErrSyntax, echo(s))
 	}
+	v, _ := strconv.ParseInt(s, 10, 64) // ≤ 18 checked digits: cannot fail
 	return Amount(v), nil
 }
 
-// cut splits s around the first sep.
-func cut(s string, sep byte) (before, after string, found bool) {
-	for i := 0; i < len(s); i++ {
-		if s[i] == sep {
-			return s[:i], s[i+1:], true
-		}
-	}
-	return s, "", false
+// ParseUnitsPositive is ParseUnits that also rejects zero with ErrNotPositive.
+func ParseUnitsPositive(s string) (Amount, error) {
+	return positive(s)(ParseUnits(s))
 }
 
-// checkDigits reports ErrSyntax unless s is one or more ASCII digits.
-func checkDigits(s string) error {
+// positive returns a check that turns a parsed zero into ErrNotPositive.
+func positive(s string) func(Amount, error) (Amount, error) {
+	return func(a Amount, err error) (Amount, error) {
+		if err != nil {
+			return 0, err
+		}
+		if a == 0 {
+			return 0, fmt.Errorf("%w: parse %s", ErrNotPositive, echo(s))
+		}
+		return a, nil
+	}
+}
+
+// isCanonicalUnits reports whether s matches ^(0|[1-9][0-9]{0,17})$.
+func isCanonicalUnits(s string) bool {
+	if s == "0" {
+		return true
+	}
+	return len(s) <= maxUnitsDigits && isDigits(s) && s[0] != '0'
+}
+
+// isDigits reports whether s is one or more ASCII digits.
+func isDigits(s string) bool {
 	if s == "" {
-		return ErrSyntax
+		return false
 	}
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
-			return ErrSyntax
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 // parseDigits parses one or more ASCII digits into a uint64. Unlike strconv it accepts nothing
 // else: no sign, no underscores, no base prefix.
 func parseDigits(s string) (uint64, error) {
-	if err := checkDigits(s); err != nil {
-		return 0, err
+	if !isDigits(s) {
+		return 0, ErrSyntax
 	}
 	var v uint64
 	for i := 0; i < len(s); i++ {
@@ -193,26 +237,40 @@ func parseDigits(s string) (uint64, error) {
 	return v, nil
 }
 
+// echo quotes s for an error message, truncated to maxEcho bytes.
+func echo(s string) string {
+	if len(s) > maxEcho {
+		return strconv.Quote(s[:maxEcho]) + "..."
+	}
+	return strconv.Quote(s)
+}
+
 // MarshalJSON writes the amount as a JSON string of atomic units, e.g. "50000" (D-08).
 // Negative amounts (signed ledger postings) are written with a leading "-".
 func (a Amount) MarshalJSON() ([]byte, error) {
 	return []byte(`"` + a.String() + `"`), nil
 }
 
-// UnmarshalJSON accepts only a JSON string holding a non-negative count of atomic units (D-08).
-// JSON numbers, null and decimal USDC strings such as "0.05" are rejected, so the wire has exactly
-// one representation.
+// UnmarshalJSON accepts only a JSON string holding a canonical count of atomic units,
+// ^"-?(0|[1-9][0-9]{0,17})"$ with "-0" rejected, so every accepted input re-marshals to the same
+// bytes (D-08). The optional "-" lets signed ledger amounts round-trip; inbound request fields must
+// still be checked with IsPositive. Numbers, null, escapes and decimal USDC strings are rejected.
 func (a *Amount) UnmarshalJSON(b []byte) error {
-	if len(b) == 0 || b[0] != '"' {
-		return fmt.Errorf("money: amount must be a JSON string of atomic units, got %s: %w", b, ErrSyntax)
+	s := string(b)
+	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
+		return fmt.Errorf("%w: amount must be a JSON string of atomic units, got %s", ErrSyntax, echo(s))
 	}
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return fmt.Errorf("money: decode amount: %w", err)
-	}
-	v, err := ParseUnits(s)
+	units := s[1 : len(s)-1]
+	digits, neg := strings.CutPrefix(units, "-")
+	v, err := ParseUnits(digits)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: unmarshal %s", errors.Unwrap(err), echo(s))
+	}
+	if neg {
+		if v == 0 {
+			return fmt.Errorf("%w: unmarshal %s", ErrSyntax, echo(s))
+		}
+		v = -v
 	}
 	*a = v
 	return nil
