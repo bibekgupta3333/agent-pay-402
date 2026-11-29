@@ -37,19 +37,25 @@ embedded versions are applied.
 
 | File | Milestone | Contents |
 |------|-----------|----------|
-| `0001_init.sql` | M1 | `forbid_mutation()`, `agents`, `agent_api_keys`, `wallets`, `merchants`, `services` |
-| `0002_seed_catalog.sql` | M1 | The demo merchant and the five catalog services (D-24) |
-| `0003_gateway_sales.sql` | M1 | `gateway_sales` (seller side) |
-| `0004_payments.sql` | M2 | `payments`, `payment_events`, `idempotency_keys` |
-| `0005_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings` + balance trigger, `budgets` |
-| `0006_policy_recon.sql` | M3 | `policies`, reconciler columns on `payments`, `reconciliation_runs`, `reconciliation_results` |
-| `0007_outbox.sql` | M4 | `outbox_events` |
+| `0001_init.sql` | M0 | Baseline: the `pgcrypto` extension (shipped before any domain table) |
+| `0002_catalog.sql` | M1 | `merchants`, `services` (§2.1) and the demo merchant plus the five catalog services (§2.2, D-24) |
+| `NNNN_agents.sql` | M1 | `forbid_mutation()`, `agents`, `agent_api_keys`, `wallets` (§2.1) |
+| `NNNN_gateway_sales.sql` | M1 | `gateway_sales` (seller side) |
+| `NNNN_payments.sql` | M2 | `payments`, `payment_events`, `idempotency_keys` |
+| `NNNN_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings` + balance trigger, `budgets` |
+| `NNNN_policy_recon.sql` | M3 | `policies`, reconciler columns on `payments`, `reconciliation_runs`, `reconciliation_results` |
+| `NNNN_outbox.sql` | M4 | `outbox_events` |
+
+Rows after `0002` take the next free number when they merge (the runner refuses gaps and duplicates), in the
+order listed.
 
 No migration for the demo (D-51): demo agents are ordinary `agents` rows and demo results are not stored (§2.8).
 
 ## 2. Schema
 
-### 2.1 `0001_init.sql` (M1)
+### 2.1 Core tables (M1)
+
+`merchants` and `services` ship in `0002_catalog.sql`; the agent tables follow in their own migration (§1).
 
 ```sql
 CREATE FUNCTION forbid_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -113,7 +119,7 @@ CREATE INDEX services_merchant    ON services (merchant_id);
 The `network` CHECK makes "testnet only" (D-06) a database fact, not just config. `services` has no `status` or
 `version` column: nothing edits a service at runtime; a catalog change is a new migration.
 
-### 2.2 `0002_seed_catalog.sql` (M1)
+### 2.2 Catalog seed, in `0002_catalog.sql` (M1)
 
 ```sql
 -- D-24: the five demo APIs. Fixed UUIDs so docs, the demo runner and tests can name them.
@@ -159,7 +165,7 @@ INSERT INTO services (id, merchant_id, name, description, method, gateway_path, 
   data, not a secret (D-48). The merchant's revenue account is created by the ledger migration's backfill (§2.5).
 - The asset is Base Sepolia USDC, lowercase to satisfy the address `CHECK`.
 
-### 2.3 `0003_gateway_sales.sql` (M1, seller side)
+### 2.3 `NNNN_gateway_sales.sql` (M1, seller side)
 
 ```sql
 CREATE TABLE gateway_sales (                          -- one row per paid request seen by the gateway (D-05)
@@ -184,7 +190,7 @@ CREATE INDEX gateway_sales_service ON gateway_sales (service_id, created_at DESC
 
 The buyer and seller sides share no tables except the catalog (D-02); the gateway never reads `payments`.
 
-### 2.4 `0004_payments.sql` (M2)
+### 2.4 `NNNN_payments.sql` (M2)
 
 ```sql
 CREATE TABLE payments (
@@ -255,7 +261,7 @@ CREATE INDEX idempotency_keys_expiry ON idempotency_keys (expires_at);
 `FOR UPDATE` and compare the hash" (lease protocol in system-design.md §4). The `CHECK` on `payments` encodes D-16 at the row level: nothing is signed or submitted without a
 stored nonce and payload.
 
-### 2.5 `0005_ledger.sql` (M2)
+### 2.5 `NNNN_ledger.sql` (M2)
 
 ```sql
 CREATE TABLE accounts (                       -- D-10
@@ -341,7 +347,7 @@ INSERT INTO accounts (code, kind, merchant_id)                           -- the 
 - `chain:inbound` (D-10) is the seller side's counter-account for money arriving on chain from outside buyers (the
   two sides share no state, D-02), so a sale posts `chain:inbound −, merchant revenue +`.
 
-### 2.6 `0006_policy_recon.sql` (M3)
+### 2.6 `NNNN_policy_recon.sql` (M3)
 
 ```sql
 CREATE TABLE policies (                       -- policies are data (D-22)
@@ -392,7 +398,7 @@ CREATE INDEX reconciliation_results_mismatch ON reconciliation_results (created_
 
 Sweep runs that changed nothing are not recorded (one row every 30 s would be noise).
 
-### 2.7 `0007_outbox.sql` (M4)
+### 2.7 `NNNN_outbox.sql` (M4)
 
 ```sql
 CREATE TABLE outbox_events (                  -- inserted in the same tx as the state change (D-25)
