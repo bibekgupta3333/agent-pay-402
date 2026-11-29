@@ -96,6 +96,7 @@ func TestAgentAuthRejects(t *testing.T) {
 		"too long":      bearer("Bearer " + strings.Repeat("a", 513)),
 		"unknown key":   bearer("Bearer apk_test_NOTAKEY"),
 		"key as scheme": bearer(agentKey),
+		"leading space": bearer(" Bearer " + agentKey),
 	}
 	for name, hdr := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -215,8 +216,10 @@ func TestCredentialsNeverLogged(t *testing.T) {
 	if logs.Len() == 0 {
 		t.Fatal("no logs captured")
 	}
-	if strings.Contains(logs.String(), "KEEPMEOUTOFLOGS") || strings.Contains(logs.String(), "Bearer") {
-		t.Fatalf("credential in logs:\n%s", logs)
+	for _, secret := range []string{agentKey, adminToken, "KEEPMEOUTOFLOGS", "Bearer"} {
+		if strings.Contains(logs.String(), secret) {
+			t.Fatalf("%q in logs:\n%s", secret, logs)
+		}
 	}
 }
 
@@ -234,6 +237,11 @@ func TestBearerToken(t *testing.T) {
 		{"Token abc", "", false},
 		{"", "", false},
 		{"Bearer " + strings.Repeat("a", 512), strings.Repeat("a", 512), true},
+		{"Bearer " + strings.Repeat("a", 513), "", false},
+		{"Bearer ", "", false},
+		{"Bearer", "", false},
+		{" Bearer x", "", false},
+		{"Bearer x ", "", false},
 	}
 	for _, tt := range tests {
 		got, ok := httpapi.BearerToken(tt.in)
