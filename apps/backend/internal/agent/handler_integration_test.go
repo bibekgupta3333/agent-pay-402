@@ -122,6 +122,16 @@ func TestListAndPatchAgainstPostgres(t *testing.T) {
 	if _, err := svc.SetStatus(ctx, beta.ID, StatusActive, &one); !errors.Is(err, ErrVersionConflict) {
 		t.Fatalf("stale If-Match: err = %v", err)
 	}
+	two := 2
+	for _, m := range []*int{nil, &two} {
+		same, err := svc.SetStatus(ctx, beta.ID, StatusPaused, m)
+		if err != nil || same.Version != 2 || !same.UpdatedAt.Equal(a.UpdatedAt) {
+			t.Fatalf("no-op PATCH (If-Match %v) must not bump the version: %+v, %v", m, same, err)
+		}
+	}
+	if _, err := svc.SetStatus(ctx, beta.ID, StatusPaused, &one); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("no-op with a stale If-Match: err = %v, want ErrVersionConflict", err)
+	}
 	if _, err := svc.SetStatus(ctx, "0193a0a0-0000-7000-8000-000000000999", StatusActive, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown agent: err = %v", err)
 	}

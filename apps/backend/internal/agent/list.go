@@ -112,7 +112,8 @@ LIMIT $5`, status, prefix, afterT, afterID, q.Limit+1)
 }
 
 // SetStatus pauses or resumes an agent and bumps its version. ifMatch, when set, must equal
-// the current version (ErrVersionConflict otherwise). An unknown agent is ErrNotFound.
+// the current version (ErrVersionConflict otherwise). Setting the status the agent already has
+// changes nothing, version included. An unknown agent is ErrNotFound.
 func (r *PostgresRepository) SetStatus(ctx context.Context, id string, s Status, ifMatch *int, now time.Time) (Agent, error) {
 	if !ids.Valid(id) {
 		return Agent{}, ErrNotFound
@@ -123,17 +124,24 @@ func (r *PostgresRepository) SetStatus(ctx context.Context, id string, s Status,
 	a, err := scanAgent(r.pool.QueryRow(ctx, `
 WITH a AS (
   UPDATE agents SET status = $2, version = version + 1, updated_at = $3
-  WHERE id = $1 AND ($4::int IS NULL OR version = $4)
+  WHERE id = $1 AND ($4::int IS NULL OR version = $4) AND status <> $2
   RETURNING *
 )
 SELECT a.id::text, a.name, a.status, a.version, COALESCE(w.address, ''), a.created_at, a.updated_at
 FROM a LEFT JOIN wallets w ON w.agent_id = a.id`, id, string(s), now, ifMatch))
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Nothing updated: either no such agent or the If-Match version is stale.
-		if _, gerr := r.Get(ctx, id); gerr != nil {
+		// Nothing updated: no such agent, a stale If-Match, or already in that status (a no-op).
+		cur, gerr := r.Get(ctx, id)
+		switch {
+		case gerr != nil:
 			return Agent{}, gerr
+		case ifMatch != nil && cur.Version != *ifMatch:
+			return Agent{}, ErrVersionConflict
+		case cur.Status == s:
+			return cur, nil
+		default: // the row changed between the UPDATE and the read
+			return Agent{}, ErrVersionConflict
 		}
-		return Agent{}, ErrVersionConflict
 	}
 	if err != nil {
 		return Agent{}, fmt.Errorf("set agent status: %w", err)
