@@ -190,7 +190,7 @@ only by the worker. `payment` writes outbox rows through `store`, never through 
 | `catalog` | Seeded, read-only service catalog (D-24); rows come from a migration, no write API | `Service`, `Repo` (reads only) | `Requirements(svc) x402.PaymentRequirements` |
 | `policy` | Spending rules (D-22) | `Engine` (loads policy + usage, calls `Evaluate`) | `Evaluate(policy, req, usage) Decision` |
 | `payment` | Buyer orchestrator and lifecycle (D-13..D-17) | `Orchestrator`, `Repo`, `SellerClient`; consumer-side interfaces `Reserver`, `Ledger`, `Events` | `Next(state, event) (State, error)`, `ClassifySellerResponse(resp) Outcome`, `BuildAuthorization(p, now)` |
-| `gateway` | Seller-side x402 proxy (D-02, D-05) | `Gateway` (`http.Handler`), `Upstream` (reverse proxy) | `BuildPaymentRequired(svc)`; reuses `x402` |
+| `gateway` | Seller-side x402 proxy (D-02, D-05) | `Gateway` (`Gin handler`), `Upstream` (reverse proxy) | `BuildPaymentRequired(svc)`; reuses `x402` |
 | `ledger` | Double-entry journal (D-09, D-10) | `Ledger` (posts entries in a tx), `Repo` | `FundEntry`, `ReserveEntry`, `SettleEntry`, `ReleaseEntry`, `RevenueEntry`, `Balanced(entry) error` |
 | `idempotency` | Key store with leases (D-15) | `Store` | `HashRequest(body) [32]byte`, `Decide(row, hash, now) Outcome` |
 | `reconcile` | Resolve `UNKNOWN`, restart sweep, daily report (D-18); `reconcile-trigger` consumer (D-43) | `Reconciler`, `Sweeper`, `Reporter` (goroutine loops), `TriggerConsumer` (calls `Reconciler.ResolveOne`), `Leader` (Postgres advisory lock) | `Resolve(state, used bool, blockTime, validBefore) Event`, `DiffDay(payments, transfers) Report` |

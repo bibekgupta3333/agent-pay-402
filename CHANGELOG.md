@@ -5,7 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+
+- Monorepo skeleton (D-52): Go module `apps/backend` with a documented package per module, stub mains for
+  `agentpayd`, `demo-merchant` and `mockfacilitator`, build version stamping, a `test/` module joined by `go.work`,
+  placeholders for `apps/agent`, `apps/web` and `infra/`; Apache-2.0 `LICENSE` (D-41); PR template.
+
 ### Changed
+
+- D-29: Gin is the HTTP framework for all Go servers (routing, middleware, binding); everything else stays stdlib.
+- D-39: Go module paths follow the GitHub repo: `github.com/bibekgupta3333/agent-pay-402/{apps/backend,test}`.
+- D-40: no WBS IDs in commit messages or PR titles.
+- D-41: license decided, Apache-2.0.
 
 - D-46: personal AWS account only, never a company account; `AWS_PROFILE=agentpay`, Makefile account/profile guard,
   Terraform `allowed_account_ids`.

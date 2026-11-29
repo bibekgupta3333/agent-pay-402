@@ -86,7 +86,7 @@ Task-level breakdown: [`../WBS.md`](../WBS.md). Goals, exit criteria and schedul
 
 | ID | Topic | Status | Decision | Milestone |
 |----|-------|--------|----------|-----------|
-| D-29 | "Own framework" rule | Decided | Prefer the standard library and our own small code over frameworks. **Go:** `net/http` (1.22+ routing), `log/slog`, `database/sql`-free `pgx/v5`, `go-ethereum` only for crypto/ABI/RPC, our own migration runner (embedded SQL). No web framework, no ORM, no DI container. **Python:** stdlib + `httpx` (+ optional `anthropic` for LLM mode); no LangChain/agent frameworks. **Web:** Next.js only. Infra clients allowed: `github.com/redis/go-redis/v9` (D-42) and `github.com/nats-io/nats.go` (D-43). Dev/test tools are allowed without a row: `golangci-lint`, `pytest`, `ruff`, ESLint, `vitest`, Terraform, Helm, kind, `kubeconform`, `oras` (Artifact Hub metadata, D-45), the Prometheus client. Any other new dependency needs a line in this table. | M0 |
+| D-29 | "Own framework" rule | Decided | Prefer the standard library and our own small code over frameworks. **Go:** **Gin** (`github.com/gin-gonic/gin`) for HTTP routing, middleware and binding in every Go server (`agentpayd` api/gateway, `demo-merchant`, `mockfacilitator`; changed 2026-11-29 from `net/http` routing; the gateway still proxies with `net/http/httputil.ReverseProxy` inside a Gin handler), `log/slog` (Gin's default logger is replaced by slog middleware), `database/sql`-free `pgx/v5`, `go-ethereum` only for crypto/ABI/RPC, our own migration runner (embedded SQL). Gin is the only web framework; no ORM, no DI container, handlers stay thin and call services. **Python:** stdlib + `httpx` (+ optional `anthropic` for LLM mode); no LangChain/agent frameworks. **Web:** Next.js only. Infra clients allowed: `github.com/redis/go-redis/v9` (D-42) and `github.com/nats-io/nats.go` (D-43). Dev/test tools are allowed without a row: `golangci-lint`, `pytest`, `ruff`, ESLint, `vitest`, Terraform, Helm, kind, `kubeconform`, `oras` (Artifact Hub metadata, D-45), the Prometheus client. Any other new dependency needs a line in this table. | M0 |
 | D-30 | Code style: 70 % OOP / 30 % functional | Decided | **OOP (~70 %):** services, repositories, clients and handlers are structs with methods, built by constructors, depending on small interfaces (constructor injection). **Functional (~30 %):** domain rules are pure functions over values: money math, x402 encode/decode, state transitions, policy evaluation, ledger posting builders, HMAC signing. Pure code has no I/O, no clock (time is passed in), and table-driven tests. Details: [`coding-standards.md`](coding-standards.md). Exception to "interfaces at the consumer": `facilitator.Facilitator` and `signer.Signer` live with their implementations because several packages consume them. | M0 |
 | D-31 | Database | Decided | PostgreSQL 16. Every money-moving write happens inside one `store.WithTx` call. Isolation: `READ COMMITTED` plus conditional updates and row locks; `SERIALIZABLE` is not needed with D-12. | M2 |
 | D-32 | Time | Decided | Code that needs time takes a `clock.Clock` (interface with `Now()`); tests use a fake. Pure functions take `now time.Time` as a parameter. | M1 |
@@ -96,9 +96,9 @@ Task-level breakdown: [`../WBS.md`](../WBS.md). Goals, exit criteria and schedul
 | D-36 | Local run | Decided | Inner loop: `docker compose up` brings up Postgres, Redis, NATS, `agentpayd all`, `demo-merchant`, `mockfacilitator`, the dashboard. Cluster loop: `make kind-up` installs the same Helm chart on kind (D-44). Real-chain mode is a config switch (`FACILITATOR=public`). | M0 |
 | D-37 | CI | Decided | GitHub Actions: Go fmt/vet/lint/test (+race) with Postgres, Redis and NATS services, Python lint/test, web lint/build, `helm lint` + `kubeconform` for both charts and the Argo CD manifests (M6). On a tag: build multi-arch (amd64 + arm64) images, package and push both charts to the OCI store (D-45), then **open a PR** (with a GitHub App installation token, because PRs opened with `GITHUB_TOKEN` don't trigger CI) that bumps `targetRevision`/image tags in `infra/gitops/` — merging it is the deploy (D-50). Nightly: kind smoke test. CI never talks to AWS or the cluster. | M0 / M6 |
 | D-38 | Cloud | Decided | **Superseded by D-46** (EKS instead of ECS Fargate, 2026-11-28). | — |
-| D-39 | Module path, versions | Decided | Go 1.26, module `github.com/bibekgupta3333/agentpay`. Python 3.12. Node 22. | M0 |
-| D-40 | Git ownership | Decided | All commits authored and committed as `bibekgupta3333 <bibekgupta3333@gmail.com>`. No co-author trailers. Conventional Commits. | M0 |
-| D-41 | License | Open | MIT or Apache-2.0. Decide before the repo is made public. | M0 |
+| D-39 | Module path, versions | Decided | Go 1.26, modules `github.com/bibekgupta3333/agent-pay-402/apps/backend` and `github.com/bibekgupta3333/agent-pay-402/test` (match the GitHub repo `bibekgupta3333/agent-pay-402`). Python 3.12. Node 22. | M0 |
+| D-40 | Git ownership | Decided | All commits authored and committed as `bibekgupta3333 <bibekgupta3333@gmail.com>`. No co-author trailers. Conventional Commits; commit messages and PR titles never contain WBS IDs (the WBS links to PRs, not the other way round). | M0 |
+| D-41 | License | Decided | Apache-2.0 (same as the raftkv reference project; the repo is public). | M0 |
 
 ### Infrastructure (added 2026-11-28)
 
@@ -123,9 +123,9 @@ cross-cutting at the top level. Go paths in the docs (`cmd/…`, `internal/…`,
 `apps/backend`, which holds the Go module.
 
 ```text
-agentpay/
+agent-pay-402/
 ├── apps/
-│   ├── backend/                # Go module github.com/bibekgupta3333/agentpay (D-39)
+│   ├── backend/                # Go module …/agent-pay-402/apps/backend (D-39)
 │   │   ├── cmd/
 │   │   │   ├── agentpayd/      # the monolith: api | gateway | worker | all | migrate (D-01)
 │   │   │   ├── demo-merchant/  # the five "paid" demo APIs
@@ -155,7 +155,7 @@ agentpay/
 │   └── terraform/
 │       ├── bootstrap/          # state bucket, Budgets alarm (kept, D-46)
 │       └── eks/                # EKS, node group, Argo CD bootstrap, secrets (D-46, D-48)
-├── test/                       # Go module …/agentpay/test: black-box tests against a running stack
+├── test/                       # Go module …/agent-pay-402/test: black-box tests against a running stack
 │   ├── e2e/                    # demo scenarios + purchase flows over HTTP
 │   ├── concurrency/            # D-12 / D-15 races over HTTP, checked with SQL
 │   ├── outage/                 # Redis / NATS stopped mid-test

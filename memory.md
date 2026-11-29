@@ -2,6 +2,19 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — Gin, module paths, first PR
+
+- **Gin replaces `net/http` routing (D-29), at the user's request.** Gin is the *only* framework allowed: it covers
+  routing, middleware and request binding, where it saves real boilerplate. Everything with money semantics stays our
+  own code (no ORM, no DI container). The seller gateway still proxies with `httputil.ReverseProxy` inside a Gin
+  handler, because Gin has no proxy of its own. Gin's default logger is swapped for slog middleware so logs stay JSON
+  with `payment_id`/`request_id`.
+- **Module paths follow the repo name** (`github.com/bibekgupta3333/agent-pay-402/apps/backend`, D-39). The plan
+  said `…/agentpay`, but a module path that doesn't match the repo breaks `go get` and confuses tooling.
+- **Review loop:** every PR gets an independent reviewer agent that sees only the diff and the binding docs, then a
+  merge. PR #1's review caught two doc leftovers a self-review missed (a `mux.HandleFunc` example under a Gin claim,
+  and an old module path in the layout tree) — keep the reviewer independent.
+
 ## 2026-11-29 — Personal AWS account only
 
 - **Never use the Bamboo company AWS accounts** (local profiles `bamboo.prod-au`, `bamboo.develop-au`) for this

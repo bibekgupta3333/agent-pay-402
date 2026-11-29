@@ -4,8 +4,7 @@ Builds on [design-decisions.md](design-decisions.md) (`D-xx`). Related: [archite
 [system-design.md](system-design.md), [data-model.md](data-model.md), [x402-protocol.md](x402-protocol.md),
 [wireframes.md](wireframes.md).
 
-`agentpayd` exposes three HTTP surfaces. All are plain `net/http` with Go 1.22+ pattern
-routing (`mux.HandleFunc("POST /v1/purchases", ...)`, D-29).
+`agentpayd` exposes three HTTP surfaces. All are Gin routers (`r.POST("/v1/purchases", h.Create)`, D-29).
 
 | Surface | Listener | Callers | Auth |
 |---------|----------|---------|------|

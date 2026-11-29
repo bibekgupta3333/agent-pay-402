@@ -49,7 +49,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 | Milestone | Theme | Done / Leaves | Est. weeks | Status | Tag |
 |-----------|-------|---------------|------------|--------|-----|
-| M0 | Repo setup, tooling, skeleton, local stack | 0/17 | 0.5 | Not started | `v0.0.1` |
+| M0 | Repo setup, tooling, skeleton, local stack | 4/17 | 0.5 | In progress | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 0/24 | 1 | Not started | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 0/28 | 1 | Not started | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
@@ -57,18 +57,18 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **0/171** | **6.5** | | |
+| **Total** | | **4/171** | **6.5** | | |
 
 ---
 
 ## 0. M0 — Repo setup, tooling, skeleton, local stack
 
 - [ ] **0.1 Repository skeleton**
-  - [ ] 0.1.1 Monorepo skeleton per D-52: `apps/{backend,agent,web}`, `infra/`, `test/`, `docs/`; `go mod init github.com/bibekgupta3333/agentpay` in `apps/backend` and `…/agentpay/test` in `test/`, joined by a root `go.work` (Go 1.26, D-39); root `Makefile` delegates to each app → `go build ./...` passes in both modules; `make help` lists app and infra targets
-  - [ ] 0.1.2 Directory layout from design-decisions.md (a `doc.go` per package) and stub mains for `agentpayd`, `demo-merchant`, `mockfacilitator` with version stamped via `-ldflags` → `go vet ./...` passes, `agentpayd --version` prints version and git SHA
-  - [ ] 0.1.3 README (pitch, testnet-only warning per D-06, doc links), CONTRIBUTING.md (Conventional Commits, author per D-40, WBS ticking rule), `.gitignore`, `.editorconfig`, PR template with a "WBS items ticked" checklist → render on GitHub
-  - [ ] 0.1.4 `CHANGELOG.md` (Keep a Changelog, `Unreleased`) and `memory.md` (decisions, gotchas, how-tos) → files exist with headings
-  - [ ] 0.1.5 Resolve D-41 (license) and add `LICENSE`; confirm D-29's dev-tool list covers everything M0 installs → design-decisions.md shows D-41 `Decided`, CHANGELOG entry
+  - [ ] 0.1.1 Monorepo skeleton per D-52: `apps/{backend,agent,web}`, `infra/`, `test/`, `docs/`; `go mod init github.com/bibekgupta3333/agent-pay-402/apps/backend` in `apps/backend` and `…/agent-pay-402/test` in `test/`, joined by a root `go.work` (Go 1.26, D-39); root `Makefile` delegates to each app → `go build ./...` passes in both modules; `make help` lists app and infra targets
+  - [x] 0.1.2 Directory layout from design-decisions.md (a `doc.go` per package) and stub mains for `agentpayd`, `demo-merchant`, `mockfacilitator` with version stamped via `-ldflags` → `go vet ./...` passes, `agentpayd --version` prints version and git SHA (#1)
+  - [x] 0.1.3 README (pitch, testnet-only warning per D-06, doc links), CONTRIBUTING.md (Conventional Commits, author per D-40, WBS ticking rule), `.gitignore`, `.editorconfig`, PR template with a "WBS items ticked" checklist → render on GitHub (#1)
+  - [x] 0.1.4 `CHANGELOG.md` (Keep a Changelog, `Unreleased`) and `memory.md` (decisions, gotchas, how-tos) → files exist with headings (#1)
+  - [x] 0.1.5 Resolve D-41 (license) and add `LICENSE`; confirm D-29's dev-tool list covers everything M0 installs → design-decisions.md shows D-41 `Decided`, CHANGELOG entry (#1)
   - [ ] 0.1.6 `agentpayd` mode skeleton (D-01): `agentpayd api|gateway|worker|all|migrate`; `all` starts the api, gateway and worker loops in one process, `migrate` applies migrations and exits 0, an unknown mode exits 2 with usage; each mode shuts down cleanly on `SIGTERM` → `TestModeDispatch` table, `agentpayd all` serves `/livez` on both ports
 - [ ] **0.2 Tooling**
   - [ ] 0.2.1 Makefile targets `help all fmt fmt-check lint test test-integration race build up down migrate audit clean` (`audit` is a stub until 2.7.1; `fuzz`, `outage`, `faults`, `demo`, `testnet-smoke`, `kind-up`, `kind-argocd`, `k8s-secrets`, `eks-up`, `eks-down` are added by the leaves that need them, testing.md §12) → `make help` lists each, `make all` (= `fmt-check lint test build`) passes
@@ -108,7 +108,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 1.4.3 Gateway: request without `PAYMENT-SIGNATURE` → `402` with `PAYMENT-REQUIRED` built from the catalog → `TestGateway402Golden`
   - [ ] 1.4.4 Gateway paid path in D-05 order: decode → `verify` → forward → `settle` only on upstream 2xx → `PAYMENT-RESPONSE` → `TestGatewaySettlesAfterUpstream`, `TestGatewayNoSettleOnUpstreamFailure`
 - [ ] **1.5 Buyer side: agents and minimal purchase path**
-  - [ ] 1.5.1 `internal/httpapi` skeleton: `net/http` routing, bearer auth (agent key) and admin-token middleware (D-20), problem+json errors (D-33), slog JSON with request ID, `/livez`, `/readyz` (Postgres ping + migrations applied), `/metrics` (D-34) → handler tests incl. `TestProblemJSONShape`, `TestReadyzFailsWithoutDB`
+  - [ ] 1.5.1 `internal/httpapi` skeleton: Gin router, bearer auth (agent key) and admin-token middleware (D-20), problem+json errors (D-33), slog JSON with request ID, `/livez`, `/readyz` (Postgres ping + migrations applied), `/metrics` (D-34) → handler tests incl. `TestProblemJSONShape`, `TestReadyzFailsWithoutDB`
   - [ ] 1.5.2 `agents`, `api_keys` (SHA-256), `wallets` (address, encrypted key) migrations; `POST /v1/admin/agents` creates agent + EOA and returns the key once (D-20, D-21) → `TestCreateAgentShowsKeyOnce` (integration)
   - [ ] 1.5.3 Minimal `POST /v1/purchases {service_id}`: call gateway → 402 → match → sign → retry with `PAYMENT-SIGNATURE` → return upstream body and settlement; payment row written at the end (no ledger or state machine yet, that is M2) → `TestMinimalPurchaseMock` (integration, mockfacilitator)
   - [ ] 1.5.4 Compose adds `agentpayd all`, `demo-merchant`, `mockfacilitator`; `FACILITATOR=mock|public` switch (D-36) → `make up`, then one `curl` purchase returns 200 with a `PAYMENT-RESPONSE`

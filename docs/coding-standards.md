@@ -53,11 +53,12 @@ func Next(s State, e Event) (State, error) { /* transition table lookup */ }
 
 ### Rules
 
-- **Stdlib first.** `net/http` routing (`mux.HandleFunc("POST /v1/purchases", h.Create)`), `log/slog`,
-  `encoding/json`, `crypto/*`. Allowed extra deps: `pgx/v5`, `go-ethereum` (crypto/ABI/RPC only), `go-redis/v9` (D-42),
+- **Gin for HTTP, stdlib for the rest.** Gin routing and middleware (`r.POST("/v1/purchases", h.Create)`, handlers
+  are methods on a handler struct taking `*gin.Context`), `log/slog`,
+  `encoding/json`, `crypto/*`. Allowed extra deps: `gin-gonic/gin` (HTTP only), `pgx/v5`, `go-ethereum` (crypto/ABI/RPC only), `go-redis/v9` (D-42),
   `nats.go` (D-43), `prometheus/client_golang`. Wrap Redis and NATS behind small interfaces
   (`ratelimit.Limiter`, `cache.Cache`, `events.Publisher`) so domain code and tests never import the clients. Anything else needs a row in design-decisions.md.
-- **No frameworks:** no Gin/Echo/Fiber, no ORM, no DI container, no code generators except `go generate` for mocks if
+- **No other frameworks:** Gin only (no Echo/Fiber/chi), no ORM, no DI container, no code generators except `go generate` for mocks if
   ever needed (prefer hand-written fakes).
 - **Constructor injection.** `NewX(deps)`; no package-level mutable state, no `init()` side effects.
 - **Interfaces at the consumer**, 1–3 methods. Don't export an interface just to mock a struct you own.
@@ -105,7 +106,7 @@ func Next(s State, e Event) (State, error) { /* transition table lookup */ }
 
 ## 6. Commits and reviews
 
-- Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`), referencing WBS leaves
-  (`feat(ledger): posting trigger (WBS 2.1.3)`).
+- Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`), no WBS IDs in commit messages or PR titles
+  (`feat(ledger): posting trigger`).
 - Author **and** committer: `bibekgupta3333 <bibekgupta3333@gmail.com>`; no co-author trailers (D-40).
 - Every PR: CHANGELOG entry under `[Unreleased]`, WBS boxes ticked, `memory.md` entry if something was non-obvious.

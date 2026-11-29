@@ -39,7 +39,8 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
 - **GitOps (D-50).** Never `helm install` or `kubectl apply` app resources on EKS by hand; change `infra/gitops/` and
   merge. Argo CD self-heal reverts manual drift. Secrets never go into git (D-48).
 - **Stay inside D-07.** No Kafka, service mesh, mainnet, or new services without a decision row.
-- **Own framework (D-29):** stdlib first; no web frameworks, ORMs, DI containers, UI kits or agent frameworks.
+- **Own framework (D-29):** stdlib first; **Gin** is the one allowed web framework (HTTP routing/middleware only);
+  no ORMs, DI containers, UI kits or agent frameworks.
 - **70 % OOP / 30 % functional (D-30):** objects for I/O and orchestration, pure functions for money rules. See
   `docs/coding-standards.md`.
 - **No `time.Now()` outside `internal/clock`** (D-32).
@@ -59,7 +60,8 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
 ## Git
 
 - Author and committer: `bibekgupta3333 <bibekgupta3333@gmail.com>` only. **No `Co-Authored-By` trailers** (D-40).
-- Conventional Commits; branch `feat/<topic>`, `fix/<topic>`, `docs/<topic>`.
+- Conventional Commits; branch `feat/<topic>`, `fix/<topic>`, `docs/<topic>`. **No WBS IDs in commit messages or PR
+  titles.**
 
 ## Commands (planned, created in M0)
 

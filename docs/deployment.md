@@ -351,7 +351,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/bibekgupta3333/agentpay.git
+    repoURL: https://github.com/bibekgupta3333/agent-pay-402.git
     targetRevision: main
     path: infra/gitops/eks/apps
   destination: { server: https://kubernetes.default.svc, namespace: argocd }
@@ -387,7 +387,7 @@ spec:
         releaseName: agentpay
         valueFiles:
           - $values/infra/helm/agentpay/values-eks.yaml
-    - repoURL: https://github.com/bibekgupta3333/agentpay.git
+    - repoURL: https://github.com/bibekgupta3333/agent-pay-402.git
       targetRevision: main
       ref: values                                  # exposes this repo as $values; renders nothing itself
   destination: { server: https://kubernetes.default.svc, namespace: agentpay }
