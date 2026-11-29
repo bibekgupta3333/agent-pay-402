@@ -42,6 +42,9 @@ select = [
     "T20", # no print() in the library
 ]
 
+# N818: exception names follow the API's problem codes (InsufficientBudget, RateLimited, ...).
+ignore = ["N818"]
+
 [tool.ruff.lint.per-file-ignores]
 # pytest uses bare asserts; tests hold fake keys.
 "tests/**" = ["S101", "S105", "S106"]
