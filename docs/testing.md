@@ -98,6 +98,10 @@ Table-driven, no I/O, no clock, no goroutines unless the unit is about concurren
 | `internal/policy` (D-22) | The two rules plus agent status, each alone with boundaries (`= limit` allowed, `limit + 1 unit` denied, paused agent); evaluation order (first failure wins); reason codes | `TestRuleStatus`, `TestRulePerPurchaseMax`, `TestRuleDailyLimit`, `TestEvaluateOrder` |
 | `internal/ledger` builders (D-09, D-10) | `Fund`, `Reserve`, `Settle`, `Release` produce postings that **sum to zero** and hit exactly the D-10 accounts | `TestBuildersSumToZero`, `TestBuilderAccounts` |
 | `internal/ratelimit` (D-42) | Limiter middleware with the in-memory fake: `429 rate_limited` + `Retry-After`; a failing client allows the request and bumps the fail-open counter | `TestRateLimited429NoPaymentRow`, `TestLimiterFailsOpen` |
+| `internal/config` (D-06, D-48) | Defaults and overrides; required vars; mainnet and bad values refused, all errors reported together; secrets and URL passwords never printed (`fmt`, `slog`) | `TestConfigDefaults`, `TestConfigOverrides`, `TestConfigRejectsMainnet`, `TestConfigRequiresMasterKey`, `TestConfigRequiresDatabaseURLAndAdminToken`, `TestConfigRejectsBadValues`, `TestConfigReportsParseAndValidateErrorsTogether`, `TestConfigNeverPrintsSecrets`, `TestRedactURL`, `TestRedactURLHidesWholeUserinfo` |
+| `internal/clock` (D-32) | `Fake` set/advance (also concurrently); `System` returns UTC | `TestFakeSetAndAdvance`, `TestFakeConcurrentAdvance`, `TestSystemIsUTC` |
+| `internal/store` (D-29, D-44) | Migration names, ordering, gaps and duplicates; an edited or out-of-order applied migration refused; embedded files parse; connect timeout capped and a black-holed host fails fast | `TestParseName`, `TestLoadMigrationsSortsAndIgnoresNonSQL`, `TestLoadMigrationsRejectsDuplicatesAndBadNames`, `TestLoadMigrationsRejectsGaps`, `TestVerifyAppliedDetectsEdit`, `TestVerifyAppliedRefusesOutOfOrder`, `TestEmbeddedMigrationsParse`, `TestPoolConfigCapsConnectTimeout`, `TestNewPoolFailsFastOnBlackholedHost` |
+| `internal/httpapi` (D-29, D-33) | `/livez`; `/readyz` 503 while draining or while the check fails, generic body; request ID echoed or generated, invalid IDs replaced; a panic becomes a logged problem+json 500; missing deps panic | `TestLivez`, `TestReadyz`, `TestReadyzRunsCheck`, `TestRequestIDEcho`, `TestValidRequestID`, `TestRecoveryReturnsProblemAndLogs`, `TestNewRouterPanicsOnMissingDeps` |
 | `internal/app` modes (D-01, D-44, D-49) | `api|gateway|worker|all|migrate` argument parsing and dispatch (an unknown mode is `ErrUsage`; `main` exits 2); `/readyz` goes 503 before the HTTP drain; not ready while the schema is behind | `TestModeDispatch`, `TestRunUnknownMode`, `TestAllGracefulShutdown`, `TestReadinessFailsFirst`, `TestSchemaBehindNotReady`, `TestSchemaReady` |
 | `internal/reconcile` (D-18) | Decision function over (used?, `validBefore`, now): settle / fail+release / wait | `TestReconcileBranches` |
 | `internal/gateway` (D-05) | Order of calls with fake facilitator and fake upstream: no settle on upstream failure | `TestGatewaySettlesAfterUpstream`, `TestGatewayNoSettleOnUpstreamFailure`, `TestGateway402Golden` |
@@ -114,11 +118,11 @@ under `testdata/fuzz/<Target>/`.
 ### 4.1 Integration (real Postgres)
 
 - Build tag `integration`. `make test-integration` runs `go test -tags integration ./...` against the compose Postgres,
-  Redis and NATS (`make up`); CI uses `postgres:16` and `redis:7` service containers plus `nats:2.15.3-alpine -js`
+  Redis and NATS (`make up`); CI uses `postgres:16` and `redis:7` service containers plus `nats:2.15.3-alpine -js -m 8222`
   started with `docker run` (service containers can't take command args), on the same host ports as compose
   (15432, 16379, 14222, 18222).
-- Each test gets a fresh schema: the harness creates `test_<random>` schema, runs the migration runner into it, and
-  drops it afterwards, so tests can run in parallel and never see each other's rows.
+- Each test gets a fresh database: the harness creates `store_test_<hex>`, runs the migration runner into it, and
+  drops it afterwards (`DROP DATABASE … WITH (FORCE)`), so tests can run in parallel and never see each other's rows.
 - Covered: migrations (`TestMigrateFresh`, `TestMigrateIdempotent`, `TestMigrateRefusesEditedFile`), `WithTx`,
   append-only postings (`TestPostingsAreAppendOnly`), the deferred zero-sum trigger
   (`TestUnbalancedEntryFailsAtCommit`), budgets (`TestTopUpUpdatesCounterAndLedger`, `TestReserveInsufficientBudget`,
@@ -418,7 +422,7 @@ Targets marked *(added in M<n>)* are planned and not in the Makefile yet; `make 
 | `make migrate` | `go run ./cmd/agentpayd migrate` against the compose Postgres |
 | `make clean` | Remove `bin/` |
 | `make outage` | `go test -tags integration -p 1 ./test/outage/...` (§5.3) *(added in M3)* |
-| `make faults` | `go test -tags integration,failpoint -p 1 ./test/faults/...` *(added in M2)* |
+| `make faults` | `go test -tags integration,failpoint -p 1 ./test/faults/...` *(added in M3, WBS 3.3)* |
 | `make helm-check` | `helm lint` + `helm template \| kubeconform` for both charts and each values file + render-check script (§5.4) + `kubeconform` and the gitops check on `infra/gitops/` (§5.6) *(added in M6)* |
 | `make kind-up` / `kind-down` | Create kind, load images, install both charts with plain Helm, run `TestKindSmoke` / delete the cluster *(added in M6)* |
 | `make kind-argocd` | Create kind, install Argo CD (same pinned chart and minimal values as Terraform), `make k8s-secrets`, apply the kind root Application (`REVISION=` to track a rehearsal branch), run `TestArgoWaveOrder` and `TestArgoDriftSelfHeal` (§5.6) *(added in M6)* |

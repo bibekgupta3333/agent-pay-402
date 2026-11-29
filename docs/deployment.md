@@ -251,7 +251,7 @@ token (`automountServiceAccountToken: false`); only Argo CD's own pods and the E
 
 **Worker is a singleton.** `replicas: 1` + `strategy: Recreate` keeps one pod. As a second guard the worker takes
 `pg_try_advisory_lock(hashtext('agentpay-worker'))` on a dedicated connection at start; without the lock it
-idles and `/readyz` reports `standby`. The lock dies with the connection, so a killed pod frees it at once. The
+idles and `/readyz` reports `standby` (planned). The lock dies with the connection, so a killed pod frees it at once. The
 relay and NATS consumers are safe with two instances anyway (`SKIP LOCKED`, dedupe on `event_id`); the lock
 protects the reconciler and restart sweep, which assume one owner (D-17, D-18, D-49).
 

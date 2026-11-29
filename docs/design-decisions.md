@@ -143,7 +143,7 @@ agent-pay-402/
 │   │   │   ├── demo/                                    # sandbox demo runner (D-51)
 │   │   │   └── httpapi/  store/                         # REST handlers, pgx + WithTx + migrator
 │   │   ├── migrations/         # numbered SQL (NNNN_name.sql) + embed.go (`migrations.FS`) + README.md
-│   │   ├── Dockerfile          # multi-arch; `--build-arg CMD=agentpayd|demo-merchant|mockfacilitator` (added in M6)
+│   │   ├── Dockerfile          # multi-arch; `--build-arg CMD=agentpayd|demo-merchant|mockfacilitator` (dev version M1, hardened M6)
 │   │   ├── .golangci.yml       # lint + formatter config (forbidigo `time.Now` rule, D-32)
 │   │   └── go.mod  go.sum      # golangci-lint pinned via the `tool` directive
 │   ├── agent/                  # Python 3.12: AgentPay client + research agent (pyproject.toml, tests/); .gitkeep until M1

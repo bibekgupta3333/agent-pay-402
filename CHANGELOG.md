@@ -30,7 +30,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 - Synced the design docs with the code on `main` after the first milestone: repository layout, Make targets
   (planned ones marked "added in M<n>"), compose images and host ports, config env vars, `agentpayd` modes, exit
-  codes and `/livez`/`/readyz`, and the package table.
+  codes and `/livez`/`/readyz`, the package table, and the M0 unit-test rows. D-36's row gains a status note (M0
+  ships Postgres, Redis and NATS; app services in M1, dashboard in M5); the decision itself is unchanged.
 
 ### Fixed
 
