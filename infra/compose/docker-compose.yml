@@ -24,7 +24,7 @@ x-agentpayd-env: &agentpayd-env
   GATEWAY_ADDR: ":8081"
   GATEWAY_INTERNAL_URL: http://agentpayd:8081
   NETWORK: eip155:84532
-  FACILITATOR: mock
+  FACILITATOR: ${FACILITATOR:-mock}
   DEMO_MODE: "false"
   LOG_LEVEL: info
 
