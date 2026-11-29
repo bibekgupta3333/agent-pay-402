@@ -434,6 +434,25 @@ def test_unknown_kind_is_reported(api: FakeAgentApi, client: AgentPayClient) -> 
     assert "weather" in text
 
 
+def test_remaining_budget_is_marked_as_an_estimate_when_unreadable(api: FakeAgentApi) -> None:
+    budget_reads = 0
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal budget_reads
+        if req.url.path == "/v1/budget":
+            budget_reads += 1
+            if budget_reads > 1:
+                return httpx.Response(503, json=problem(503, "not_ready"))
+        return api(req)
+
+    with AgentPayClient(BASE_URL, API_KEY, transport=httpx.MockTransport(handler)) as flaky:
+        report, text, _ = run(flaky)
+
+    assert report.available == 780_000  # from the last purchase's budget.available
+    assert report.available_is_estimate
+    assert "Remaining budget: $0.78 (estimate: the final budget read failed)" in text
+
+
 # --- pure helpers ------------------------------------------------------------------------------------------
 
 

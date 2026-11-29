@@ -21,21 +21,38 @@ raises, so a retry after a timeout reuses the same key and never pays twice (D-1
 
 ## Research agent
 
-A scripted agent that buys market data, news and sentiment for a ticker ($0.05 + $0.02 + $0.15 = $0.22 on the
+A scripted agent that buys market data, news and sentiment for a ticker ($0.02 + $0.05 + $0.15 = $0.22 on the
 seeded catalog) and prints per-item price and status, total spent and the remaining budget:
 
 ```bash
 export AGENTPAY_API_KEY=apk_test_...          # read from the environment only, never printed
 make agent-demo TICKER=ETH                     # AGENTPAY_BASE_URL defaults to http://localhost:18080
-# or: python -m agentpay.research_agent --base-url http://localhost:18080 --ticker ETH \
-#       --services market-data,news,sentiment
 ```
 
-Services are chosen by catalog key (the last segment of `gateway_url`) within the available budget. Each item has
-its own `Idempotency-Key`; only `retryable` errors are retried, always with the same key. Denials such as
-`per_tx_max` or `insufficient_budget` are reported, not retried. It needs the purchase API on the local stack, which
-lands later in M1; until then `make agent-demo` fails to connect. The live smoke test runs with
-`AGENTPAY_INTEGRATION=1 AGENTPAY_API_KEY=... pytest -m integration`.
+The demo story (docs/demo.md) adds the $0.80 premium report. The agent sends it like any other item and the server
+refuses it with the demo agent's $0.50 per-purchase max:
+
+```console
+$ python -m agentpay.research_agent --ticker ETH --services market-data,news,sentiment,premium-report
+Research report for ETH
+  /paid/news               $0.02  SETTLED
+  /paid/market-data        $0.05  SETTLED
+  /paid/sentiment          $0.15  SETTLED
+  /paid/premium-report     $0.80  DENIED (per_tx_max)
+Total spent: $0.22
+Remaining budget: $0.78
+```
+
+- `--services` takes gateway paths (`/paid/news`) or short names (`news` means `/paid/news`); services are matched
+  on that path, never on price or name. Items are bought cheapest first; the server decides budget (D-12) and
+  policy (D-22), and every answer is reported.
+- Each item has its own `Idempotency-Key`, reused on every retry. By default only answers where nothing was stored
+  are retried (`rate_limited`, `request_in_progress`, `not_ready`). `--retry-unknown` also retries lost responses
+  and `500 internal`; it is safe only once the server stores idempotency keys (M2). A lost response that is not
+  retried is reported as `UNKNOWN (outcome unknown)` with its key and counted under Pending.
+- Exit codes: 0 done (denials included), 1 an item errored or its outcome is unknown, 2 no API key.
+- It needs the purchase API on the local stack, which lands later in M1; until then `make agent-demo` fails to
+  connect. The live smoke test runs with `AGENTPAY_INTEGRATION=1 AGENTPAY_API_KEY=... pytest -m integration`.
 
 ## Development
 

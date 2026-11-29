@@ -1,9 +1,10 @@
 """Scripted research agent: buys market data, news and sentiment for a ticker, then prints a short report.
 
-Run it with ``python -m agentpay.research_agent --ticker ETH`` (or ``make agent-demo``). The API key comes
-from ``AGENTPAY_API_KEY`` is never printed (D-20). Money is ``int`` atomic units, formatted only to display
-(D-08). Each item gets its own ``Idempotency-Key``; a retryable error is retried with the *same* key, so a
-retry can never become a second payment (D-15). Final answers (denials, failures) are reported, never retried.
+Run it with ``python -m agentpay.research_agent --ticker ETH`` (or ``make agent-demo``). The API key is read
+from ``AGENTPAY_API_KEY`` and never printed (D-20). Money is ``int`` atomic units, formatted only for display
+(D-08). Every requested item is sent and the server decides budget and policy (D-12, D-22). Each item has its
+own ``Idempotency-Key``, reused on every retry (D-15); see :func:`should_retry` for what is retried. Final
+answers (denials, failures) are reported, never retried.
 """
 
 import argparse
@@ -84,6 +85,7 @@ class Report:
     ticker: str
     items: tuple[ItemResult, ...]
     available: int  # budget left after the run, as the server reports it
+    available_is_estimate: bool = False  # True when the final budget read failed and ``available`` is derived
 
     @property
     def spent(self) -> int:
@@ -155,7 +157,8 @@ def format_report(report: Report) -> str:
     lines.append(f"Total spent: ${format_usdc(report.spent)}")
     if report.pending:
         lines.append(f"Pending (UNKNOWN, not spent, not released): ${format_usdc(report.pending)}")
-    lines.append(f"Remaining budget: ${format_usdc(report.available)}")
+    estimate = " (estimate: the final budget read failed)" if report.available_is_estimate else ""
+    lines.append(f"Remaining budget: ${format_usdc(report.available)}{estimate}")
     return "\n".join(lines) + "\n"
 
 
@@ -203,7 +206,8 @@ class ResearchAgent:
                 remaining = available if available is not None else remaining - service.price
         items.extend(ItemResult(s.kind, SKIPPED, reason=s.reason) for s in plan.skipped)
 
-        report = Report(ticker=ticker, items=tuple(items), available=self._final_available(remaining))
+        available, estimated = self._final_available(remaining)
+        report = Report(ticker, tuple(items), available, available_is_estimate=estimated)
         self._out.write(format_report(report))
         return report
 
@@ -230,11 +234,12 @@ class ResearchAgent:
             return item, purchase.available
         raise AssertionError("unreachable")  # pragma: no cover
 
-    def _final_available(self, fallback: int) -> int:
+    def _final_available(self, fallback: int) -> tuple[int, bool]:
+        """The server's ``available`` after the run, or ``(fallback, True)`` when it cannot be read."""
         try:
-            return self._client.get_budget().available
+            return self._client.get_budget().available, False
         except AgentPayError:
-            return fallback
+            return fallback, True
 
 
 # --- CLI ----------------------------------------------------------------------------------------------------
