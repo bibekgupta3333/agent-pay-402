@@ -52,10 +52,17 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   ```
   v2 `exact` on `eip155:84532` is listed, so `https://x402.org/facilitator` is the `FACILITATOR=public` default.
   New since 2026-11-28: `upto` and `batch-settlement` kinds on Base Sepolia (we only use `exact`, D-03).
-- **"Was the request sent?" is decided by `httptrace.GotConn`.** Before a connection exists nothing reached the
-  facilitator, so a dial failure on `/settle` is plain `ErrUnavailable`. From `GotConn` on, any error is
-  `ErrOutcomeUnknown` (D-17). This is conservative: a reused keep-alive connection that fails before writing (Go
-  retries those itself) also reads as unknown, which only costs a reconciler lookup.
+- **"Not sent" must be proven, not assumed (review of PR #19).** The first version called any error before
+  `httptrace.GotConn` "not sent". That is a guess: an error type we never classified (a fake transport, a proxy, an
+  HTTP/2 quirk) would have been released. Now `NotSent` is true only when the caller's context was already done, or
+  no `GotConn` fired *and* the error is a `*net.OpError` with `Op == "dial"`, a `*net.DNSError` or a TLS handshake
+  error (`*tls.CertificateVerificationError`, `tls.RecordHeaderError`, `tls.AlertError`). The `net/http` "TLS
+  handshake timeout" error is an unexported type, so it reads as unknown: conservative, costs a reconciler lookup.
+- **Unknown must not also match `ErrUnavailable`.** A caller that tests `errors.Is(err, ErrUnavailable)` to mean
+  "nothing happened, retry or release" would have released an unknown settle. Settle errors now match exactly one
+  of the two; `NotSent(err)` is the one predicate callers use before releasing money.
+- **A `SettlementResponse` value is not automatically final.** `success:false` with a tx hash, `settlement_pending`
+  or `unexpected_settle_error` may still land; `Definite()` encodes that rule in one place (D-17, D-18).
 - **`/settle` 4xx with a parseable `success:false` is a definite rejection; 5xx and 429 are not.** A proxy can answer
   5xx for a facilitator that already broadcast. An unparseable 4xx (e.g. a 404 page from a wrong base URL) is
   unknown too: we cannot read the facilitator's answer, so we cannot claim it said no.
