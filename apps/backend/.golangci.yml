@@ -1,0 +1,36 @@
+# golangci-lint v2 config (D-37). The binary is pinned by the `tool` directive in
+# apps/backend/go.mod; run it with `make lint` (`go tool golangci-lint run`).
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - errcheck
+    - staticcheck
+    - gosec
+    - forbidigo
+  settings:
+    forbidigo:
+      # Match on the resolved package path, so an aliased import of "time" is caught too.
+      analyze-types: true
+      forbid:
+        - pattern: ^time\.Now$
+          msg: "D-32: take a clock.Clock (or a `now time.Time` parameter); time.Now is only allowed in internal/clock and cmd/"
+  exclusions:
+    generated: lax
+    rules:
+      # D-32: the real clock and the composition roots may read wall time.
+      - path: (^|/)internal/clock/
+        linters: [forbidigo]
+      - path: (^|/)cmd/
+        linters: [forbidigo]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/bibekgupta3333/agent-pay-402
