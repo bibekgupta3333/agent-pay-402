@@ -7,6 +7,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Changed
 
+- D-46: personal AWS account only, never a company account; `AWS_PROFILE=agentpay`, Makefile account/profile guard,
+  Terraform `allowed_account_ids`.
+
 - Charts are listed on Artifact Hub (discovery) while GHCR stays the OCI store (D-45); WBS 6.2.6.
 
 - Repository layout (D-52): monorepo with `apps/{backend,agent,web}` and top-level `infra/` (was `deploy/`),

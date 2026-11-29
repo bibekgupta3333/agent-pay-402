@@ -34,6 +34,8 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
   Postgres. Redis fails open; every NATS consumer is idempotent on `event_id`; events reach NATS only via the outbox.
 - **Minimum resources (D-46).** Every pod has small requests/limits; don't add replicas, nodes, NAT, load balancers or
   operators without a decision row. Destroy EKS after demos.
+- **Personal AWS only (D-46).** Never use a company/Bamboo AWS account or profile (`bamboo.*`) for this project — not
+  for testing, not "just to check". Use `AWS_PROFILE=agentpay`; Terraform's `allowed_account_ids` must match.
 - **GitOps (D-50).** Never `helm install` or `kubectl apply` app resources on EKS by hand; change `infra/gitops/` and
   merge. Argo CD self-heal reverts manual drift. Secrets never go into git (D-48).
 - **Stay inside D-07.** No Kafka, service mesh, mainnet, or new services without a decision row.

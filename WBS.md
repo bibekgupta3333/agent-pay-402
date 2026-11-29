@@ -55,9 +55,9 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
-| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/34 | 1.5 | Not started | `v0.6.0` |
+| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **0/170** | **6.5** | | |
+| **Total** | | **0/171** | **6.5** | | |
 
 ---
 
@@ -280,6 +280,7 @@ nothing is debugged on a cluster that bills by the hour.
   - [ ] 6.3.3 `make kind-argocd`: kind cluster, Argo CD from the same pinned chart and minimal values file Terraform uses (6.4.7), `make k8s-secrets`, then the kind root Application → `argocd app list` shows root, `agentpay-platform` and `agentpay` Synced/Healthy; **wave order observed**: `agentpay-platform` Healthy before `agentpay` starts syncing, and the PreSync migrate Job ran and completed before the app Deployments rolled (`TestArgoWaveOrder`, `k8s` tag, from Application and Job timestamps)
   - [ ] 6.3.4 Rehearse the release loop on kind: merge a bump to a second RC, check it first with `argocd app diff` (only versions change), watch the sync (PreSync migrate re-runs, PostSync smoke passes), then a `kubectl scale` drift and a `git revert` rollback → `TestArgoDriftSelfHeal` and `TestArgoRollbackByRevert` (`k8s` tag) green on kind; output saved for comparison with EKS
 - [ ] **6.4 Minimal EKS with Terraform (infra/terraform/bootstrap + infra/terraform/eks, D-46, D-48, D-50)**
+  - [ ] 6.4.0 Personal-account guard (D-46): `make` AWS targets export `AWS_PROFILE=agentpay`, refuse any profile matching `bamboo*` and any account ≠ `AGENTPAY_AWS_ACCOUNT_ID`; both Terraform roots set `allowed_account_ids` → `AWS_PROFILE=bamboo.develop-au make eks-up` exits non-zero before any AWS call; a plan against another account fails
   - [ ] 6.4.1 `infra/terraform/bootstrap` root module (applied once, never destroyed by `eks-down`): state bucket (private, Block Public Access, versioned, SSE-KMS, bucket policy limited to the operator principal); `eks` backend uses it with `use_lockfile = true`, no DynamoDB → `terraform init` uses S3; a second concurrent `terraform plan` is refused by the lock; `aws s3api get-public-access-block` shows all four blocks on
   - [ ] 6.4.2 VPC with public subnets only and **no NAT gateway**; the node group's subnet in one AZ (D-47, D-49) → `terraform validate`; saved `terraform plan` shows no `aws_nat_gateway`
   - [ ] 6.4.3 EKS cluster (current standard-support version) and one managed node group of `t4g.medium` Spot, min 1 / max 2; VPC CNI addon with prefix delegation enabled → `make eks-up`, then `kubectl get nodes -o wide` shows one arm64 node and the node's allocatable pods is above the non-prefix limit (17)

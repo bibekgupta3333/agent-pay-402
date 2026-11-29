@@ -2,6 +2,13 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — Personal AWS account only
+
+- **Never use the Bamboo company AWS accounts** (local profiles `bamboo.prod-au`, `bamboo.develop-au`) for this
+  practice project. The machine also has a `default` profile, so the Makefile pins `AWS_PROFILE=agentpay`, refuses
+  `bamboo*` profiles and checks the account ID, and Terraform sets `allowed_account_ids` (D-46). A wrong default
+  profile is the most likely way to deploy into the wrong account.
+
 ## 2026-11-29 — Scope trimmed for learning; demo added
 
 - **The user is building this to learn.** Rule used to cut: keep a feature only if it teaches something no other
