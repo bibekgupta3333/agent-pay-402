@@ -165,7 +165,7 @@ func TestAdminAuth(t *testing.T) {
 		{"prefix of token", adminToken, bearer("Bearer " + adminToken[:len(adminToken)-1]), 401, httpapi.CodeUnauthenticated},
 		{"token plus suffix", adminToken, bearer("Bearer " + adminToken + "x"), 401, httpapi.CodeUnauthenticated},
 		{"case differs", adminToken, bearer("Bearer " + strings.ToUpper(adminToken)), 401, httpapi.CodeUnauthenticated},
-		{"agent key", adminToken, bearer("Bearer " + agentKey), 403, httpapi.CodeForbidden},
+		{"agent key", adminToken, bearer("Bearer " + agentKey), 401, httpapi.CodeUnauthenticated},
 		{"admin disabled", "", bearer("Bearer " + adminToken), 401, httpapi.CodeUnauthenticated},
 	}
 	for _, tt := range cases {
@@ -180,6 +180,23 @@ func TestAdminAuth(t *testing.T) {
 			}
 			wantProblem(t, rec, tt.status, tt.code)
 		})
+	}
+}
+
+// TestAdminAuthNeverLooksUpAgentKeys: whatever the credential, the admin path makes no
+// agent-key lookup, so it costs no DB query and a DB outage cannot make it 500.
+func TestAdminAuthNeverLooksUpAgentKeys(t *testing.T) {
+	keys := newFakeKeys()
+	keys.err = errors.New("db down")
+	r, _ := authRouter(t, keys, adminToken)
+	for _, hdr := range []map[string]string{nil, bearer("Bearer nope"), bearer("Bearer " + agentKey)} {
+		wantProblem(t, get(r, "/v1/admin/ping", hdr), http.StatusUnauthorized, httpapi.CodeUnauthenticated)
+	}
+	if rec := get(r, "/v1/admin/ping", bearer("Bearer "+adminToken)); rec.Code != http.StatusOK {
+		t.Fatalf("admin token: %d", rec.Code)
+	}
+	if keys.calls != 0 {
+		t.Fatalf("admin auth made %d agent-key lookups", keys.calls)
 	}
 }
 

@@ -37,8 +37,9 @@ Authorization: Bearer <AGENTPAY_ADMIN_TOKEN>   # admin token from config, compar
 ```
 
 - Agent keys are `apk_test_` + 32 random bytes (base32). Lookup is by `sha256(key)`; there is no other secret.
-- An agent key on `/v1/admin/*` ⇒ `403 forbidden`. The admin token on agent routes ⇒ `403 forbidden` (the admin
-  has no wallet; it acts on agents through admin routes).
+- Anything but the admin token on `/v1/admin/*`, an agent key included, ⇒ `401 unauthenticated`: admin auth never
+  looks up agent keys, so a guessed token costs no database query and a database outage cannot turn it into a `500`.
+  The admin token on agent routes ⇒ `403 forbidden` (the admin has no wallet; it acts on agents through admin routes).
 - A **paused** agent can still authenticate and read (`GET /v1/budget`), but every purchase is denied with
   `policy_denied` / reason `agent_paused` (status is the first policy check, D-22).
 
@@ -142,8 +143,8 @@ resource". Only the seller gateway (§4) returns 402.
 |------|------|------|
 | `invalid_request` | 400 | Malformed JSON, unknown field, bad money string, failed validation (`errors[]`) |
 | `idempotency_key_required` | 400 | Missing `Idempotency-Key` where required |
-| `unauthenticated` | 401 | Missing, unknown or revoked key/token |
-| `forbidden` | 403 | Agent key on admin route or vice versa |
+| `unauthenticated` | 401 | Missing, unknown or revoked key/token, or anything but the admin token on an admin route; `WWW-Authenticate: Bearer` set |
+| `forbidden` | 403 | Admin token on an agent route |
 | `not_found` | 404 | Unknown ID, or an ID that belongs to another agent (no existence leak) |
 | `method_not_allowed` | 405 | Wrong method on a known path (stdlib mux behaviour) |
 | `idempotency_conflict` | 409 | Same key, different request |

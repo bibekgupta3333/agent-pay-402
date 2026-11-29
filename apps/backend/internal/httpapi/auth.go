@@ -46,8 +46,8 @@ const maxBearerLen = 512
 const principalKey = "agentpay.principal"
 
 // Authenticator holds both credentials of the API (D-20): agent keys, looked up by
-// hash, and the single admin token from config. Each middleware knows the other kind so
-// a valid credential on the wrong route gets 403 rather than 401 (api-design.md §1.2).
+// hash, and the single admin token from config. AgentAuth recognises the admin token and
+// answers 403; AdminAuth only knows the admin token (api-design.md §1.2).
 type Authenticator struct {
 	lookup    AgentKeyLookup
 	adminHash [32]byte
@@ -96,27 +96,17 @@ func (a *Authenticator) AgentAuth() gin.HandlerFunc {
 }
 
 // AdminAuth authenticates /v1/admin routes with the admin token, compared in constant
-// time. A valid agent key is 403; anything else is 401.
+// time. Anything else, an agent key included, is 401: the admin path never queries agent
+// keys, so a brute-force attempt costs no database round trip and a database outage
+// cannot turn a bad token into a 500.
 func (a *Authenticator) AdminAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, ok := BearerToken(c.GetHeader("Authorization"))
-		if !ok {
-			Abort(c, NewError(CodeUnauthenticated, "missing or malformed bearer credential"))
+		if !ok || !a.isAdmin(token) {
+			Abort(c, NewError(CodeUnauthenticated, "missing or invalid admin token"))
 			return
 		}
-		if a.isAdmin(token) {
-			c.Next()
-			return
-		}
-		_, err := a.lookup.LookupByKeyHash(c.Request.Context(), sha256.Sum256([]byte(token)))
-		switch {
-		case err == nil:
-			Abort(c, NewError(CodeForbidden, "agent keys cannot call admin routes"))
-		case errors.Is(err, ErrUnknownAgentKey):
-			Abort(c, NewError(CodeUnauthenticated, "invalid admin token"))
-		default:
-			Abort(c, Internal(err))
-		}
+		c.Next()
 	}
 }
 
