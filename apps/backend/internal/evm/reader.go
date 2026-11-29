@@ -3,12 +3,10 @@ package evm
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"sync"
 
-	"github.com/ethereum/go-ethereum"
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -17,28 +15,31 @@ type DomainReader interface {
 	ReadDomain(ctx context.Context, token common.Address) (Domain, error)
 }
 
-// ContractCaller is the slice of *ethclient.Client that RPCDomainReader needs.
-type ContractCaller interface {
-	CallContract(ctx context.Context, msg ethereum.CallMsg, blockNumber *big.Int) ([]byte, error)
-	ChainID(ctx context.Context) (*big.Int, error)
+// RPCCaller is the JSON-RPC call we need; *rpc.Client from go-ethereum satisfies it. Keeping it this narrow means
+// evm imports neither ethclient nor the root go-ethereum package (and their KZG/consensus dependencies).
+type RPCCaller interface {
+	CallContext(ctx context.Context, result any, method string, args ...any) error
 }
 
-// RPCDomainReader reads name(), version() and the chain id over JSON-RPC. Pass an *ethclient.Client.
+// callArgs is the eth_call transaction object. "data" is accepted by every node and provider.
+type callArgs struct {
+	To   common.Address `json:"to"`
+	Data hexutil.Bytes  `json:"data"`
+}
+
+// RPCDomainReader reads name(), version() and the chain id over JSON-RPC.
 type RPCDomainReader struct {
-	rpc ContractCaller
+	rpc RPCCaller
 }
 
 // NewRPCDomainReader returns a reader backed by rpc.
-func NewRPCDomainReader(rpc ContractCaller) *RPCDomainReader { return &RPCDomainReader{rpc: rpc} }
+func NewRPCDomainReader(rpc RPCCaller) *RPCDomainReader { return &RPCDomainReader{rpc: rpc} }
 
 // ReadDomain calls name() and version() on token and eth_chainId on the node.
 func (r *RPCDomainReader) ReadDomain(ctx context.Context, token common.Address) (Domain, error) {
-	chainID, err := r.rpc.ChainID(ctx)
-	if err != nil {
+	var chainID hexutil.Uint64
+	if err := r.rpc.CallContext(ctx, &chainID, "eth_chainId"); err != nil {
 		return Domain{}, fmt.Errorf("read chain id: %w", err)
-	}
-	if !chainID.IsUint64() {
-		return Domain{}, fmt.Errorf("%w: chain id %s out of range", ErrInvalidDomain, chainID)
 	}
 	name, err := r.callString(ctx, token, "name()")
 	if err != nil {
@@ -48,7 +49,7 @@ func (r *RPCDomainReader) ReadDomain(ctx context.Context, token common.Address) 
 	if err != nil {
 		return Domain{}, err
 	}
-	d := Domain{Name: name, Version: version, ChainID: chainID.Uint64(), VerifyingContract: token}
+	d := Domain{Name: name, Version: version, ChainID: uint64(chainID), VerifyingContract: token}
 	if err := d.Validate(); err != nil {
 		return Domain{}, err
 	}
@@ -57,30 +58,14 @@ func (r *RPCDomainReader) ReadDomain(ctx context.Context, token common.Address) 
 
 // callString calls a no-argument view function that returns a single string.
 func (r *RPCDomainReader) callString(ctx context.Context, token common.Address, sig string) (string, error) {
-	out, err := r.rpc.CallContract(ctx, ethereum.CallMsg{To: &token, Data: crypto.Keccak256([]byte(sig))[:4]}, nil)
-	if err != nil {
+	var out hexutil.Bytes
+	args := callArgs{To: token, Data: crypto.Keccak256([]byte(sig))[:4]}
+	if err := r.rpc.CallContext(ctx, &out, "eth_call", args, "latest"); err != nil {
 		return "", fmt.Errorf("call %s: %w", sig, err)
 	}
 	s, err := DecodeString(out)
 	if err != nil {
 		return "", fmt.Errorf("decode %s: %w", sig, err)
-	}
-	return s, nil
-}
-
-// DecodeString ABI-decodes a single string return value.
-func DecodeString(data []byte) (string, error) {
-	t, err := abi.NewType("string", "", nil)
-	if err != nil {
-		return "", fmt.Errorf("abi string type: %w", err)
-	}
-	vals, err := abi.Arguments{{Type: t}}.Unpack(data)
-	if err != nil {
-		return "", fmt.Errorf("unpack string: %w", err)
-	}
-	s, ok := vals[0].(string)
-	if !ok {
-		return "", fmt.Errorf("unpack string: got %T", vals[0])
 	}
 	return s, nil
 }
