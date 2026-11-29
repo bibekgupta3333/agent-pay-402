@@ -39,14 +39,14 @@ embedded versions are applied.
 |------|-----------|----------|
 | `0001_init.sql` | M0 | Baseline: the `pgcrypto` extension (shipped before any domain table) |
 | `0002_catalog.sql` | M1 | `merchants`, `services` (§2.1) and the demo merchant plus the five catalog services (§2.2, D-24) |
-| `NNNN_agents.sql` | M1 | `forbid_mutation()`, `agents`, `agent_api_keys`, `wallets` (§2.1) |
+| `0003_agents.sql` | M1 | `forbid_mutation()`, `agents` (+ `agents_created` index for the admin list cursor), `agent_api_keys`, `wallets` (§2.1) |
 | `NNNN_gateway_sales.sql` | M1 | `gateway_sales` (seller side) |
 | `NNNN_payments.sql` | M2 | `payments`, `payment_events`, `idempotency_keys` |
 | `NNNN_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings` + balance trigger, `budgets` |
 | `NNNN_policy_recon.sql` | M3 | `policies`, reconciler columns on `payments`, `reconciliation_runs`, `reconciliation_results` |
 | `NNNN_outbox.sql` | M4 | `outbox_events` |
 
-Rows after `0002` take the next free number when they merge (the runner refuses gaps and duplicates), in the
+Rows after `0003` take the next free number when they merge (the runner refuses gaps and duplicates), in the
 order listed.
 
 No migration for the demo (D-51): demo agents are ordinary `agents` rows and demo results are not stored (§2.8).
@@ -112,6 +112,7 @@ CREATE TABLE services (                               -- seeded, read-only catal
   max_timeout_seconds INT  NOT NULL DEFAULT 120 CHECK (max_timeout_seconds BETWEEN 10 AND 600),
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE INDEX agents_created       ON agents (created_at DESC, id DESC);  -- admin list cursor (api-design §1.6)
 CREATE INDEX agent_api_keys_agent ON agent_api_keys (agent_id);
 CREATE INDEX services_merchant    ON services (merchant_id);
 ```
