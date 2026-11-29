@@ -158,7 +158,7 @@ func TestConfigNeverPrintsSecrets(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(outputs["fmt"], "postgres://agentpay:xxxxx@db:5432") {
+	if !strings.Contains(outputs["fmt"], "postgres://xxxxx@db:5432") {
 		t.Errorf("DatabaseURL not shown redacted: %s", outputs["fmt"])
 	}
 }
@@ -167,7 +167,7 @@ func TestRedactURL(t *testing.T) {
 	cases := map[string]string{ //nolint:gosec // G101: fake userinfo; the test asserts it is redacted
 		"":                          "",
 		"redis://localhost:56379/0": "redis://localhost:56379/0",
-		"postgres://u:p@h/db":       "postgres://u:xxxxx@h/db",
+		"postgres://u:p@h/db":       "postgres://xxxxx@h/db",
 		"host=db user=u password=p": redacted,
 		"://bad":                    redacted,
 	}

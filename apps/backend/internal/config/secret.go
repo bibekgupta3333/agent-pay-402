@@ -44,5 +44,9 @@ func RedactURL(raw string) string {
 	if err != nil || u.Scheme == "" {
 		return redacted
 	}
-	return u.Redacted()
+	// Hide the whole userinfo, not just the password: NATS and Redis also accept a bare token as the user.
+	if u.User != nil {
+		u.User = url.User("xxxxx")
+	}
+	return u.String()
 }

@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Storage and config: pgx pool with `WithTx` (rolls back on error, panic and `Goexit`), our own embedded migration
+  runner (contiguous versions, checksums, advisory lock, out-of-order refusal, `SchemaVersion` for readiness, D-29,
+  D-44), `internal/clock` (`System`, `Fake`, D-32), and `internal/config` with a `Secret` type and URL redaction so
+  secrets never print, mainnet refused (D-06); `infra/compose/.env.example`.
 - Tooling: root `Makefile` (`help all fmt fmt-check vet lint test test-integration race build up down migrate audit
   clean`), golangci-lint v2 pinned as a Go tool with a ban on `time.Now/Since/Until` outside `internal/clock`
   (D-32), docker compose stack with Postgres 16, Redis 7 (no persistence) and NATS JetStream (D-36), and a PR
