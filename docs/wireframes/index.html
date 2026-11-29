@@ -102,6 +102,17 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .decision { padding: 10px; border: 1px solid var(--line); border-radius: 6px; margin-top: 10px; }
 .sample { font-size: 11px; color: var(--muted); border: 1px dashed var(--muted); padding: 1px 6px; border-radius: 4px; }
 .crumb { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; color: var(--muted); }
+.cards { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 14px; }
+.cards > .box { margin-bottom: 0; }
+.card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.card-head h3 { font-size: 15px; margin: 0; }
+.banner { border: 1px solid var(--unk-ink); background: var(--unk-bg); color: var(--unk-ink); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+.stack { display: flex; height: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--fill); overflow: hidden; margin: 8px 0 4px; }
+.stack i { display: block; height: 100%; background: var(--ink); }
+.stack i.res { background: repeating-linear-gradient(45deg, var(--ink) 0 4px, var(--hatch) 4px 8px); }
+.badge.btnlike { cursor: pointer; background: none; color: inherit; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 860px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) {
   .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .g2 { grid-template-columns: minmax(0, 1fr); }
@@ -126,11 +137,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
 <nav aria-label="Screens">
   <button data-go="overview">Overview</button>
   <button data-go="agents">Agents</button>
-  <button data-go="marketplace">Marketplace</button>
   <button data-go="transactions">Transactions</button>
-  <button data-go="recon">Reconciliation</button>
-  <button data-go="webhooks">Webhooks</button>
-  <button data-go="sim">Agent simulator</button>
+  <button data-go="demo">Demo</button>
 </nav>
 <main>
 
@@ -157,17 +165,18 @@ dd { margin: 0; overflow-wrap: anywhere; }
 <section class="screen" id="agents" data-nav="agents">
   <div class="head"><h1>Agents</h1><span class="sample">sample data</span><span class="spacer"></span>
     <input class="btn" placeholder="Search name" aria-label="Search agents" style="width:140px">
-    <button class="btn primary" onclick="alert('POST /v1/admin/agents {name} → wallet, $0 budget, default policy. API key shown once.')">+ Register agent</button></div>
+    <select class="btn" aria-label="Status"><option>Status: all</option><option>Active</option><option>Paused</option></select></div>
   <div class="box tbl"><table><thead><tr><th>Name</th><th>Status</th><th>Budget used / limit</th><th class="num">Used</th><th>Last activity</th></tr></thead>
     <tbody id="agentRows"></tbody></table></div>
+  <p class="note">Agents are created by API or seed; the demo agent by <code>POST /v1/admin/demo/reset</code>.</p>
 </section>
 
-<!-- 3. AGENT DETAIL -->
+<!-- 2b. AGENT DETAIL -->
 <section class="screen" id="agent" data-nav="agents">
   <div class="head"><button class="crumb" data-go="agents">Agents</button><span>/</span><h1>research-agent-01</h1>
-    <span class="chip settled">ACTIVE</span><span class="sample">sample data</span><span class="spacer"></span>
-    <button class="btn" onclick="alert('POST /v1/admin/agents/{id}/fund {amount} with a required Idempotency-Key (one per modal open). Confirm first.')">Top up budget</button>
-    <button class="btn" onclick="alert('PATCH /v1/admin/agents/{id} {status: "paused"}. New purchases are DENIED (agent_paused).')">Pause agent</button></div>
+    <span class="chip settled" id="agentStatus">ACTIVE</span><span class="sample">sample data</span><span class="spacer"></span>
+    <button class="btn" onclick="alert('Top-up modal: amount (parsed to integer units, no floats) + confirm.\nPOST /v1/admin/agents/{id}/fund {amount} with a required Idempotency-Key, one per modal open (D-15).\nTreasury → available, limit += amount (D-10, D-11).')">Top up budget</button>
+    <button class="btn" id="pauseBtn">Pause agent</button></div>
   <div class="grid g2">
     <div class="box"><h2>Identity</h2><dl>
       <dt>Agent ID</dt><dd class="mono">agt_01HZX4…K2</dd>
@@ -178,33 +187,15 @@ dd { margin: 0; overflow-wrap: anywhere; }
       <div class="tbl"><table><thead><tr><th class="num">Limit</th><th class="num">Spent</th><th class="num">Reserved</th><th class="num">Available</th></tr></thead>
       <tbody><tr><td class="num">$1.00<span class="sub">1.000000</span></td><td class="num">$0.67<span class="sub">0.670000</span></td>
       <td class="num">$0.05<span class="sub">0.050000</span></td><td class="num">$0.28<span class="sub">0.280000</span></td></tr></tbody></table></div>
-      <div class="bar" style="margin-top:8px"><i style="width:72%"></i></div><span class="sub">spent + reserved = 72% of limit</span></div>
+      <div class="stack" aria-label="spent 67%, reserved 5%"><i style="width:67%"></i><i class="res" style="width:5%"></i></div><span class="sub">solid = spent · striped = reserved · 72% of limit</span></div>
   </div>
-  <div class="box" style="margin-top:14px"><div class="head" style="margin:0 0 8px"><h2 style="margin:0">Spending policy</h2><span class="spacer"></span><button class="btn">Edit policy</button></div>
-    <dl><dt>Per-tx max</dt><dd class="num" style="text-align:left">$0.50</dd><dt>Daily limit</dt><dd>$1.00</dd>
-      <dt>Approval threshold</dt><dd>$0.25 (above needs human approval)</dd>
-      <dt>Merchant allowlist</dt><dd>Market data, Company fundamentals, News search, AI sentiment</dd></dl></div>
+  <div class="box" style="margin-top:14px"><h2>Spending policy (read-only, D-22)</h2>
+    <dl><dt>Per-purchase max</dt><dd>$0.50</dd><dt>Daily limit (UTC day)</dt><dd>$1.00</dd></dl></div>
   <div class="box"><h2>Recent payments</h2><div class="tbl"><table><thead><tr><th>Time</th><th>Service</th><th class="num">Amount</th><th>Status</th></tr></thead>
     <tbody id="agentPays"></tbody></table></div></div>
 </section>
 
-<!-- 4. MARKETPLACE -->
-<section class="screen" id="marketplace" data-nav="marketplace">
-  <div class="head"><h1>Marketplace</h1><span class="sample">sample data</span></div>
-  <div class="grid g2 g21">
-    <div class="box tbl"><table><thead><tr><th>Name</th><th>Endpoint</th><th class="num">Price / call</th><th>Network</th><th>Merchant payTo</th></tr></thead>
-      <tbody id="svcRows"></tbody></table></div>
-    <form class="box" onsubmit="event.preventDefault();alert('POST /v1/admin/services')"><h2>Register service</h2>
-      <div class="field"><label for="sn">Name</label><input id="sn" placeholder="Weather API"></div>
-      <div class="field"><label for="se">Method + upstream URL</label><input id="se" placeholder="GET https://…/weather"></div>
-      <div class="field"><label for="sp">Price per call (USD)</label><input id="sp" inputmode="decimal" placeholder="0.03"></div>
-      <div class="field"><label for="sw">Network</label><select id="sw"><option>base-sepolia</option></select></div>
-      <div class="field"><label for="st">Merchant (payTo comes from it)</label><select id="st"><option>Demo Data Co · 0x9a1b…77e0</option></select></div>
-      <button class="btn primary">Register service</button></form>
-  </div>
-</section>
-
-<!-- 5. TRANSACTIONS -->
+<!-- 3. TRANSACTIONS -->
 <section class="screen" id="transactions" data-nav="transactions">
   <div class="head"><h1>Transactions</h1><span class="sample">sample data</span></div>
   <div class="box filters">
@@ -215,134 +206,173 @@ dd { margin: 0; overflow-wrap: anywhere; }
     <tbody id="txRows"></tbody></table></div>
 </section>
 
-<!-- 5b. PAYMENT DETAIL -->
+<!-- 3b. PAYMENT DETAIL (rendered from the sample payment that was clicked) -->
 <section class="screen" id="payment" data-nav="transactions">
-  <div class="head"><button class="crumb" data-go="transactions">Transactions</button><span>/</span><h1 class="mono">pay_01HZY…A1</h1>
-    <span class="chip settled">SETTLED</span><span class="num">$0.05 <span class="sub">0.050000 USDC</span></span><span class="sample">sample data</span></div>
+  <div class="head"><button class="crumb" data-go="transactions">Transactions</button><span>/</span><h1 class="mono" id="pdId"></h1>
+    <span id="pdChip"></span><span class="num" id="pdAmt"></span><span class="sample">sample data</span><span class="spacer"></span><span id="pdAction"></span></div>
+  <div id="pdBanner"></div>
   <div class="grid g2">
-    <div class="box"><h2>State machine timeline</h2><ol class="timeline">
-      <li>CREATED <span class="sub">14:02:11.020</span></li><li>APPROVED <span class="sub">14:02:11.034 · policy ok</span></li>
-      <li>RESERVED <span class="sub">14:02:11.041 · hold $0.05</span></li><li>SIGNED <span class="sub">14:02:11.210 · EIP-3009 authorization</span></li>
-      <li>SUBMITTED <span class="sub">14:02:11.480 · facilitator</span></li><li class="cur"><b>SETTLED</b> <span class="sub">14:02:13.902 · block 1928374</span></li></ol>
-      <p class="note">Unknown path: SUBMITTED → UNKNOWN → reconciled → SETTLED or FAILED. Denied path stops at DENIED. A payment awaiting approval shows Approve / Deny (POST /v1/admin/payments/{id}/approve · /deny).</p></div>
-    <div class="box"><h2>x402 details</h2><dl>
-      <dt>Version</dt><dd>x402 v2</dd><dt>Scheme</dt><dd>exact</dd><dt>Network</dt><dd>eip155:84532 (base-sepolia)</dd>
-      <dt>Amount</dt><dd class="mono">50000 units = 0.050000 USDC</dd><dt>payTo</dt><dd class="mono">0x9a1b…77e0</dd>
-      <dt>Nonce</dt><dd class="mono">0x5be1…02af</dd>
-      <dt>Tx hash</dt><dd class="mono"><a href="https://sepolia.basescan.org/tx/0x0" target="_blank" rel="noopener">0x8c4d…e1f0 ↗</a></dd>
-      <dt>Idempotency key</dt><dd class="mono">agt01-mkt-20261128-0007</dd></dl></div>
+    <div class="box"><h2>State machine timeline</h2><ol class="timeline" id="pdTimeline"></ol></div>
+    <div class="box"><h2>x402 details</h2><dl id="pdX402"></dl></div>
   </div>
   <div class="box" style="margin-top:14px"><h2>Ledger entries (double-entry)</h2><div class="tbl"><table>
     <thead><tr><th>Entry</th><th>Kind</th><th>Account</th><th class="num">Amount (USDC, signed)</th></tr></thead>
-    <tbody><tr><td>812</td><td>reserve</td><td class="mono">agent:research-agent-01:available</td><td class="num">-0.050000</td></tr>
-      <tr><td>812</td><td>reserve</td><td class="mono">agent:research-agent-01:reserved</td><td class="num">+0.050000</td></tr>
-      <tr><td>813</td><td>settle</td><td class="mono">agent:research-agent-01:reserved</td><td class="num">-0.050000</td></tr>
-      <tr><td>813</td><td>settle</td><td class="mono">agent:research-agent-01:spent</td><td class="num">+0.050000</td></tr></tbody>
-    <tfoot><tr><td></td><td></td><td>Sum of each entry (balanced)</td><td class="num">0.000000</td></tr></tfoot></table></div></div>
+    <tbody id="pdLedger"></tbody>
+    <tfoot><tr><td></td><td></td><td>Sum of each entry</td><td class="num" id="pdSum"></td></tr></tfoot></table></div></div>
 </section>
 
-<!-- 6. RECONCILIATION -->
-<section class="screen" id="recon" data-nav="recon">
-  <div class="head"><h1>Reconciliation</h1><span class="sample">sample data</span><span class="spacer"></span>
-    <span class="note">Worker running · next sweep 00:42</span><button class="btn">Run sweep now</button></div>
-  <div class="box"><h2>UNKNOWN queue (3)</h2><div class="tbl"><table>
-    <thead><tr><th>Payment</th><th>Agent</th><th class="num">Amount</th><th>Submitted</th><th>Last checked</th><th>authorizationState</th><th>Outcome</th></tr></thead>
-    <tbody><tr><td class="mono"><a href="#" data-go="payment">pay_…3C</a></td><td>analyst-7</td><td class="num">$0.15</td><td>13:57:02</td><td>13:59:30</td><td>used (true)</td><td><span class="chip settled">→ SETTLED</span></td></tr>
-      <tr><td class="mono"><a href="#" data-go="payment">pay_…2B</a></td><td>news-bot</td><td class="num">$0.02</td><td>13:50:44</td><td>13:59:30</td><td>unused (false)</td><td><button class="btn" onclick="alert('POST /v1/admin/reconciliation/{payment_id}/recheck: query the chain now; the reconciler applies D-18 (inconclusive ⇒ unchanged).')">Recheck</button></td></tr>
-      <tr><td class="mono"><a href="#" data-go="payment">pay_…0A</a></td><td>analyst-7</td><td class="num">$0.10</td><td>13:41:09</td><td>13:59:31</td><td>rpc error (retry 3)</td><td><button class="btn" onclick="alert('POST /v1/admin/reconciliation/{payment_id}/recheck')">Recheck</button></td></tr></tbody></table></div>
-    <p class="note">No manual resolve: only the reconciler resolves UNKNOWN (D-17/D-18). Recheck applies the same rules: used → SETTLED · unused and authorization expired → FAILED · inconclusive → unchanged.</p></div>
-  <div class="box"><h2>Mismatches (1)</h2><div class="tbl"><table>
-    <thead><tr><th>Detected</th><th>Payment</th><th>Ledger says</th><th>Chain says</th><th class="num">Delta (USDC)</th><th></th></tr></thead>
-    <tbody><tr><td>11-27 22:10</td><td class="mono">pay_…7D</td><td><span class="chip settled">SETTLED</span></td><td>not found</td><td class="num">0.100000</td><td><button class="btn">Investigate</button></td></tr></tbody></table></div></div>
-</section>
-
-<!-- 7. WEBHOOKS -->
-<section class="screen" id="webhooks" data-nav="webhooks">
-  <div class="head"><h1>Webhooks</h1><span class="sample">sample data</span><span class="spacer"></span><button class="btn primary">+ Add endpoint</button></div>
-  <div class="box"><h2>Endpoints</h2><div class="tbl"><table>
-    <thead><tr><th>URL</th><th>Events</th><th>Status</th><th>Secret</th></tr></thead>
-    <tbody><tr><td class="mono">https://localhost:9000/hooks/agentpay</td><td>payment.*</td><td><span class="chip settled">ENABLED</span></td><td class="mono">whsec_… <button class="btn">Rotate</button></td></tr>
-      <tr><td class="mono">https://example.test/ops</td><td>payment.unknown</td><td><span class="chip denied">DISABLED</span></td><td class="mono">whsec_… <button class="btn">Rotate</button></td></tr></tbody></table></div></div>
-  <div class="box"><h2>Delivery attempts (outbox)</h2><div class="tbl"><table>
-    <thead><tr><th>Time</th><th>Event</th><th>Payment</th><th>Endpoint</th><th>Status</th><th class="num">Attempts</th><th>Next retry</th><th></th></tr></thead>
-    <tbody><tr><td>14:02:14</td><td>payment.settled</td><td class="mono">pay_…A1</td><td>localhost:9000</td><td><span class="chip settled">DELIVERED</span></td><td class="num">1</td><td>–</td><td></td></tr>
-      <tr><td>13:57:05</td><td>payment.unknown</td><td class="mono">pay_…3C</td><td>example.test</td><td><span class="chip pending">RETRYING</span></td><td class="num">3 / 8</td><td>14:05:00</td><td></td></tr>
-      <tr><td>13:20:11</td><td>payment.failed</td><td class="mono">pay_…5E</td><td>localhost:9000</td><td><span class="chip failed">DEAD</span></td><td class="num">8 / 8</td><td>–</td>
-        <td><button class="btn" onclick="alert('POST /v1/admin/webhooks/deliveries/{id}/replay: same event ID, attempts reset.')">Replay</button></td></tr></tbody></table></div></div>
-</section>
-
-<!-- 8. SIMULATOR -->
-<section class="screen" id="sim" data-nav="sim">
-  <div class="head"><h1>Agent simulator · Financial Research Agent</h1><span class="sample">sample data</span></div>
-  <div class="grid g2">
-    <div class="box"><div class="field"><label for="budget">Task budget (USD)</label><input id="budget" value="1.00" inputmode="decimal"></div>
-      <h2>Paid APIs to call</h2><div id="apis"></div>
-      <div class="head" style="margin:12px 0 0"><button class="btn primary">Simulate (dry run)</button></div><p class="note">Real runs: the Python demo agent calls <code>POST /v1/purchases</code>; payments then show in Transactions.</p></div>
-    <div class="box"><h2>Summary</h2><div class="tbl"><table><tbody>
-      <tr><td>Budget</td><td class="num" id="sBudget"></td></tr>
-      <tr><td>Requested spend</td><td class="num" id="sReq"></td></tr>
-      <tr><td>Remaining budget</td><td class="num" id="sRem"></td></tr></tbody></table></div>
-      <div class="decision" id="decision"></div>
-      <p class="note">Sample policy: per-tx max $0.50. Client math uses integer USDC units; the real decision comes from POST /v1/admin/simulate (dry run: no rows written, no money moves).</p></div>
-  </div>
+<!-- 4. DEMO -->
+<section class="screen" id="demo" data-nav="demo">
+  <div class="head"><h1>Demo</h1>
+    <button class="badge btnlike" id="facBadge" title="Preview only: toggles how the badge reads with FACILITATOR=public (local only, D-51)">Facilitator: mock</button>
+    <span class="sample">sample data</span><span class="spacer"></span>
+    <button class="btn" id="resetBtn">Reset demo</button><button class="btn primary" id="runAll">Run all</button></div>
+  <p class="note" style="margin-top:-6px">Sandbox only: this screen exists only with <code>DEMO_MODE=true</code>. Scenarios drive the real purchase API with a dedicated demo agent; testnet USDC, no real money. On kind/EKS the facilitator is always the mock; a real Base Sepolia payment is a local run (<code>FACILITATOR=public</code>).</p>
+  <div class="box"><div class="card-head"><h2 style="margin:0">Demo agent budget</h2><span class="mono note" id="demoAgent">demo-3</span><span class="note">policy: per-purchase max $0.50 · daily limit $5.00</span></div>
+    <div class="tbl"><table><thead><tr><th class="num">Limit</th><th class="num">Spent</th><th class="num">Reserved</th><th class="num">Available</th></tr></thead>
+      <tbody><tr id="budgetRow"></tr></tbody></table></div>
+    <div class="stack" id="budgetBar"><i></i><i class="res"></i></div><span class="sub">solid = spent · striped = reserved (held until SETTLED or FAILED)</span></div>
+  <div class="cards" id="cards"></div>
+  <div class="box"><h2>Live payment feed · demo agent, newest first</h2><div class="tbl"><table>
+    <thead><tr><th>Time</th><th>Scenario</th><th>Service</th><th class="num">Amount</th><th>Status</th></tr></thead>
+    <tbody id="feed"></tbody></table></div></div>
 </section>
 
 </main>
 </div>
 <script>
-// Sample data only. Amounts are integer USDC atomic units (6 decimals); never floats.
+// Sample data only. Amounts are integer USDC atomic units (6 decimals); never floats (D-08).
 const fmtUsd = u => { const s = u < 0 ? "-" : ""; u = Math.abs(u); const c = (u - (u % 10000)) / 10000;
   return s + "$" + (c - (c % 100)) / 100 + "." + String(c % 100).padStart(2, "0"); };
 const fmtUsdc = u => { const s = u < 0 ? "-" : ""; u = Math.abs(u); return s + (u - (u % 1e6)) / 1e6 + "." + String(u % 1e6).padStart(6, "0"); };
+const signed = u => (u > 0 ? "+" : "") + fmtUsdc(u);
 const money = u => fmtUsd(u) + '<span class="sub">' + fmtUsdc(u) + " USDC</span>";
-const CHIP = { SETTLED: "settled", SUBMITTED: "pending", DENIED: "denied", UNKNOWN: "unknown", FAILED: "failed" };
+const CHIP = { SETTLED: "settled", SUBMITTED: "pending", RUNNING: "pending", DENIED: "denied", UNKNOWN: "unknown", FAILED: "failed",
+  PASS: "settled", FAIL: "failed", "NOT RUN": "denied" };
 const chip = s => '<span class="chip ' + CHIP[s] + '">' + s + "</span>";
-const PAYS = [
-  ["11-28 14:02:11", "pay_…A1", "research-agent-01", "Market data API", 50000, "SETTLED", ""],
-  ["11-28 14:01:58", "pay_…9F", "research-agent-01", "Premium report", 800000, "DENIED", "per-tx max exceeded"],
-  ["11-28 13:59:40", "pay_…7B", "news-bot", "News search", 20000, "SUBMITTED", ""],
-  ["11-28 13:57:02", "pay_…3C", "analyst-7", "AI sentiment", 150000, "UNKNOWN", ""],
-  ["11-28 13:55:19", "pay_…5E", "analyst-7", "Company fundamentals", 100000, "FAILED", "facilitator rejected"]];
-const statusCell = p => chip(p[5]) + (p[6] ? '<span class="sub">' + p[6] + "</span>" : "");
-const SERVICES = [["Market data", "GET /paid/market-data", 50000, "0x9a1b…77e0"], ["Company fundamentals", "GET /paid/fundamentals", 100000, "0x9a1b…77e0"],
-  ["News search", "GET /paid/news", 20000, "0x41cc…0b3a"], ["AI sentiment", "POST /paid/sentiment", 150000, "0x41cc…0b3a"], ["Premium report", "GET /paid/report", 800000, "0x7d02…e991"]];
-const AGENTS = [["research-agent-01", "ACTIVE", 720000, 1000000, "2 min ago"], ["news-bot", "ACTIVE", 1400000, 10000000, "5 min ago"],
-  ["analyst-7", "ACTIVE", 4750000, 5000000, "12 min ago"], ["scraper-legacy", "PAUSED", 2500000, 5000000, "3 days ago"]];
 const $ = id => document.getElementById(id);
 
-$("recent").innerHTML = PAYS.map(p => `<tr class="link" data-go="payment"><td>${p[0].slice(6)}</td><td>${p[2]}</td><td>${p[3]}</td><td class="num">${money(p[4])}</td><td>${statusCell(p)}</td></tr>`).join("");
+// Sample payments: [created, id, agent, service, amount, state, reason, timeline, ledger]
+const T = (s, t, n) => [s, t, n || ""];
+const PAYS = [
+  ["11-28 14:02:11", "pay_01HZY…A1", "research-agent-01", "Market data API", 50000, "SETTLED", "",
+    [T("CREATED", "14:02:11.020"), T("APPROVED", "14:02:11.034", "policy ok"), T("RESERVED", "14:02:11.041", "hold $0.05"),
+     T("SIGNED", "14:02:11.210", "EIP-3009 authorization"), T("SUBMITTED", "14:02:11.480", "seller + facilitator"), T("SETTLED", "14:02:13.902", "block 1928374")],
+    [[812, "reserve", "available", -50000], [812, "reserve", "reserved", 50000], [813, "settle", "reserved", -50000], [813, "settle", "spent", 50000]]],
+  ["11-28 14:01:58", "pay_01HZY…9F", "research-agent-01", "Premium report", 800000, "DENIED", "per_tx_max",
+    [T("CREATED", "14:01:58.300"), T("DENIED", "14:01:58.309", "per_tx_max: $0.80 > $0.50")], []],
+  ["11-28 13:59:40", "pay_01HZY…7B", "news-bot", "News search", 20000, "SUBMITTED", "",
+    [T("CREATED", "13:59:40.010"), T("APPROVED", "13:59:40.019", "policy ok"), T("RESERVED", "13:59:40.025", "hold $0.02"),
+     T("SIGNED", "13:59:40.190", "EIP-3009 authorization"), T("SUBMITTED", "13:59:40.402", "waiting for seller")],
+    [[871, "reserve", "available", -20000], [871, "reserve", "reserved", 20000]]],
+  ["11-28 13:57:02", "pay_01HZX…3C", "analyst-7", "AI sentiment", 150000, "UNKNOWN", "",
+    [T("CREATED", "13:57:02.050"), T("APPROVED", "13:57:02.061", "policy ok"), T("RESERVED", "13:57:02.070", "hold $0.15"),
+     T("SIGNED", "13:57:02.240", "EIP-3009 authorization"), T("SUBMITTED", "13:57:02.480", "seller + facilitator"), T("UNKNOWN", "13:57:22.500", "settle timed out (D-17)")],
+    [[905, "reserve", "available", -150000], [905, "reserve", "reserved", 150000]]],
+  ["11-28 13:55:19", "pay_01HZX…5E", "analyst-7", "Company fundamentals", 100000, "FAILED", "authorization expired, unused",
+    [T("CREATED", "13:55:19.000"), T("APPROVED", "13:55:19.011", "policy ok"), T("RESERVED", "13:55:19.020", "hold $0.10"),
+     T("SIGNED", "13:55:19.170", "EIP-3009 authorization"), T("SUBMITTED", "13:55:19.390", "seller + facilitator"),
+     T("UNKNOWN", "13:55:39.400", "no settle response"), T("FAILED", "13:57:31.020", "reconciler: unused + validBefore passed")],
+    [[897, "reserve", "available", -100000], [897, "reserve", "reserved", 100000], [902, "release", "reserved", -100000], [902, "release", "available", 100000]]]];
+const statusCell = p => chip(p[5]) + (p[6] ? '<span class="sub">' + p[6] + "</span>" : "");
+const payRow = (p, i, cols) => `<tr class="link" data-go="payment" data-pay="${i}">${cols}</tr>`;
+
+$("recent").innerHTML = PAYS.map((p, i) => payRow(p, i, `<td>${p[0].slice(6)}</td><td>${p[2]}</td><td>${p[3]}</td><td class="num">${money(p[4])}</td><td>${statusCell(p)}</td>`)).join("");
 const txRender = () => { const f = $("fStatus").value;
-  $("txRows").innerHTML = PAYS.filter(p => !f || p[5] === f).map(p => `<tr class="link" data-go="payment"><td>${p[0]}</td><td class="mono">${p[1]}</td><td>${p[2]}</td><td>${p[3]}</td><td class="num">${money(p[4])}</td><td>${statusCell(p)}</td></tr>`).join("")
+  $("txRows").innerHTML = PAYS.map((p, i) => [p, i]).filter(([p]) => !f || p[5] === f)
+    .map(([p, i]) => payRow(p, i, `<td>${p[0]}</td><td class="mono">${p[1]}</td><td>${p[2]}</td><td>${p[3]}</td><td class="num">${money(p[4])}</td><td>${statusCell(p)}</td>`)).join("")
     || '<tr><td colspan="6" class="note">No payments match these filters.</td></tr>'; };
 $("fStatus").onchange = txRender; txRender();
-$("agentPays").innerHTML = PAYS.slice(0, 2).map(p => `<tr class="link" data-go="payment"><td>${p[0].slice(6)}</td><td>${p[3]}</td><td class="num">${money(p[4])}</td><td>${statusCell(p)}</td></tr>`).join("");
+$("agentPays").innerHTML = PAYS.slice(0, 2).map((p, i) => payRow(p, i, `<td>${p[0].slice(6)}</td><td>${p[3]}</td><td class="num">${money(p[4])}</td><td>${statusCell(p)}</td>`)).join("");
+
+const AGENTS = [["research-agent-01", "ACTIVE", 720000, 1000000, "2 min ago"], ["news-bot", "ACTIVE", 1400000, 10000000, "5 min ago"],
+  ["analyst-7", "ACTIVE", 4750000, 5000000, "12 min ago"], ["scraper-legacy", "PAUSED", 2500000, 5000000, "3 days ago"]];
 $("agentRows").innerHTML = AGENTS.map(a => { const pct = Math.round(a[2] * 100 / a[3]);
   return `<tr class="link" data-go="agent"><td>${a[0]}</td><td><span class="chip ${a[1] === "ACTIVE" ? "settled" : "denied"}">${a[1]}</span></td>
   <td><div class="bar"><i class="${pct >= 90 ? "hot" : ""}" style="width:${pct}%"></i></div></td><td class="num">${fmtUsd(a[2])} / ${fmtUsd(a[3])}</td><td>${a[4]}</td></tr>`; }).join("");
-$("svcRows").innerHTML = SERVICES.map(s => `<tr><td>${s[0]}</td><td class="mono">${s[1]}</td><td class="num">${money(s[2])}</td><td>base-sepolia</td><td class="mono">${s[3]}</td></tr>`).join("");
+$("pauseBtn").onclick = () => { const paused = $("pauseBtn").textContent === "Resume agent";
+  if (!paused && !confirm("PATCH /v1/admin/agents/{id} {status: \"paused\"}\nNew purchases will be DENIED (agent_paused). Continue?")) return;
+  $("pauseBtn").textContent = paused ? "Pause agent" : "Resume agent";
+  $("agentStatus").className = "chip " + (paused ? "settled" : "denied"); $("agentStatus").textContent = paused ? "ACTIVE" : "PAUSED"; };
 
-// Simulator: parse "1.00" into integer units without floats.
-const toUnits = str => { const m = String(str).trim().match(/^(\d+)(?:\.(\d{0,6}))?$/); if (!m) return null;
-  return parseInt(m[1], 10) * 1e6 + parseInt((m[2] || "").padEnd(6, "0"), 10); };
-const PER_TX_MAX = 500000;
-$("apis").innerHTML = SERVICES.map((s, i) => `<label class="check"><span><input type="checkbox" data-i="${i}" checked> ${s[0]}</span><span class="num">${fmtUsd(s[2])}</span></label>`).join("");
-const sim = () => {
-  const b = toUnits($("budget").value), picked = [...document.querySelectorAll("#apis input:checked")].map(c => SERVICES[c.dataset.i]);
-  const req = picked.reduce((t, s) => t + s[2], 0), reasons = [];
-  if (b === null) reasons.push("budget must be a USD amount with up to 6 decimals");
-  else if (req > b) reasons.push(`requested ${fmtUsd(req)} exceeds task budget ${fmtUsd(b)}`);
-  picked.filter(s => s[2] > PER_TX_MAX).forEach(s => reasons.push(`${s[0]} ${fmtUsd(s[2])} exceeds per-tx max ${fmtUsd(PER_TX_MAX)}`));
-  $("sBudget").innerHTML = b === null ? "–" : money(b); $("sReq").innerHTML = money(req); $("sRem").innerHTML = b === null ? "–" : money(b - req);
-  $("decision").innerHTML = "<h2>Policy decision</h2>" + (reasons.length ? chip("DENIED") + "<ul>" + reasons.map(r => "<li>" + r + "</li>").join("") + "</ul>"
-    : '<span class="chip settled">APPROVED</span><p class="note">' + picked.length + " paid calls within budget and policy.</p>");
-};
-$("apis").onchange = sim; $("budget").oninput = sim; sim();
+// Payment detail, rendered from one sample payment.
+const showPay = i => { const p = PAYS[i], agent = p[2];
+  $("pdId").textContent = p[1]; $("pdChip").innerHTML = chip(p[5]); $("pdAmt").innerHTML = money(p[4]);
+  $("pdAction").innerHTML = p[5] === "UNKNOWN" ? '<button class="btn" id="recheck">Recheck</button>' : "";
+  $("pdBanner").innerHTML = p[5] === "UNKNOWN" ? `<div class="banner" role="status"><b>Waiting for reconciler.</b> ${fmtUsd(p[4])} stays <b>reserved</b> until on-chain evidence decides SETTLED or FAILED (D-17, D-18). Last check 13:59:30: authorization unused, still valid. There is no manual resolve.</div>` : "";
+  if ($("recheck")) $("recheck").onclick = () => alert("POST /v1/admin/reconciliation/{payment_id}/recheck\nAsks the reconciler to query authorizationState now and apply the D-18 rules. Inconclusive ⇒ unchanged; the operator never picks the outcome.");
+  $("pdTimeline").innerHTML = p[7].map((e, k) => `<li class="${k === p[7].length - 1 ? "cur" : ""}">${k === p[7].length - 1 ? "<b>" + e[0] + "</b>" : e[0]} <span class="sub">${e[1]}${e[2] ? " · " + e[2] : ""}</span></li>`).join("");
+  const settled = p[5] === "SETTLED", signedYet = p[7].some(e => e[0] === "SIGNED");
+  $("pdX402").innerHTML = `<dt>Version</dt><dd>x402 v2</dd><dt>Scheme</dt><dd>exact</dd><dt>Network</dt><dd>eip155:84532 (base-sepolia)</dd>
+    <dt>Amount</dt><dd class="mono">${p[4]} units = ${fmtUsdc(p[4])} USDC</dd><dt>payTo</dt><dd class="mono">0x9a1b…77e0</dd>
+    <dt>Nonce</dt><dd class="mono">${signedYet ? "0x5be1…02af" : "– (not signed)"}</dd>
+    <dt>Tx hash</dt><dd class="mono">${settled ? '<a href="https://sepolia.basescan.org/tx/0x0" target="_blank" rel="noopener">0x8c4d…e1f0 ↗</a>' : "–"}</dd>
+    <dt>Idempotency key</dt><dd class="mono">agt01-${i}-20261128</dd>`;
+  $("pdLedger").innerHTML = p[8].map(l => `<tr><td>${l[0]}</td><td>${l[1]}</td><td class="mono">agent:${agent}:${l[2]}</td><td class="num">${signed(l[3])}</td></tr>`).join("")
+    || '<tr><td colspan="4" class="note">No ledger entries: denied before any reservation.</td></tr>';
+  const sum = p[8].reduce((t, l) => t + l[3], 0);
+  $("pdSum").innerHTML = (sum === 0 ? "" : '<span style="color:var(--fail-ink)">') + fmtUsdc(sum) + (sum === 0 ? " (balanced)" : " UNBALANCED</span>"); };
 
-// Navigation: any element with data-go switches screens.
+// Demo screen. Each scenario: budget it runs on, expected checks, and a scripted sample outcome.
+const SCEN = [
+  { name: "research-agent", what: "$1.00 budget buys market data, news and sentiment ($0.22); the $0.80 premium report must be denied by the per-purchase max.", budget: 1000000,
+    checks: [["settled purchases", "3", "3"], ["spent", "$0.22", "$0.22"], ["premium report", "DENIED per_tx_max", "DENIED per_tx_max"], ["ledger balanced", "yes", "yes"]],
+    steps: [["Market data", 50000, "SETTLED"], ["News search", 20000, "SETTLED"], ["AI sentiment", 150000, "SETTLED"], ["Premium report", 800000, "DENIED", "per_tx_max"]] },
+  { name: "duplicate-retry", what: "The same Idempotency-Key is sent 5×. The broker must create one payment and replay the same response 4 times.", budget: 1000000,
+    checks: [["payments created", "1", "1"], ["replayed responses", "4", "4"], ["charges (settle entries)", "1", "1"]],
+    steps: [["Market data", 50000, "SETTLED", "1 payment, 4 replays"]] },
+  { name: "concurrent-burst", what: "50 parallel $0.05 purchases on a $0.20 budget. One conditional UPDATE (D-12) must let exactly 4 through; the other 46 are DENIED insufficient_budget (the demo agent's rate limit is raised to burst 100, D-51).", budget: 200000,
+    checks: [["settled", "4", "4"], ["DENIED insufficient_budget", "46", "46"], ["spent", "$0.20", "$0.20"], ["overspend", "$0.00", "$0.00"], ["reserved after", "$0.00", "$0.00"]],
+    steps: Array.from({ length: 50 }, (_, k) => k < 4 ? ["Market data", 50000, "SETTLED"] : ["Market data", 50000, "DENIED", "insufficient_budget"]) },
+  { name: "settlement-timeout", what: "The mock facilitator drops the settle response. The payment must go UNKNOWN, keep its reservation, and the reconciler must resolve it.", budget: 1000000,
+    checks: [["state after timeout", "UNKNOWN", "UNKNOWN"], ["reserved while UNKNOWN", "$0.05", "$0.05"], ["reconciler resolves to", "SETTLED", "SETTLED"], ["charges", "1", "1"]],
+    steps: [["Market data", 50000, "UNKNOWN", "waiting for reconciler"]] }];
+const demo = { status: SCEN.map(() => "NOT RUN"), budget: { limit: 0, spent: 0, reserved: 0 }, feed: [], busy: false, clock: 0 };
+const now = () => { demo.clock += 137; const ms = 72000000 + demo.clock; const h = (ms - ms % 3600000) / 3600000, m = ((ms - ms % 60000) / 60000) % 60, s = ((ms - ms % 1000) / 1000) % 60;
+  return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0") + "." + String(ms % 1000).padStart(3, "0"); };
+const renderBudget = () => { const b = demo.budget, avail = b.limit - b.spent - b.reserved;
+  $("budgetRow").innerHTML = [b.limit, b.spent, b.reserved, avail].map(u => `<td class="num">${money(u)}</td>`).join("");
+  const pct = u => b.limit ? Math.round(u * 100 / b.limit) : 0; const bars = $("budgetBar").children;
+  bars[0].style.width = pct(b.spent) + "%"; bars[1].style.width = pct(b.reserved) + "%"; };
+const renderCards = () => { $("cards").innerHTML = SCEN.map((s, i) => { const st = demo.status[i], done = st === "PASS" || st === "FAIL";
+  return `<div class="box"><div class="card-head"><h3>${i + 1} · ${s.name}</h3>${chip(st)}<span class="spacer"></span>
+    <button class="btn" data-run="${i}" ${demo.busy ? "disabled" : ""}>Run</button></div>
+    <p class="note" style="margin:0 0 8px">${s.what} Runs on a ${fmtUsd(s.budget)} budget.</p>
+    <div class="tbl"><table><thead><tr><th>Check</th><th>Expected</th><th>Actual</th><th></th></tr></thead><tbody>
+    ${s.checks.map(c => `<tr><td>${c[0]}</td><td>${c[1]}</td><td>${done ? c[2] : "–"}</td><td>${done ? chip(c[1] === c[2] ? "PASS" : "FAIL") : ""}</td></tr>`).join("")}
+    </tbody></table></div></div>`; }).join(""); };
+const renderFeed = () => { $("feed").innerHTML = demo.feed.slice(0, 12).map(f => `<tr class="link" data-go="payment" data-pay="${f.state === "UNKNOWN" ? 3 : f.state === "DENIED" ? 1 : 0}"><td class="mono">${f.at}</td><td>${f.scen}</td><td>${f.svc}</td><td class="num">${money(f.amt)}</td><td>${chip(f.state)}${f.note ? '<span class="sub">' + f.note + "</span>" : ""}</td></tr>`).join("")
+    + (demo.feed.length > 12 ? `<tr><td colspan="5" class="note">+ ${demo.feed.length - 12} older rows</td></tr>` : "")
+    || '<tr><td colspan="5" class="note">No demo payments yet. Run a scenario.</td></tr>'; };
+const renderDemo = () => { renderBudget(); renderCards(); renderFeed(); $("runAll").disabled = $("resetBtn").disabled = demo.busy; };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const run = async i => { const s = SCEN[i]; demo.busy = true; demo.status[i] = "RUNNING"; demo.budget = { limit: s.budget, spent: 0, reserved: 0 }; renderDemo();
+  // Sample: POST /v1/admin/demo/scenarios/{name}; feed and budget come from polling the admin API.
+  for (let k = 0; k < s.steps.length; k += (s.steps.length > 10 ? 10 : 1)) {
+    await wait(s.steps.length > 10 ? 250 : 450);
+    s.steps.slice(k, k + (s.steps.length > 10 ? 10 : 1)).forEach(st => {
+      const f = { at: now(), scen: s.name, svc: st[0], amt: st[1], state: st[2], note: st[3] || "" }; demo.feed.unshift(f);
+      if (st[2] === "SETTLED") demo.budget.spent += st[1];
+      if (st[2] === "UNKNOWN") { demo.budget.reserved += st[1]; demo.pending = f; } });
+    renderDemo(); }
+  if (demo.pending) { await wait(1800); const f = demo.pending; demo.pending = null;   // reconciler finds the authorization used
+    f.state = "SETTLED"; f.note = "resolved by reconciler"; demo.budget.reserved -= f.amt; demo.budget.spent += f.amt; }
+  demo.status[i] = s.checks.every(c => c[1] === c[2]) ? "PASS" : "FAIL"; demo.busy = false; renderDemo(); };
+$("cards").addEventListener("click", e => { const b = e.target.closest("[data-run]"); if (b && !demo.busy) run(+b.dataset.run); });
+$("runAll").onclick = async () => { for (let i = 0; i < SCEN.length; i++) await run(i); };
+$("resetBtn").onclick = () => { if (!confirm("POST /v1/admin/demo/reset\nPauses the current demo agent (its ledger rows stay) and creates a fresh demo-<n> agent funded by a normal fund entry. Continue?")) return;
+  demo.status = SCEN.map(() => "NOT RUN"); demo.budget = { limit: 0, spent: 0, reserved: 0 }; demo.feed = []; demo.clock = 0;
+  demo.n = (demo.n || 3) + 1; $("demoAgent").textContent = "demo-" + demo.n; renderDemo(); };
+$("facBadge").onclick = () => { const b = $("facBadge"); b.textContent = b.textContent === "Facilitator: mock" ? "Facilitator: Base Sepolia (public)" : "Facilitator: mock"; };
+renderDemo();
+
+// Navigation: any element with data-go switches screens; data-pay picks the payment to show.
 const go = id => { document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
   const nav = $(id).dataset.nav; document.querySelectorAll("nav button").forEach(b => b.toggleAttribute("aria-current", b.dataset.go === nav));
   document.querySelectorAll("nav button[aria-current]").forEach(b => b.setAttribute("aria-current", "page")); history.replaceState(null, "", "#" + id); window.scrollTo(0, 0); };
-document.addEventListener("click", e => { const t = e.target.closest("[data-go]"); if (!t || e.target.closest("button:not([data-go]),input")) return; e.preventDefault(); go(t.dataset.go); });
+document.addEventListener("click", e => { const t = e.target.closest("[data-go]"); if (!t || e.target.closest("button:not([data-go]),input")) return; e.preventDefault();
+  if (t.dataset.pay !== undefined) showPay(+t.dataset.pay); go(t.dataset.go); });
+showPay(0);
 go($(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
 </script>
 </body>

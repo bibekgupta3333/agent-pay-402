@@ -2,6 +2,20 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## 2026-11-29 — Scope trimmed for learning; demo added
+
+- **The user is building this to learn.** Rule used to cut: keep a feature only if it teaches something no other
+  feature teaches. Cut (post-1.0): webhooks (NATS already teaches events), MCP (separate topic), human approvals
+  (another state flow), marketplace admin (CRUD), simulator, policy allowlists, k6, OpenTelemetry/Grafana. All infra
+  stayed (Postgres, Redis, NATS, Helm, EKS, Argo CD) because each teaches one distinct thing.
+- **The demo goes through the real purchase API (D-51).** A demo that calls internal functions directly would prove
+  nothing; scenarios use a demo agent's key like any client, so a passing demo is evidence the system works.
+  `DEMO_MODE` gates only the runner and its endpoints.
+- **Concurrent-burst numbers are chosen so the answer is exact:** 50 × $0.05 against $0.20 must settle exactly 4.
+  Any other count is a bug (overspend or lost capacity).
+- **On EKS the demo uses the mock facilitator;** the real Base Sepolia payment is shown locally, so the cloud demo
+  never depends on faucet funds or public facilitator uptime.
+
 ## 2026-11-28 — Real AWS deploy + Argo CD
 
 - **The user will deploy to AWS for real and wants Argo CD.** So: required Budgets alarm, S3 remote state

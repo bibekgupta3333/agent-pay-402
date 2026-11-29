@@ -15,7 +15,7 @@ The rule of thumb: **things that do I/O or hold dependencies are objects; rules 
 | HTTP handlers (`httpapi.PurchaseHandler`) | Policy evaluation (`policy.Evaluate(p, req, usage)`) |
 | Workers with lifecycles (`outbox.Relay`, `events.Consumer`) | Ledger posting builders (`ledger.ReservePostings(agent, amt)`) |
 | Infra adapters (`ratelimit.RedisLimiter`, `events.JetStream`) | Token-bucket math (`ratelimit.Refill(state, now, rate)`), subject names (`events.Subject(t)`) |
-| | Webhook signatures (`outbox.Sign(secret, ts, body)`), backoff schedules |
+| `demo.Runner` (drives scenarios through the real API) | Demo scenario scripts and checks (`demo.Check(expected, actual)`) |
 
 A pure function: no I/O, no globals, no clock (take `now time.Time`), no randomness (take the bytes), returns values
 and errors. Pure code gets **table-driven tests** and needs no mocks.
@@ -55,7 +55,7 @@ func Next(s State, e Event) (State, error) { /* transition table lookup */ }
 
 - **Stdlib first.** `net/http` routing (`mux.HandleFunc("POST /v1/purchases", h.Create)`), `log/slog`,
   `encoding/json`, `crypto/*`. Allowed extra deps: `pgx/v5`, `go-ethereum` (crypto/ABI/RPC only), `go-redis/v9` (D-42),
-  `nats.go` (D-43), `prometheus/client_golang`, OpenTelemetry (M7). Wrap Redis and NATS behind small interfaces
+  `nats.go` (D-43), `prometheus/client_golang`. Wrap Redis and NATS behind small interfaces
   (`ratelimit.Limiter`, `cache.Cache`, `events.Publisher`) so domain code and tests never import the clients. Anything else needs a row in design-decisions.md.
 - **No frameworks:** no Gin/Echo/Fiber, no ORM, no DI container, no code generators except `go generate` for mocks if
   ever needed (prefer hand-written fakes).

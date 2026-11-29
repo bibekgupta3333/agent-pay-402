@@ -11,7 +11,7 @@ locks in Go.
 |------|-----|
 | Money is `BIGINT` atomic USDC units, never `NUMERIC`/float (D-08) | Column type + `CHECK (amount > 0)` where it applies |
 | IDs are `UUID`, generated in Go as UUIDv7 (time-ordered) | `DEFAULT gen_random_uuid()` is only a fallback for hand-written SQL |
-| Timestamps are `TIMESTAMPTZ`, UTC | Logic-bearing times (`valid_before`, `next_attempt_at`) come from `clock.Clock` (D-32), not `now()` |
+| Timestamps are `TIMESTAMPTZ`, UTC | Logic-bearing times (`valid_before`, `recon_next_check_at`) come from `clock.Clock` (D-32), not `now()` |
 | Addresses / hashes are lowercase hex `TEXT` | `CHECK` regex; EIP-3009 nonce is raw `BYTEA` (32 bytes) |
 | Ledger and history are append-only (D-09) | `forbid_mutation()` trigger on `journal_entries`, `postings`, `payment_events` |
 | `budgets` is the fast path, the ledger is the truth (D-11) | Same transaction; audit query §4.7 must return zero rows |
@@ -38,11 +38,14 @@ embedded versions are applied.
 | File | Milestone | Contents |
 |------|-----------|----------|
 | `0001_init.sql` | M1 | `forbid_mutation()`, `agents`, `agent_api_keys`, `wallets`, `merchants`, `services` |
-| `0002_gateway_sales.sql` | M1 | `gateway_sales` (seller side) |
-| `0003_payments.sql` | M2 | `payments`, `payment_events`, `idempotency_keys` |
-| `0004_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings` + balance trigger, `budgets` |
-| `0005_policy_recon.sql` | M3 | `policies`, approval + reconciler columns on `payments`, `reconciliation_runs`, `reconciliation_results` |
-| `0006_outbox_webhooks.sql` | M4 | `outbox_events`, `webhook_endpoints`, `webhook_deliveries` |
+| `0002_seed_catalog.sql` | M1 | The demo merchant and the five catalog services (D-24) |
+| `0003_gateway_sales.sql` | M1 | `gateway_sales` (seller side) |
+| `0004_payments.sql` | M2 | `payments`, `payment_events`, `idempotency_keys` |
+| `0005_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings` + balance trigger, `budgets` |
+| `0006_policy_recon.sql` | M3 | `policies`, reconciler columns on `payments`, `reconciliation_runs`, `reconciliation_results` |
+| `0007_outbox.sql` | M4 | `outbox_events` |
+
+No migration for the demo (D-51): demo agents are ordinary `agents` rows and demo results are not stored (§2.8).
 
 ## 2. Schema
 
@@ -81,14 +84,14 @@ CREATE TABLE wallets (                                -- one testnet EOA per age
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE merchants (
+CREATE TABLE merchants (                              -- seeded only (§2.2); no admin API (D-24)
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name       TEXT NOT NULL UNIQUE,
   pay_to     TEXT NOT NULL CHECK (pay_to ~ '^0x[0-9a-f]{40}$'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE services (                               -- marketplace (D-24)
+CREATE TABLE services (                               -- seeded, read-only catalog (D-24)
   id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   merchant_id         UUID NOT NULL REFERENCES merchants(id),
   name                TEXT NOT NULL,
@@ -101,18 +104,62 @@ CREATE TABLE services (                               -- marketplace (D-24)
   asset               TEXT NOT NULL CHECK (asset ~ '^0x[0-9a-f]{40}$'),
   pay_to              TEXT NOT NULL CHECK (pay_to ~ '^0x[0-9a-f]{40}$'),  -- defaults to merchant's in Go
   max_timeout_seconds INT  NOT NULL DEFAULT 120 CHECK (max_timeout_seconds BETWEEN 10 AND 600),
-  status              TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
-  version             INT  NOT NULL DEFAULT 1,
-  created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX agent_api_keys_agent ON agent_api_keys (agent_id);
 CREATE INDEX services_merchant    ON services (merchant_id);
 ```
 
-The `network` CHECK makes "testnet only" (D-06) a database fact, not just config.
+The `network` CHECK makes "testnet only" (D-06) a database fact, not just config. `services` has no `status` or
+`version` column: nothing edits a service at runtime; a catalog change is a new migration.
 
-### 2.2 `0002_gateway_sales.sql` (M1, seller side)
+### 2.2 `0002_seed_catalog.sql` (M1)
+
+```sql
+-- D-24: the five demo APIs. Fixed UUIDs so docs, the demo runner and tests can name them.
+INSERT INTO merchants (id, name, pay_to) VALUES
+  ('0193a0b0-0000-7000-8000-000000000001', 'Demo Data Co',
+   '0x9a1b3c00000000000000000000000000000077e0');      -- demo merchant's testnet address (public, not a secret)
+
+INSERT INTO services (id, merchant_id, name, description, method, gateway_path, upstream_url,
+                      price, asset, pay_to) VALUES
+  ('0193a0b1-1111-7000-8000-000000000001', '0193a0b0-0000-7000-8000-000000000001',
+   'Market data API',  'Daily OHLCV for a ticker',     'GET', '/paid/market-data',
+   'http://demo-merchant:9001/market-data',      50000, '0x036cbd53842c5426634e7929541ec2318f3dcf7e',
+   '0x9a1b3c00000000000000000000000000000077e0'),
+  ('0193a0b1-1111-7000-8000-000000000002', '0193a0b0-0000-7000-8000-000000000001',
+   'Fundamentals API', 'Income statement and ratios', 'GET', '/paid/fundamentals',
+   'http://demo-merchant:9001/fundamentals',    100000, '0x036cbd53842c5426634e7929541ec2318f3dcf7e',
+   '0x9a1b3c00000000000000000000000000000077e0'),
+  ('0193a0b1-1111-7000-8000-000000000003', '0193a0b0-0000-7000-8000-000000000001',
+   'News API',         'Latest headlines for a ticker', 'GET', '/paid/news',
+   'http://demo-merchant:9001/news',             20000, '0x036cbd53842c5426634e7929541ec2318f3dcf7e',
+   '0x9a1b3c00000000000000000000000000000077e0'),
+  ('0193a0b1-1111-7000-8000-000000000004', '0193a0b0-0000-7000-8000-000000000001',
+   'Sentiment API',    'Sentiment score from news',     'GET', '/paid/sentiment',
+   'http://demo-merchant:9001/sentiment',       150000, '0x036cbd53842c5426634e7929541ec2318f3dcf7e',
+   '0x9a1b3c00000000000000000000000000000077e0'),
+  ('0193a0b1-1111-7000-8000-000000000005', '0193a0b0-0000-7000-8000-000000000001',
+   'Premium report',   'Full research report',          'GET', '/paid/premium-report',
+   'http://demo-merchant:9001/premium-report',  800000, '0x036cbd53842c5426634e7929541ec2318f3dcf7e',
+   '0x9a1b3c00000000000000000000000000000077e0');
+```
+
+| Service | Price (USDC) | Atomic units |
+|---------|--------------|--------------|
+| Market data | 0.05 | `50000` |
+| Fundamentals | 0.10 | `100000` |
+| News | 0.02 | `20000` |
+| Sentiment | 0.15 | `150000` |
+| Premium report | 0.80 | `800000` |
+
+- The upstream host `demo-merchant` resolves in compose and on Kubernetes because the app chart names the
+  demo-merchant Service `demo-merchant` (D-44), so one seed works everywhere.
+- The `pay_to` value above is a placeholder until M1 picks the demo merchant's real testnet address; it is public
+  data, not a secret (D-48). The merchant's revenue account is created by the ledger migration's backfill (§2.5).
+- The asset is Base Sepolia USDC, lowercase to satisfy the address `CHECK`.
+
+### 2.3 `0003_gateway_sales.sql` (M1, seller side)
 
 ```sql
 CREATE TABLE gateway_sales (                          -- one row per paid request seen by the gateway (D-05)
@@ -137,7 +184,7 @@ CREATE INDEX gateway_sales_service ON gateway_sales (service_id, created_at DESC
 
 The buyer and seller sides share no tables except the catalog (D-02); the gateway never reads `payments`.
 
-### 2.3 `0003_payments.sql` (M2)
+### 2.4 `0004_payments.sql` (M2)
 
 ```sql
 CREATE TABLE payments (
@@ -147,7 +194,7 @@ CREATE TABLE payments (
   idempotency_key TEXT NOT NULL,
   state           TEXT NOT NULL CHECK (state IN ('CREATED','APPROVED','DENIED','RESERVED','SIGNED',
                                                  'SUBMITTED','SETTLED','FAILED','UNKNOWN')),  -- D-13
-  decision        TEXT CHECK (decision IN ('allow','deny','needs_approval')),                 -- D-22
+  decision        TEXT CHECK (decision IN ('allow','deny')),                                  -- D-22
   denial_reason   TEXT,                       -- policy reason code or insufficient_budget
   request         JSONB NOT NULL,             -- {method,path,query,body}: lets a restart resume (D-14)
   amount          BIGINT NOT NULL CHECK (amount > 0),
@@ -179,7 +226,7 @@ CREATE TABLE payment_events (                 -- state history (D-13), append-on
   payment_id UUID NOT NULL REFERENCES payments(id),
   from_state TEXT,                            -- NULL for the creating event
   to_state   TEXT NOT NULL,
-  event      TEXT NOT NULL,                   -- policy_allow, operator_approve, settle_ok, ...
+  event      TEXT NOT NULL,                   -- policy_allow, reserve, settle_ok, ...
   note       TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -208,7 +255,7 @@ CREATE INDEX idempotency_keys_expiry ON idempotency_keys (expires_at);
 `FOR UPDATE` and compare the hash" (lease protocol in system-design.md §4). The `CHECK` on `payments` encodes D-16 at the row level: nothing is signed or submitted without a
 stored nonce and payload.
 
-### 2.4 `0004_ledger.sql` (M2)
+### 2.5 `0005_ledger.sql` (M2)
 
 ```sql
 CREATE TABLE accounts (                       -- D-10
@@ -278,7 +325,7 @@ INSERT INTO budgets (agent_id) SELECT id FROM agents;                     -- bac
 INSERT INTO accounts (code, kind, agent_id)
   SELECT 'agent:' || a.id || ':' || k, 'agent_' || k, a.id
   FROM agents a CROSS JOIN (VALUES ('available'), ('reserved'), ('spent')) v(k);
-INSERT INTO accounts (code, kind, merchant_id)
+INSERT INTO accounts (code, kind, merchant_id)                           -- the seeded merchant (§2.2)
   SELECT 'merchant:' || id || ':revenue', 'merchant_revenue', id FROM merchants;
 ```
 
@@ -289,32 +336,29 @@ INSERT INTO accounts (code, kind, merchant_id)
   `reserved −, spent +`; release `reserved −, available +`; seller sale `chain:inbound −, merchant revenue +`.
 - The trigger cannot see an entry with **zero** postings (no row fires it). The Go posting builder refuses to
   write one, and the audit (§4.7) lists entries with fewer than two postings.
-- Agent and merchant accounts are created in the same transaction as the agent/merchant row.
+- Agent accounts are created in the same transaction as the agent row; the seeded merchant's revenue account comes
+  from the backfill above (merchants are never created at runtime).
 - `chain:inbound` (D-10) is the seller side's counter-account for money arriving on chain from outside buyers (the
   two sides share no state, D-02), so a sale posts `chain:inbound −, merchant revenue +`.
 
-### 2.5 `0005_policy_recon.sql` (M3)
+### 2.6 `0006_policy_recon.sql` (M3)
 
 ```sql
 CREATE TABLE policies (                       -- policies are data (D-22)
   agent_id   UUID PRIMARY KEY REFERENCES agents(id),
-  rules      JSONB NOT NULL DEFAULT '{}',     -- shape in api-design.md §3.1; validated in Go
+  rules      JSONB NOT NULL DEFAULT '{}',     -- {per_tx_max, daily_limit} only (api-design.md §3.1); validated in Go
   version    INT NOT NULL DEFAULT 1,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO policies (agent_id) SELECT id FROM agents;
 
 ALTER TABLE payments
-  ADD COLUMN approval_note        TEXT,        -- D-23
-  ADD COLUMN decided_at           TIMESTAMPTZ,
   ADD COLUMN recon_attempts       INT NOT NULL DEFAULT 0,      -- D-18
   ADD COLUMN recon_last_checked_at TIMESTAMPTZ,
   ADD COLUMN recon_auth_state     BOOLEAN,     -- last authorizationState(payer, nonce) result
   ADD COLUMN recon_last_error     TEXT,
   ADD COLUMN recon_next_check_at  TIMESTAMPTZ;
 CREATE INDEX payments_unknown_due ON payments (recon_next_check_at) WHERE state = 'UNKNOWN';
-CREATE INDEX payments_pending_approval ON payments (created_at)
-  WHERE state = 'CREATED' AND decision = 'needs_approval';
 
 CREATE TABLE reconciliation_runs (
   id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -348,15 +392,15 @@ CREATE INDEX reconciliation_results_mismatch ON reconciliation_results (created_
 
 Sweep runs that changed nothing are not recorded (one row every 30 s would be noise).
 
-### 2.6 `0006_outbox_webhooks.sql` (M4)
+### 2.7 `0007_outbox.sql` (M4)
 
 ```sql
 CREATE TABLE outbox_events (                  -- inserted in the same tx as the state change (D-25)
-  id           UUID PRIMARY KEY,              -- = event id = Nats-Msg-Id; consumers dedupe on it (D-26, D-43)
+  id           UUID PRIMARY KEY,              -- = event id = Nats-Msg-Id; consumers dedupe on it (D-43)
   type         TEXT NOT NULL CHECK (type IN ('payment.settled','payment.failed',
                                              'payment.denied','payment.unknown')),
   payment_id   UUID NOT NULL REFERENCES payments(id),
-  payload      JSONB NOT NULL,                -- full webhook body, frozen at write time
+  payload      JSONB NOT NULL,                -- event body, frozen at write time
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   published_at TIMESTAMPTZ,                   -- NULL until JetStream acked the publish (D-25)
   claimed_by   TEXT,                          -- relay instance holding the claim (worker pod name)
@@ -365,37 +409,19 @@ CREATE TABLE outbox_events (                  -- inserted in the same tx as the 
   last_error   TEXT
 );
 CREATE INDEX outbox_unpublished ON outbox_events (created_at) WHERE published_at IS NULL;
-
-CREATE TABLE webhook_endpoints (
-  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  url              TEXT NOT NULL,
-  description      TEXT NOT NULL DEFAULT '',
-  secret_encrypted BYTEA NOT NULL,            -- AES-GCM with the D-21 master key; HMAC needs the plain secret
-  secret_nonce     BYTEA NOT NULL,
-  event_types      TEXT[] NOT NULL DEFAULT '{}',   -- empty = all
-  status           TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE webhook_deliveries (            -- written by the `webhooks` JetStream consumer (D-26)
-  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  event_id         UUID NOT NULL REFERENCES outbox_events(id),
-  endpoint_id      UUID NOT NULL REFERENCES webhook_endpoints(id),
-  status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','succeeded','dead')),
-  attempts         INT NOT NULL DEFAULT 0,
-  max_attempts     INT NOT NULL DEFAULT 8,    -- D-26
-  next_attempt_at  TIMESTAMPTZ NOT NULL,
-  locked_until     TIMESTAMPTZ,               -- lease while the HTTP call is in flight
-  last_status_code INT,
-  last_error       TEXT,
-  delivered_at     TIMESTAMPTZ,
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (event_id, endpoint_id)              -- redelivered NATS message ⇒ same row (dedupe on event_id); replay resets it
-);
-CREATE INDEX webhook_deliveries_due ON webhook_deliveries (next_attempt_at) WHERE status = 'pending';
-CREATE INDEX webhook_deliveries_list ON webhook_deliveries (endpoint_id, created_at DESC);
 ```
+
+There are no webhook tables: webhooks were removed (D-26), and the two JetStream consumers (`reconcile-trigger`,
+`stats`) need no delivery state of their own; both re-read Postgres and are idempotent on `event_id` (D-43).
+
+### 2.8 Demo data (D-51)
+
+Demo results are **not stored**: there is no `demo_runs` table. `POST /v1/admin/demo/scenarios/{name}` computes each
+check from the rows the run created (the demo agent's `payments`, `budgets`, postings and `outbox_events`) and returns
+the result in the response. Those rows are ordinary data, kept like any other (D-09). A demo agent is an `agents` row
+named `demo-<n>` with its own wallet, budget (funded by a normal `fund` entry), policy (`per_tx_max` $0.50,
+`daily_limit` $5.00) and accounts; reset pauses the previous one rather than deleting it, because ledger and payment
+rows that reference it are append-only (D-51).
 
 ## 3. ER diagram
 
@@ -418,8 +444,6 @@ erDiagram
   journal_entries ||--|{ postings : contains
   accounts ||--o{ postings : moves
   gateway_sales ||--o{ journal_entries : posts
-  outbox_events ||--o{ webhook_deliveries : fans_out
-  webhook_endpoints ||--o{ webhook_deliveries : receives
   reconciliation_runs ||--o{ reconciliation_results : finds
   payments ||--o{ reconciliation_results : checked_in
 ```
@@ -480,7 +504,7 @@ INSERT INTO postings (entry_id, account_id, amount) VALUES ($e, $reserved_acct, 
 -- + journal_entries('release'), payment_events, outbox_events('payment.failed')
 ```
 
-### 4.4 Outbox relay and webhook delivery (D-25, D-26, D-43)
+### 4.4 Outbox relay (D-25, D-43)
 
 The worker's relay claims rows in a short transaction, publishes **outside** any transaction, then marks them.
 A crash between publish and mark re-publishes the same row later; JetStream drops it inside the 2-minute
@@ -500,31 +524,6 @@ UPDATE outbox_events SET published_at = $now, claimed_by = NULL, claimed_until =
  WHERE id = ANY ($acked_ids) AND claimed_by = $worker AND published_at IS NULL;
 -- publish failed (NATS down): keep NULL, record the error; the claim lease expires and the row is retried
 UPDATE outbox_events SET claimed_until = NULL, last_error = $err WHERE id = ANY ($failed_ids) AND claimed_by = $worker;
-```
-
-The `webhooks` consumer (durable, explicit ack, max 8 deliveries) fans one message out to matching endpoints.
-The insert is idempotent, so a redelivered message never creates a second row:
-
-```sql
-INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at)
-SELECT $event_id, e.id, $now FROM webhook_endpoints e
- WHERE e.status = 'active' AND (cardinality(e.event_types) = 0 OR $type = ANY (e.event_types))
-ON CONFLICT (event_id, endpoint_id) DO NOTHING;
--- then ack the NATS message
-```
-
-HTTP attempts are recorded per row by the same worker, with a **lease** (short tx); the call happens outside any
-transaction. Retry timing and `dead` live here, not in NATS redelivery, so the 8-attempt backoff (D-26) survives
-NATS restarts and console replay just resets the row:
-
-```sql
-UPDATE webhook_deliveries SET locked_until = $now + interval '30 seconds', attempts = attempts + 1
- WHERE id IN (SELECT id FROM webhook_deliveries
-               WHERE status = 'pending' AND next_attempt_at <= $now
-                 AND (locked_until IS NULL OR locked_until < $now)
-               ORDER BY next_attempt_at LIMIT 20 FOR UPDATE SKIP LOCKED)
-RETURNING id, event_id, endpoint_id, attempts;
--- after the call: status='succeeded' | next_attempt_at = $now + 30s*2^(attempts-1) | status='dead' at max_attempts
 ```
 
 ### 4.5 `UNKNOWN` payments due for the reconciler (D-18)
@@ -595,12 +594,12 @@ SELECT COALESCE(SUM(amount), 0) FROM payments
 | `payments_created` | Admin payment list, newest first, cursor `(created_at, id)` |
 | `payments_state`, `payments_service` | Dashboard filters by state / service, stats overview counts |
 | `payments.nonce` UNIQUE, `(agent_id, idempotency_key)` UNIQUE | D-16 / D-15 backstops |
-| `payments_unknown_due`, `payments_pending_approval` (partial) | Reconciler §4.5; approvals queue. Tiny because few rows match |
+| `payments_unknown_due` (partial) | Reconciler §4.5 and the demo's settlement-timeout wait. Tiny because few rows match |
 | `payment_events_payment` | Payment detail timeline |
 | `postings_entry`, `postings_account` | Balance trigger; balances §4.6 and audit §4.7 |
 | `journal_entries_payment` | Payment detail ledger tab |
 | `idempotency_keys_expiry` | Hourly purge |
-| `outbox_unpublished`, `webhook_deliveries_due` (partial) | Relay and delivery polls stay O(pending), not O(history) |
+| `outbox_unpublished` (partial) | Relay poll stays O(pending), not O(history) |
 | `gateway_sales (network, payer, nonce)` UNIQUE | Seller-side replay refusal |
 
 ## 6. Retention
@@ -609,7 +608,7 @@ SELECT COALESCE(SUM(amount), 0) FROM payments
 |------|------|-----|
 | `payments`, `payment_events`, `journal_entries`, `postings`, `gateway_sales` | Forever | Append-only financial record; never deleted (D-09) |
 | `idempotency_keys` | 7 days (D-15) | Hourly `DELETE ... WHERE expires_at < now()`; a non-terminal (`UNKNOWN`) payment's key is skipped until resolved (D-17) |
-| `outbox_events` (published), `webhook_deliveries` (`succeeded`/`dead`) | 30 days | Daily delete, deliveries first (FK) |
+| `outbox_events` (published) | 30 days | Daily delete |
 | `reconciliation_runs/results` | 90 days | Daily delete; mismatches are also logged |
 | `agent_api_keys` (revoked) | Forever | Audit trail; rows are tiny |
 

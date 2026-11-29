@@ -6,7 +6,8 @@ Sepolia testnet only (D-06). **Simple beats clever**: one Go monolith (D-01) run
 modes, a Python agent, a Next.js dashboard, Postgres, Redis as a cache and rate limiter (D-42), NATS JetStream for
 events (D-43), two Helm charts (D-44) installed on kind and, through Argo CD (D-50), on a minimal single-node EKS cluster
 in a real AWS account (D-46). Infrastructure is real but sized to the minimum that works, and EKS exists only while a
-demo runs.
+demo runs. The project ends with a built-in, scripted demo (D-51): four scenarios that each prove one money invariant,
+run from the dashboard or `make demo`, locally, in CI and on EKS.
 
 This document splits the work into eight milestones (M0–M7). Each one has a goal, what you build, what you'll learn,
 testable exit criteria, and a rough size in weeks. The task-level checklist is [WBS.md](../WBS.md) at the repo root.
@@ -19,7 +20,7 @@ Related: [architecture.md](architecture.md), [system-design.md](system-design.md
 
 > **Ground rules**
 > 1. A milestone is done when every exit criterion passes and has a linked test name, CI run, `make` target output or
->    committed artifact (tx hash, k6 summary, screenshot, `helm list` output). "It worked on my machine" is not evidence.
+>    committed artifact (tx hash, `make demo` output, screenshot, `helm list` output). "It worked on my machine" is not evidence.
 > 2. Safety tests are never removed. Each milestone adds to the unit, integration, fault and invariant suites
 >    ([testing.md](testing.md)). A failing safety test stops feature work until it is fixed.
 > 3. Scope is guarded by D-07. Anything on its "not in v1" list, or not needed for an exit criterion, goes to the
@@ -41,12 +42,12 @@ Related: [architecture.md](architecture.md), [system-design.md](system-design.md
 | **M0** | Repo setup, tooling, skeleton, local stack (Postgres, Redis, NATS), `agentpayd` modes | D-01, D-06, D-08, D-29, D-30, D-32, D-36, D-37, D-39, D-41 | 0.5 |
 | **M1** | Vertical slice: Python agent → gateway → 402 → signed USDC → facilitator → paid API | D-02–D-05, D-16, D-20, D-21, D-24, D-33, D-34 | 1 |
 | **M2** | Financial core: ledger, payment state machine, idempotency, atomic budget reservation | D-09–D-17, D-19, D-31 | 1 |
-| **M3** | Agentic platform: marketplace, policy engine, multi-agent, reconciliation, Redis limiter and catalog cache | D-18, D-22, D-23, D-24, D-42 | 1 |
-| **M4** | Events and tools: transactional outbox → NATS JetStream, webhooks, MCP server | D-25, D-26, D-27, D-43 | 0.5 |
-| **M5** | Dashboard: Next.js operator console and stats API | D-28, D-33, D-42 | 1 |
+| **M3** | Guardrails: two-rule policy (per-purchase max, daily limit), Redis rate limit and catalog cache, reconciliation, fault and crash suite | D-18, D-22, D-35, D-42 | 0.5 |
+| **M4** | Events: transactional outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | D-25, D-43, D-49 | 0.5 |
+| **M5** | Dashboard and demo: Overview, Agents, Transactions + Payment detail, stats API, demo runner, Demo screen, `make demo` | D-28, D-33, D-42, D-51 | 1 |
 | **M6** | Kubernetes on AWS: two Helm charts, OCI chart store, kind rehearsal, minimal EKS via Terraform, Argo CD GitOps | D-37, D-44, D-45, D-46, D-47, D-48, D-49, D-50 | 1.5 |
-| **M7** | Reliability and v1.0: failure injection (incl. Redis/NATS outages, pod kills), k6, tracing, demo | D-34, D-35 | 1 |
-| | | **Total** | **7.5** |
+| **M7** | Demo day and v1.0: four scenarios on EKS, failures shown live, real testnet payment, README walkthrough | D-46, D-50, D-51 | 0.5 |
+| | | **Total** | **6.5** |
 
 ### 1.1 Project test targets
 
@@ -56,13 +57,14 @@ milestone's "Exit evidence" table.
 
 | Target | Checked by | Milestone |
 |--------|-----------|-----------|
-| 1,000 concurrent agents | k6 profile with 1,000 VUs, one agent key each, against the kind install (`make load`) | M7 |
-| 100,000 simulated payments | Same k6 run, through `mockfacilitator`, `make audit` clean afterwards | M7 |
-| Zero duplicate settlements during retry testing | `TestIdempotencyConcurrentSameKey`, `TestRetryStormNoDuplicateSettlement`, INV-4 | M2, M7 |
-| Zero overspend under concurrency | `TestConcurrentReservationsNeverOverspend` (1,000 goroutines, D-12), INV-3 | M2 |
-| Recovery from gateway crash and settlement timeouts | `TestKillAtEachCrashPoint`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse`, `TestPodKillKind` | M2, M3, M7 |
-| Purchases unaffected by Redis or NATS outages | `TestPurchaseSucceedsWhenRedisDown`, `TestOutboxDrainsAfterNatsOutage`, `TestFault*OutageUnderLoad` | M3, M4, M7 |
-| Gateway overhead p95 < 50 ms, excluding upstream and chain | `agentpay_gateway_overhead_seconds` histogram under the k6 run (mock facilitator, zero-delay upstream) | M7 |
+| Zero overspend under concurrency | `TestConcurrentReservationsNeverOverspend` (1,000 goroutines, D-12), `concurrent-burst` demo scenario, INV-3 | M2, M5 |
+| Zero duplicate settlements during retry testing | `TestIdempotencyConcurrentSameKey`, `TestRetryStormNoDuplicateSettlement`, `duplicate-retry` demo scenario, INV-4 | M2, M3, M5 |
+| Recovery from gateway crash and settlement timeouts | `TestKillAtEachCrashPoint`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse`, `settlement-timeout` demo scenario | M2, M3, M5 |
+| Purchases unaffected by Redis or NATS outages | `TestPurchaseSucceedsWhenRedisDown`, `TestOutboxDrainsAfterNatsOutage`, the live failures on demo day | M3, M4, M7 |
+| The four demo scenarios pass on every stack | `make demo` exits 0 on compose (every PR), kind and EKS (via Argo CD) | M5, M7 |
+
+The k6 targets (1,000 concurrent agents, 100,000 payments, gateway overhead p95) were dropped with k6 on 2026-11-29
+(D-07); they are post-1.0.
 
 ---
 
@@ -78,31 +80,32 @@ gantt
     M0 Repo, tooling, local stack        :m0, 2026-12-01, 4d
     M1 Vertical slice + testnet payment  :m1, after m0, 7d
     M2 Ledger, state machine, budgets    :m2, after m1, 7d
-    M3 Marketplace, policy, reconciler   :m3, after m2, 7d
-    M4 Outbox, webhooks, MCP             :m4, after m3, 3d
-    M5 Dashboard + stats API             :m5, after m4, 7d
+    M3 Policy, rate limit, reconciler    :m3, after m2, 3d
+    M4 Outbox, NATS consumers            :m4, after m3, 3d
+    M5 Dashboard + demo                  :m5, after m4, 7d
     M6 Helm, OCI, kind, EKS, Argo CD     :m6, after m5, 11d
-    M7 Faults, outages, k6, tracing, v1.0 :m7, after m6, 7d
+    M7 Demo day, v1.0                    :m7, after m6, 3d
 
     section Milestones
     v0.1 first testnet payment           :milestone, after m1, 0d
     v0.2 money is safe                   :milestone, after m2, 0d
+    v0.5 make demo passes                :milestone, after m5, 0d
     v0.6 first GitOps release on EKS     :milestone, after m6, 0d
     v1.0                                 :milestone, after m7, 0d
 ```
 
-Half-week milestones are drawn as 4 and 3 calendar days; M6's 1.5 weeks as 11.
+Half-week milestones are drawn as 4 (M0) and 3 (M3, M4, M7) calendar days; M6's 1.5 weeks as 11. Total 6.5 weeks.
 
 ```mermaid
 flowchart LR
     M0[M0 Repo + stack] --> M1[M1 Vertical slice]
     M1 --> M2[M2 Financial core]
-    M2 --> M3[M3 Policy, multi-agent, reconciler]
-    M3 --> M4[M4 Outbox, webhooks, MCP]
-    M2 --> M5[M5 Dashboard]
+    M2 --> M3[M3 Policy, rate limit, reconciler]
+    M3 --> M4[M4 Outbox, NATS consumers]
+    M2 --> M5[M5 Dashboard and demo]
     M4 --> M5
     M5 --> M6[M6 Kubernetes on AWS: Helm, kind, EKS, Argo CD]
-    M6 --> M7[M7 Reliability, v1.0]
+    M6 --> M7[M7 Demo day, v1.0]
 ```
 
 Why this order:
@@ -111,14 +114,17 @@ Why this order:
 - **M2 before M3.** The policy engine and the reconciler both act on payments in the state machine; the reconciler only
   makes sense once `UNKNOWN` exists (D-17, D-18).
 - **M4 after M3.** Outbox events are emitted on state transitions, which must exist and be stable first (D-25).
-- **M5 after M4.** The dashboard reads every admin API, including reconciliation and webhooks.
+- **M5 after M4.** The dashboard and the Demo screen's live feed read the stats the `stats` consumer keeps, and the
+  `settlement-timeout` scenario needs the reconciler (M3) and `reconcile-trigger` (M4).
 - **Redis in M3, NATS in M4.** Each arrives with the first feature that needs it (rate limiting next to the policy
   engine; JetStream next to the outbox). Compose runs both from M0 so CI and the local stack never change shape.
 - **M6 after M5.** The chart packages every component, including the dashboard, so it is written once against a
   complete system rather than chased through each milestone. Inside M6, the GitOps layout is rehearsed on kind before
   any AWS resource exists, so the paid cluster is only up for the real deploy and its tests.
-- **M7 last.** Failure injection, pod kills and load tests exercise the whole system on compose and kind, and their
-  results are the v1.0 evidence.
+- **Fault suite in M3.** The crash and fault tests only reach a terminal state once the reconciler exists, so they
+  land with it rather than waiting for the end.
+- **M7 last.** Demo day runs the finished system on EKS: the four scenarios, the live failures, then the v1.0 tag and
+  teardown.
 
 ---
 
@@ -230,17 +236,19 @@ fault scenarios. A failpoint hook (build tag `failpoint`). `make audit` with INV
 |---|---|
 | 1–8 | |
 
-### M3 — Agentic platform (1 week)
+### M3 — Guardrails (0.5 week)
 
-**Goal.** Several agents, each with its own wallet, budget and policy, discover services in a marketplace and buy them;
-risky payments wait for a human; payments with an unknown outcome are resolved against the chain; a noisy agent is
-rate-limited without Redis ever becoming part of money correctness.
+**Goal.** Every agent buys within a simple policy, a noisy agent is rate-limited without Redis ever becoming part of
+money correctness, and payments with an unknown outcome are resolved against the chain. The crash and fault suite
+proves that every crash point ends in a terminal state.
 
-**What you build.** Marketplace API and catalog-driven gateway routes (D-24). The policy engine: pure rules, ordered
-evaluation, reason codes, a dry-run endpoint (D-22). Human approval (D-23). Agent management endpoints. The reconciler
-in the worker using USDC `authorizationState` (D-18), tx hash lookup, and the daily settled-vs-on-chain report. Redis
-(D-42): a per-agent token bucket in one Lua script returning `429 rate_limited`, failing **open** when Redis is down,
-and a 60 s catalog cache invalidated on write, both behind `ratelimit.Limiter` / `cache.Cache` interfaces.
+**What you build.** The policy engine (D-22): two rules as data, per-purchase max and daily limit, plus the agent's
+`active/paused` status, evaluated by pure functions with reason codes; pause/resume and top-up endpoints. The
+reconciler in the worker using USDC `authorizationState` (D-18), tx hash lookup, and the daily settled-vs-on-chain
+report. Redis (D-42): a per-agent token bucket in one Lua script returning `429 rate_limited`, failing **open** when
+Redis is down, and a 60 s catalog cache, both behind `ratelimit.Limiter` / `cache.Cache` interfaces. The fault suite
+(mockfacilitator scenarios, slow upstream, retry storm) and the process-kill suite over the failpoints, both in
+`nightly.yml`.
 
 **What you'll learn.**
 - How to keep business rules as data plus pure functions, so they are easy to test and explain.
@@ -249,17 +257,19 @@ and a 60 s catalog cache invalidated on write, both behind `ratelimit.Limiter` /
 - Why a Lua script makes a Redis token bucket atomic, and why a cache may fail open while a budget may not (D-12, D-42).
 
 **Exit criteria**
-1. Every policy rule has a table test with boundaries; `TestEvaluateOrder` is green and fails with the planted rule
-   swap (WBS 3.2.6).
-2. `TestPolicyDeniedWritesNoLedger`, `TestEvaluateDryRunHasNoSideEffects` and `TestApprovalFlow` are green.
-3. `TestAgentsIsolated` (3 agents in parallel) and `TestNewServiceRoutableWithoutRestart` are green.
-4. `TestReconcileBranches` (all three D-18 branches, fake clock) and `TestSettleLostResponseReconcilesToSettled` are
+1. `TestRuleStatus`, `TestRulePerPurchaseMax` and `TestRuleDailyLimit` (with boundaries) are green; `TestEvaluateOrder`
+   is green and fails with the planted rule swap (WBS 3.1.6).
+2. `TestPolicyDeniedWritesNoLedger`, `TestPausedAgentDenied` and `TestAgentsIsolated` (3 agents in parallel) are green.
+3. `TestReconcileBranches` (all three D-18 branches, fake clock) and `TestSettleLostResponseReconcilesToSettled` are
    green.
-5. One daily report run against Base Sepolia covering the testnet payments so far shows 0 mismatches (report output
+4. One daily report run against Base Sepolia covering the testnet payments so far shows 0 mismatches (report output
    committed as an artifact).
-6. `TestTokenBucketLua`, `TestRateLimited429NoPaymentRow`, `TestCatalogCacheInvalidatedOnWrite` and
+5. `TestTokenBucketLua`, `TestRateLimited429NoPaymentRow`, `TestCatalogFallsThroughWhenRedisDown` and
    `TestPurchaseSucceedsWhenRedisDown` (Redis container stopped; purchases settle, fail-open metric increments) are
    green.
+6. `TestFaultVerify5xx`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse`, `TestFaultSlowUpstreamNoSettle`,
+   `TestRetryStormNoDuplicateSettlement` and `TestKillAtEachCrashPoint` (every failpoint in testing.md §5.2) are green
+   in `nightly.yml`, each followed by a clean `make audit`.
 
 **Exit evidence**
 
@@ -267,67 +277,73 @@ and a 60 s catalog cache invalidated on write, both behind `ratelimit.Limiter` /
 |---|---|
 | 1–6 | |
 
-### M4 — Events and tools (0.5 week)
+### M4 — Events (0.5 week)
 
-**Goal.** Other systems hear about payments reliably through NATS JetStream, the payment path never waits on the
-broker, and an LLM agent can pay through MCP tools.
+**Goal.** Payment events reach NATS JetStream reliably, the payment path never waits on the broker, and two consumers
+act on them exactly once in effect.
 
 **What you build.** Transactional outbox and a `SKIP LOCKED` relay in the worker that publishes to JetStream with
-`Nats-Msg-Id = event_id` (D-25). Stream `AGENTPAY_EVENTS` set up idempotently on worker start, and durable consumers
-`webhooks`, `reconcile-trigger` and `stats`, each idempotent on `event_id` (D-43). Webhooks with HMAC-SHA256
-signatures, exponential backoff, dead-lettering after 8 attempts and manual replay (D-26). `cmd/agentpay-mcp`, our own
-stdio JSON-RPC MCP server with `list_services`, `get_budget` and `purchase` (D-27).
+`Nats-Msg-Id = event_id` (D-25). Stream `AGENTPAY_EVENTS` set up idempotently on worker start, and two durable
+consumers, each idempotent on `event_id` through `processed_events` (D-43): `reconcile-trigger` (`payment.unknown` →
+immediate reconcile attempt; polling stays the backstop) and `stats` (refreshes dashboard aggregates and the Demo
+screen's live feed, in `internal/cache`, D-49).
 
 **What you'll learn.**
 - Why "write the event in the same transaction" removes the dual-write problem, and why the outbox stays even with a
   broker (a publish can't commit atomically with Postgres).
 - What at-least-once delivery means end to end: broker dedupe window on publish, `event_id` dedupe in every consumer.
-- How small the MCP protocol really is underneath.
 
 **Exit criteria**
 1. `TestOutboxSameTransaction` and `TestTwoRelaysNeverDoubleClaim` are green.
 2. `TestEnsureStreamIdempotent`, `TestRelayCrashAfterPublishNoDuplicateDelivery` and
    `TestConsumerRedeliveryIsIdempotent` are green.
-3. `TestOutboxDrainsAfterNatsOutage` is green: with NATS stopped, purchases still settle and the outbox backs up; after
-   restart it drains with no lost and no duplicated delivery.
-4. `TestWebhookSignatureVector`, `TestDeliveryGoesDeadAfter8` and `TestReplayKeepsEventID` are green.
-5. `TestMCPTranscriptGolden` and `TestMCPToolsCall` are green, and a transcript of one paid call from a real MCP
-   client is committed.
-
-**Exit evidence**
-
-| # | Evidence |
-|---|---|
-| 1–5 | |
-
-### M5 — Dashboard (1 week)
-
-**Goal.** An operator can see and run everything from a browser: agents, budgets, policies, the marketplace, payments
-with their ledger, reconciliation, webhooks, and an agent simulator for demos.
-
-**What you build.** Stats and admin list APIs (stats cached 30 s in Redis, refreshed by the `stats` consumer, D-42,
-D-43). A Next.js App Router + TypeScript app in `web/` with our own components
-and CSS modules, hand-written SVG charts and no UI kit (D-28). Every screen in [wireframes.md](wireframes.md):
-Overview, Agents, Agent detail, Marketplace, Transactions + Payment detail, Reconciliation, Webhooks, Agent simulator.
-The simulator-run backend.
-
-**What you'll learn.**
-- How to show money exactly in a browser (BigInt, unit strings) without ever using floats.
-- How to build a small, consistent component set instead of reaching for a UI kit.
-
-**Exit criteria**
-1. The web job in `pr.yml` (lint, build, `Money.test.tsx`, `StatusChip.test.tsx`, `api.test.ts`) is green; ESLint
-   forbids `parseFloat` in `web/`.
-2. All eight wireframe screens are implemented; a screenshot per screen is linked in WBS 5.4.1 and wireframes.md
-   matches what was built.
-3. `TestStatsOverview`, `TestPaymentsCursorPagination` and `TestSimulatorRunCreatesPayments` are green.
-4. `web/package.json` has no UI-kit or chart-library dependency (checked in the exit review).
+3. `TestConsumersSurviveRestart` and `TestUnknownEventTriggersReconcile` are green.
+4. `TestOutboxDrainsAfterNatsOutage` is green: with NATS stopped, purchases still settle and the outbox backs up; after
+   restart it drains, and each event is in the stream once and handled once per consumer.
 
 **Exit evidence**
 
 | # | Evidence |
 |---|---|
 | 1–4 | |
+
+### M5 — Dashboard and demo (1 week)
+
+**Goal.** An operator can watch agents, budgets and payments from a browser, and anyone can run a demo that proves
+the money invariants live: four scripted scenarios against the real purchase path, each with pass/fail checks, from the
+Demo screen or `make demo`.
+
+**What you build.** Stats and admin list APIs (stats cached 30 s in Redis, refreshed by the `stats` consumer, D-42,
+D-43). A Next.js App Router + TypeScript app in `web/` with our own components and CSS modules, hand-written SVG
+charts and no UI kit (D-28), and the operator screens from [wireframes.md](wireframes.md): Overview, Agents (budget
+top-up and pause), Transactions + Payment detail. The demo runner `internal/demo` (D-51), constructed only when
+`DEMO_MODE=true`, with the four scenarios `research-agent`, `duplicate-retry`, `concurrent-burst` and
+`settlement-timeout`, each a pure script of steps plus expected outcomes; the endpoints `POST /v1/admin/demo/reset`
+and `POST /v1/admin/demo/scenarios/{name}`; the Demo screen (live payment feed, budget bar, per-check pass/fail);
+`make demo`, which exits non-zero on any failed check, and a demo smoke job in `pr.yml`.
+
+**What you'll learn.**
+- How to show money exactly in a browser (BigInt, unit strings) without ever using floats.
+- How to build a small, consistent component set instead of reaching for a UI kit.
+- How to turn invariants into a demo that can fail: a scenario is only convincing if a wrong expectation goes red.
+
+**Exit criteria**
+1. The web job in `pr.yml` (lint, build, `Money.test.tsx`, `StatusChip.test.tsx`, `api.test.ts`) is green; ESLint
+   forbids `parseFloat` in `web/`.
+2. The four screens (Overview, Agents, Transactions + Payment detail, Demo) are implemented; a screenshot per screen
+   is linked in WBS 5.6.1 and wireframes.md matches what was built.
+3. `TestStatsOverview` and `TestPaymentsCursorPagination` are green.
+4. `TestDemoModeOffByDefault`, `TestDemoResearchAgent`, `TestDemoDuplicateRetry`, `TestDemoConcurrentBurst` and
+   `TestDemoSettlementTimeout` are green.
+5. **`make demo` passes all four checks** against `make up` (exit 0, `make audit` clean afterwards), exits non-zero
+   with a planted wrong expectation, and the `pr.yml` demo smoke job is green.
+6. `web/package.json` has no UI-kit or chart-library dependency (checked in the exit review).
+
+**Exit evidence**
+
+| # | Evidence |
+|---|---|
+| 1–6 | |
 
 ### M6 — Kubernetes on AWS (1.5 weeks)
 
@@ -392,45 +408,44 @@ Secret (D-48), and a minimal Argo CD (`helm_release`) plus the root Application 
 |---|---|
 | 1–8 | |
 
-### M7 — Reliability and v1.0 (1 week)
+### M7 — Demo day and v1.0 (0.5 week)
 
-**Goal.** Show, with evidence, that AgentPay keeps its promises under facilitator faults, process crashes, dependency
-outages, pod kills and load, then ship v1.0.
+**Goal.** Show the finished system on a real AWS cluster, deployed by Argo CD: the four demo scenarios pass, failures
+are injected live without breaking a money invariant, one real Base Sepolia payment is made, then v1.0 is tagged and
+the cluster is destroyed.
 
-**What you build.** The fault suite and the process-kill suite with failpoints, a retry storm test. Redis and NATS
-outage tests under a purchase loop on compose, and a pod-kill test on kind (`kubectl delete pod` on each component,
-one manual run on EKS). `nightly.yml` running all of it. A 1,000-agent seed command and a k6 profile for 100,000
-payments against the kind install. The gateway-overhead histogram. OpenTelemetry tracing across HTTP and NATS, with
-Grafana, Tempo and Prometheus in compose and as an opt-in kind overlay (local only, D-34). README with a demo, a final
-docs pass, a release-candidate demo on EKS, and the v1.0 tag.
+**What you build.** `docs/demo.md`, the step-by-step demo script, and a README walkthrough. A rehearsal of the live
+failures on compose and kind. The release candidate on EKS via its bump PR, with `values-eks.yaml` enabling
+`mockfacilitator` and `DEMO_MODE` (D-51). One real payment locally with `FACILITATOR=public`. The `v1.0.0` tag, then
+`make eks-down`.
 
 **What you'll learn.**
-- How to design a failure test that would actually catch the bug (and prove it can fail).
 - The difference between a process crash (failpoint) and a pod being rescheduled (`kubectl delete pod`), and why the
   same persist-before-acting rules cover both.
-- How to read a load test honestly: what was measured, what was excluded, what the numbers do not say.
+- How to run a demo that is evidence rather than a show: every step has a check that could go red.
 
 **Exit criteria**
-1. `TestFaultVerify5xx`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse` and `TestFaultSlowUpstreamNoSettle`
-   are green in `nightly.yml`, each followed by a clean `make audit`.
-2. `TestKillAtEachCrashPoint` is green for every failpoint in testing.md §5.2.
-3. `TestRetryStormNoDuplicateSettlement` is green (target: zero duplicate settlements).
-4. `TestFaultRedisOutageUnderLoad` and `TestFaultNatsOutageUnderLoad` are green: no purchase fails because of Redis,
-   every event is delivered once after NATS returns, `make audit` clean.
-5. `TestPodKillKind` is green in `nightly.yml` (every payment terminal, ≤ 1 settlement per nonce, no lost outbox
-   event), and one manual pod-kill run on EKS is recorded.
-6. `make load` against kind: 1,000 VUs, 100,000 payments through `mockfacilitator`, k6 summary committed, `make audit`
-   clean afterwards; gateway overhead p95 reported against the < 50 ms target (pass or fail recorded honestly).
-7. `TestPurchaseSpans` is green and a Grafana screenshot of one purchase trace (HTTP → outbox → consumer) is linked.
-8. README quick start works on a clean clone; `make testnet-smoke` on the release candidate gives a new tx hash; the
-   RC is released to EKS by merging its bump PR (pinned chart version, Argo CD), demoed and torn down the same day.
-9. `pr.yml`, `nightly.yml` and `release.yml` are green on the release commit; chart and images `1.0.0` are in GHCR.
+1. `docs/demo.md` and the README walkthrough work on a clean clone (`make up`, `make demo` exit 0).
+2. The live failures were rehearsed on compose and kind: Redis stopped and the `worker` pod deleted mid-`make demo`,
+   every check still passes and `make audit` is clean.
+3. One **real Base Sepolia payment** made locally (`FACILITATOR=public`, `make testnet-smoke`) on the release
+   candidate; its tx hash is recorded here.
+4. On EKS, the RC was released by merging its bump PR: `argocd app list` screenshot with every Application
+   Synced/Healthy at the pinned version.
+5. **All four demo scenarios pass on EKS**: screenshots of the Demo screen with every check green and `make demo`
+   exit 0 against the EKS api; `agentpayd audit` clean.
+6. The failures shown live on EKS (Redis down, `kubectl delete pod` on the `worker` mid-run) leave every check green
+   and the audit clean; screenshots linked.
+7. `pr.yml`, `nightly.yml` and `release.yml` are green on the release commit; chart and images `1.0.0` are in GHCR;
+   `v1.0.0` is tagged and its bump PR merged.
+8. `make eks-down` leaves `terraform state list` empty and no orphaned EBS volumes, ENIs or load balancers; the
+   Budgets alarm remains; hours up and cost are recorded in memory.md.
 
 **Exit evidence**
 
 | # | Evidence |
 |---|---|
-| 1–9 | |
+| 1–8 | |
 
 ---
 
@@ -439,22 +454,23 @@ docs pass, a release-candidate demo on EKS, and the v1.0 tag.
 | Risk | What to do about it |
 |------|---------------------|
 | Public facilitator is down, rate-limited, or doesn't support `exact` on `eip155:84532` | Everything except the testnet smoke runs on `mockfacilitator` (D-04), so work never blocks. If the public one stays unusable, run a self-hosted facilitator (open-source reference implementation) against Base Sepolia behind the same `Facilitator` interface, and record the change in D-04. |
-| Faucet limits (little USDC per day) | Payments are cents; one faucet drip covers hundreds of smoke runs. Fund a few EOAs early in M1, never run load tests on testnet, and keep testnet runs to the smoke tests (M1, M6 on EKS, release candidate) and the daily report. |
+| Faucet limits (little USDC per day) | Payments are cents; one faucet drip covers hundreds of smoke runs. Fund a few EOAs early in M1, never run tests or the demo on testnet, and keep testnet runs to the smoke tests (M1, M6 on EKS, the release candidate locally in M7) and the daily report. |
 | EIP-712 domain mismatch (wrong `name`/`version`/`chainId`/contract) makes every signature invalid | Read `name` and `version` from the contract, test against an independent vector (`TestTypedDataHashVector`), and verify signatures locally in `mockfacilitator` before touching the chain. Add any failing real-world case as a regression vector. |
 | **Real AWS cost** (the EKS control plane bills hourly whether or not anything runs; volumes and ENIs can outlive the cluster; a forgotten weekend costs more than the whole project) | The `aws_budgets_budget` alarm (default USD 30/month, email) is required, not optional, and lives outside `make eks-down` so it survives teardown (D-46, WBS 6.4.5). EKS exists only for a session: `make eks-up`, demo, `make eks-down` the same day, then check `terraform state list` is empty and no EBS volumes or ENIs remain (WBS 6.5.5). No NAT gateway and no load balancer by default (D-46). Rehearse everything on kind first (WBS 6.3) so the cluster is never up while debugging. |
 | **Argo CD on a tiny node** (controller and repo-server OOM-killed or evicted on a 4 GiB Spot node shared with Postgres, NATS and the app) | Minimal Argo CD shape from D-50 (one replica each, dex, notifications and applicationset off) with explicit requests **and limits**; the request sum of both charts plus Argo CD is checked by a script against the node's allocatable (WBS 6.1.7). If it does not fit or OOMs in the kind rehearsal, raise Argo CD's limits and let the node group scale to its second node (allowed by D-46, sum shown in deployment.md); never add Argo CD HA (D-07). |
 | **State bucket lost or locked** (bucket deleted, versioning off, or a stale `use_lockfile` lock after a crashed apply) | The bucket is created once, versioned and encrypted, and kept when the cluster is destroyed (D-46); never managed by the EKS state itself. A stale lock is cleared with `terraform force-unlock` only after checking no apply is running. If state is lost while the cluster exists, delete the cluster's resources by tag before re-creating (runbook in deployment.md). The state contains the Kubernetes Secret values read from SSM (D-48), so the bucket blocks public access and stays private. |
 | **Accidental prune of PVCs** (a values or Application change makes Argo CD prune the Postgres or NATS volume, or a reverted commit drops the platform app) | `Prune=false` on the platform PVCs (D-50); StatefulSet claims are not owned by Argo CD anyway; testnet data and the nightly `pg_dump` limit the blast radius (D-47). A `Retain` reclaim policy on gp3 was considered: it protects data but leaves EBS volumes behind on `make eks-down`, so the default stays `Delete` and teardown deletes PVCs explicitly (WBS 6.5.5). `argocd app diff` before merging a bump that touches the platform chart (WBS 6.3.4). |
 | **GHCR rate limits or visibility** (packages are private by default, so Argo CD and kind cannot pull charts or images; anonymous pulls can be throttled) | Set every GHCR package to public in the first release (WBS 6.2.3) and verify with `helm show chart` and `docker pull` from a clean machine without login. If the registry must stay private, add a read-only pull secret / Argo CD repository credential (created by Terraform from SSM, never in git) or switch to ECR (D-45). Pin versions so a pull is cached once per node. |
-| **Spot reclaim** takes the only node (and with it Postgres, NATS and every pod) mid-demo | Accepted for a sandbox: max 2 lets a replacement node come up; Postgres and NATS data sit on gp3 PVCs that reattach (same AZ). Persist-before-acting (D-14) and `UNKNOWN` handling make a reclaim look like a crash, which the pod-kill test (WBS 7.1.5) already covers. For a demo that must not be interrupted, switch the node group to On-Demand for the day (one Terraform variable). |
+| **Spot reclaim** takes the only node (and with it Postgres, NATS and every pod) mid-demo | Accepted for a sandbox: max 2 lets a replacement node come up; Postgres and NATS data sit on gp3 PVCs that reattach (same AZ). Persist-before-acting (D-14) and `UNKNOWN` handling make a reclaim look like a crash, which the kill suite (WBS 3.3.2) and the rehearsed `worker` pod kill (WBS 7.1.2) already cover. For a demo that must not be interrupted, switch the node group to On-Demand for the day (one Terraform variable). |
 | **arm64 image issues** (an image or base layer without an arm64 variant, or a cgo dependency that won't cross-compile) | Build with `CGO_ENABLED=0` and distroless multi-arch bases; `docker buildx imagetools inspect` in the release job fails the build if a platform is missing; the arm64 image is started under emulation in CI (WBS 6.2.1). Third-party images limited to `postgres`, `redis`, `nats` and `curl`, all published multi-arch. |
 | **NATS chart version drift** (a new official chart changes values keys or the JetStream defaults) | Pin the dependency version in `Chart.yaml` and commit `Chart.lock`; upgrade it only in its own PR with `helm template` diffed before and after; `kubeconform` and the kind smoke test catch a broken render. |
 | Hook ordering: migrations vs. Postgres, and Helm hooks under Argo CD | Settled in D-44: Postgres lives in the platform chart (sync-wave 0), so the app chart's migrate Job is a plain `pre-install,pre-upgrade` hook that Argo CD runs as PreSync. Verify on a fresh kind cluster, not only an upgrade (WBS 6.1.6), and observe the wave order under Argo CD (WBS 6.3.3). Argo CD does not run `helm test` hooks, so the post-sync check is a PostSync Job (WBS 6.1.9). |
-| Scope creep (nice ideas eat the seven and a half weeks) | D-07 is the guard. New ideas go to WBS `post-1.0` with a reason. LLM mode, extra screens, Grafana on EKS, External Secrets and Argo CD extras (Image Updater, Rollouts, ApplicationSets, notifications) are out. If a milestone overruns by more than half its size, cut optional leaves before starting the next milestone. |
-| Leaf count is high for seven and a half weeks (179 leaves; M6 has 32 in 1.5 weeks) | Most leaves are a few hours. Do the safety leaves (M2, M7 faults and outages) fully; trim polish first (EKS RC demo can reuse the M6 install, README polish). GitOps polish (Argo CD notifications, UI ingress, a PostSync purchase on EKS) is already in `post-1.0`. Demo GIF and article outlines are already in `post-1.0`. |
-| Concurrency or crash bugs that tests miss | Every safety check has a planted failure (testing.md §7). `make audit` runs after every integration, fault, outage, pod-kill and load run. Never re-run a red safety test until it is green; investigate first. |
+| Scope creep (nice ideas eat the six and a half weeks) | D-07 is the guard. New ideas go to WBS `post-1.0` with a reason. The features trimmed on 2026-11-29 (webhooks, MCP, approvals, marketplace admin, simulator, k6, tracing) stay out; so do LLM mode, extra screens, External Secrets and Argo CD extras (Image Updater, Rollouts, ApplicationSets, notifications). If a milestone overruns by more than half its size, cut optional leaves before starting the next milestone. |
+| Leaf count is high for six and a half weeks (168 leaves; M6 has 33 in 1.5 weeks, M5 25 in 1 week, M3 20 in 0.5 week) | Most leaves are a few hours. Do the safety leaves (M2, the M3 fault and kill suites, the four demo scenarios) fully; trim polish first (Demo screen styling, README polish; the EKS demo can reuse the M6 install). GitOps polish (Argo CD notifications, UI ingress, a PostSync purchase on EKS) is already in `post-1.0`. Demo GIF and article outlines are already in `post-1.0`. |
+| Concurrency or crash bugs that tests miss | Every safety check has a planted failure (testing.md §7). `make audit` runs after every integration, fault and outage run and after every `make demo`. Never re-run a red safety test until it is green; investigate first. |
 | Reconciler can't decide because the RPC endpoint is flaky | `UNKNOWN` keeps the budget reserved (D-17); waiting is always safe. Retry RPC with backoff; the short `validBefore` window (D-19) bounds how long a payment stays unknown. |
-| kind on a laptop is too small for the 1,000-VU k6 run | Run k6 from the host against a port-forwarded gateway; raise only the pods k6 hits; if the laptop is the bottleneck, record that honestly in the k6 summary rather than moving the load test to EKS (cost). |
+| **Demo fails in front of an audience** (a timing-sensitive scenario such as `concurrent-burst` or `settlement-timeout` flakes, or the stack is left dirty by an earlier run) | Every scenario starts with `POST /v1/admin/demo/reset` (fresh demo agent and budget); the reconciler is nudged by `reconcile-trigger` instead of waiting for a poll; the demo agent's rate-limit burst and daily limit are set so they never shape `concurrent-burst`; `make demo` runs on every PR, so a flaky scenario is found long before demo day. Rehearse the full script on kind (WBS 7.1.2) before `make eks-up`. A flaky check is treated as a failing one. |
+| **Demo code reaches a non-sandbox build** (`DEMO_MODE` on by accident exposes reset endpoints) | `DEMO_MODE` defaults to `false`; without it the runner is not constructed and the routes are not registered (`TestDemoModeOffByDefault`, with a planted default of `true` that must fail it, testing.md §7). The project is testnet-only anyway (D-06). |
 | Losing context between work sessions | Keep `memory.md` and `CHANGELOG.md` up to date at every milestone exit; tick WBS leaves in the PR that does the work. |
 
 ---
@@ -467,31 +483,32 @@ docs pass, a release-candidate demo on EKS, and the v1.0 tag.
 - [ ] No `Open` decisions remain in design-decisions.md (D-41 decided); D-19 is `Decided`.
 - [ ] Zero overspend: `TestConcurrentReservationsNeverOverspend` green on the release commit, and its planted failure
       still fails.
-- [ ] Zero duplicate settlements: `TestIdempotencyConcurrentSameKey`, `TestRetryStormNoDuplicateSettlement` green;
-      INV-4 clean after the k6 run.
-- [ ] Crash and timeout recovery: `TestKillAtEachCrashPoint`, the four `TestFault*` facilitator tests and
-      `TestPodKillKind` green in `nightly.yml`.
+- [ ] Zero duplicate settlements: `TestIdempotencyConcurrentSameKey` and `TestRetryStormNoDuplicateSettlement` green.
+- [ ] Crash and timeout recovery: `TestKillAtEachCrashPoint` and the four `TestFault*` facilitator tests green in
+      `nightly.yml`.
 - [ ] Dependency outages: `TestPurchaseSucceedsWhenRedisDown`, `TestOutboxDrainsAfterNatsOutage`,
-      `TestRelayCrashAfterPublishNoDuplicateDelivery`, `TestConsumerRedeliveryIsIdempotent` and the two
-      `TestFault*OutageUnderLoad` tests green. Redis never holds budgets, idempotency or payment state (D-42).
+      `TestRelayCrashAfterPublishNoDuplicateDelivery` and `TestConsumerRedeliveryIsIdempotent` green. Redis never holds
+      budgets, idempotency or payment state (D-42).
 - [ ] Ledger always balances: `make audit` (INV-1..INV-6) exits 0 after the integration suite, the fault suite, the
-      outage and pod-kill tests and the 100,000-payment k6 run.
-- [ ] Load targets checked (targets, not promises): k6 summary for 1,000 VUs / 100,000 payments against kind committed;
-      gateway overhead p95 recorded against the < 50 ms target, excluding upstream and chain.
+      outage tests and every `make demo` run.
+- [ ] Demo (D-51): the five `TestDemo*` tests green; `make demo` passes all four scenarios in the `pr.yml` smoke job
+      on the release commit; `DEMO_MODE` is off unless set (`TestDemoModeOffByDefault`).
 - [ ] Kubernetes: both charts `1.0.0` and multi-arch images in GHCR; `helm lint`, `kubeconform` (charts and
       `deploy/gitops/`) and the kind smoke test green; the Argo CD rehearsal on kind green (wave order, drift,
       rollback).
-- [ ] **Deployed to AWS via Argo CD from a pinned chart version, then torn down:** the release candidate reached EKS by
-      merging its bump PR, every Application was Synced/Healthy at that version, and no deploy step used AWS or
+- [ ] **All four demo scenarios pass on EKS via Argo CD:** the release reached EKS by merging its bump PR, every
+      Application was Synced/Healthy at the pinned version, the Demo screen showed every check green (screenshots),
+      the live failures (Redis down, `worker` pod deleted) left the checks green, and no deploy step used AWS or
       cluster credentials in CI.
-- [ ] At least three real Base Sepolia payments with tx hashes (M1, M6 on EKS, and the release candidate), and one
-      daily report with 0 mismatches.
-- [ ] EKS torn down after the last demo with `make eks-down`: `terraform state list` empty, no orphaned volumes, ENIs or
+- [ ] At least three real Base Sepolia payments with tx hashes (M1, M6 on EKS, and locally on the release candidate),
+      and one daily report with 0 mismatches.
+- [ ] EKS torn down after the demo with `make eks-down`: `terraform state list` empty, no orphaned volumes, ENIs or
       load balancers, the Budgets alarm still in place, and the cost of each EKS session recorded in memory.md.
-- [ ] Dashboard: all eight wireframe screens work against `make up` and against the kind install.
-- [ ] MCP: one paid call from a real MCP client, transcript committed.
+- [ ] Dashboard: the four screens (Overview, Agents, Transactions + Payment detail, Demo) work against `make up` and
+      against the kind install.
 - [ ] `pr.yml`, `nightly.yml` and `release.yml` green on the release commit.
-- [ ] Docs match what was built (final docs pass, WBS 7.4.2), including [deployment.md](deployment.md). README quick
-      start works on a clean clone. Known limitations listed: testnet only, custodial encrypted keys, single admin
-      token, single Spot node on EKS, minimal non-HA Argo CD, Grafana/Tempo local only, everything in D-07.
+- [ ] Docs match what was built (final docs pass, WBS 7.1.4), including [deployment.md](deployment.md) and
+      `docs/demo.md`. README walkthrough works on a clean clone. Known limitations listed: testnet only, custodial
+      encrypted keys, single admin token, single Spot node on EKS, minimal non-HA Argo CD, logs and metrics only (no
+      tracing), everything in D-07.
 - [ ] `CHANGELOG.md` has a `1.0.0` section. `memory.md` has a lessons-learned section.

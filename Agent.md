@@ -37,6 +37,9 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
 - **No `time.Now()` outside `internal/clock`** (D-32).
 - Cite decision IDs in code where they explain why (`// D-14: SUBMITTED is durable before the call`).
 - Every safety check needs a test that proves it can fail (D-35).
+- **Demo code is sandbox-only (D-51):** `internal/demo` runs only with `DEMO_MODE=true` and goes through the real
+  purchase API — never a shortcut around policy, budget or the ledger.
+- **Removed features stay removed** (webhooks, MCP, approvals, marketplace admin, tracing, k6): they're post-1.0.
 
 ## On every meaningful change
 
@@ -63,4 +66,5 @@ decision, edit its row, log it in `CHANGELOG.md`, and update the docs that cite 
   deploying = merging the version-bump PR in `deploy/gitops/eks/`
 - `make migrate`: apply migrations
 - `make audit`: run the ledger/budget invariant queries (INV-1..INV-6)
+- `make demo`: run the four demo scenarios (non-zero exit on any failed check)
 - `make agent-demo`: run the Python research agent against the local stack

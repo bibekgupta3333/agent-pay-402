@@ -18,7 +18,7 @@ Two roles in one Go binary (D-01, D-02):
 | Role | Who uses it | What it does |
 |------|-------------|--------------|
 | **Seller gateway** | API owners (our demo merchant) | Reverse proxy that answers 402 with `PAYMENT-REQUIRED`, verifies the `PAYMENT-SIGNATURE` via a facilitator, forwards to the upstream, settles, returns `PAYMENT-RESPONSE`. |
-| **Buyer broker** | AI agents (Python, MCP) | Agents ask it to buy a resource. It handles the 402, applies spending policy, reserves budget atomically, signs the USDC authorization with the agent's testnet key, retries safely, writes the ledger, and reconciles unknown outcomes. |
+| **Buyer broker** | AI agents (Python) | Agents ask it to buy a resource. It handles the 402, applies spending policy, reserves budget atomically, signs the USDC authorization with the agent's testnet key, retries safely, writes the ledger, and reconciles unknown outcomes. |
 
 The buyer broker is where the senior-level engineering lives. The seller gateway exists so the demo is self-contained
 and so we understand both ends of the protocol.
@@ -62,11 +62,13 @@ The pitch is good but too big for a one-person, ~6-week project. Each item was k
 | SQS / EventBridge | **Replaced by NATS JetStream** (D-43) | Same behaviour in compose/kind/EKS, ~30 MiB RAM, official Helm chart; fed by the transactional outbox (D-25) |
 | ECS Fargate + Terraform | **Replaced by EKS + Helm + Argo CD** (D-44..D-50) | Real AWS deploy; two charts from an OCI store delivered by GitOps; one Spot Graviton node, no NAT, destroyed after demos |
 | KMS / Secrets Manager | **Defer** behind `Signer` (D-21) | AES-GCM-encrypted keys in Postgres for the sandbox |
-| OpenTelemetry + Grafana | **Keep**, late (D-34) | Logs and metrics first; tracing in M6 |
+| OpenTelemetry + Grafana | **Post-1.0** (D-34, 2026-11-29) | Logs and Prometheus metrics are enough for a learning v1 |
 | Twelve modules | **Keep, as packages** | Not services |
-| MCP integration | **Keep**, small (D-27) | Our own stdio JSON-RPC, three tools |
+| MCP integration | **Post-1.0** (D-27 removed 2026-11-29) | Separate topic; NATS and the demo cover the learning goals |
+| Webhooks, approvals, marketplace admin | **Post-1.0** (2026-11-29) | Repeat lessons already covered (events, state machine, CRUD) |
+| Demo | **Added** (D-51) | Scripted scenarios on a Demo screen prove each engineering problem live |
 | Analytics dashboard | **Keep**, minimal | Stats endpoints over Postgres |
-| 4-week roadmap | **Stretch to ~7 weeks** | Adds M0 (setup), splits UI and Kubernetes into their own milestones |
+| 4-week roadmap | **~6.5 weeks** | Adds M0 (setup) and a Kubernetes-on-AWS milestone; trimmed features pay for it |
 
 ## 5. Key technical risks and how the plan handles them
 

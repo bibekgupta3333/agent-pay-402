@@ -91,11 +91,8 @@ sequenceDiagram
     O->>O: requirements must equal catalog price, payTo, network, asset (else 409 price_mismatch, D-24)
     O->>DB: tx: INSERT payment CREATED, link idempotency row
     O->>O: policy.Evaluate(policy, req, usage)
-    alt deny
-        O->>DB: tx: CREATED→DENIED, outbox payment.denied, complete key (403)
-    else needs_approval
-        O->>DB: record decision; release lease
-        O-->>A: 202 {status: CREATED, approval: pending}
+    alt deny (agent_paused / per_tx_max / daily_limit)
+        O->>DB: tx: CREATED→DENIED, outbox payment.denied, complete key (422 policy_denied)
     end
     O->>DB: tx: CREATED→APPROVED→RESERVED, UPDATE budgets (D-12), ReserveEntry, store nonce + validBefore
     alt UPDATE affected 0 rows
@@ -146,8 +143,8 @@ the reconciler settles the question within about two minutes, and the reservatio
 ```mermaid
 stateDiagram-v2
     [*] --> CREATED
-    CREATED --> APPROVED: policy_allow / operator_approve
-    CREATED --> DENIED: policy_deny / operator_deny / insufficient_budget
+    CREATED --> APPROVED: policy_allow
+    CREATED --> DENIED: policy_deny / insufficient_budget
     APPROVED --> RESERVED: reserve
     RESERVED --> SIGNED: sign
     SIGNED --> SUBMITTED: submit
@@ -177,11 +174,9 @@ func Next(s State, e Event) (State, error)
 | State | Event | Next | Side effect (same tx unless noted) | Triggered by |
 |-------|-------|------|------------------------------------|--------------|
 | `CREATED` | `policy_allow` | `APPROVED` | none; commits with `reserve` in one tx | Orchestrator |
-| `CREATED` | `operator_approve` | `APPROVED` | none; commits with `reserve` in one tx | Admin API (D-23) |
-| `CREATED` | `policy_deny` | `DENIED` | outbox `payment.denied`; complete key `403 policy_denied` | Orchestrator |
-| `CREATED` | `operator_deny` | `DENIED` | outbox `payment.denied`; complete key `403 approval_denied` | Admin API |
-| `CREATED` | `insufficient_budget` | `DENIED` | outbox `payment.denied`; complete key `422 insufficient_budget` | Orchestrator / Admin API |
-| `APPROVED` | `reserve` | `RESERVED` | `UPDATE budgets` (D-12) + `ReserveEntry`; store nonce, `validAfter`, `validBefore` together (D-19) | Orchestrator / Admin API |
+| `CREATED` | `policy_deny` | `DENIED` | outbox `payment.denied`; complete key `422 policy_denied` | Orchestrator |
+| `CREATED` | `insufficient_budget` | `DENIED` | outbox `payment.denied`; complete key `422 insufficient_budget` | Orchestrator |
+| `APPROVED` | `reserve` | `RESERVED` | `UPDATE budgets` (D-12) + `ReserveEntry`; store nonce, `validAfter`, `validBefore` together (D-19) | Orchestrator |
 | `RESERVED` | `sign` | `SIGNED` | store signature (computed *before* this tx) | Orchestrator / sweep |
 | `RESERVED` | `abandon` | `FAILED` | `ReleaseEntry`, budgets, outbox `payment.failed`, complete key | Restart sweep only (§6.1) |
 | `SIGNED` | `abandon` | `FAILED` | same as above; the signature never left the process (D-14) | Restart sweep only (§6.1) |
@@ -194,8 +189,7 @@ func Next(s State, e Event) (State, error)
 | `DENIED` / `SETTLED` / `FAILED` | any | — | `ErrTerminal` | — |
 | any other pair | — | — | `ErrIllegalTransition` | — |
 
-`policy_needs_approval` changes no state: the payment stays `CREATED` with `approval = pending` until `operator_approve` /
-`operator_deny` (D-13, D-23).
+There is no approval step (D-23 removed): policy either allows or denies, so `CREATED` never waits on a person.
 Every write is `UPDATE payments SET state = $next WHERE id = $id AND state = $cur`; zero rows means another actor moved
 the payment first, and the caller aborts. Each transition also appends a `payment_events` row for the timeline.
 
@@ -204,7 +198,7 @@ the payment first, and the caller aborts. Each transition also appends a `paymen
 ## 4. Idempotency (D-15)
 
 Keys are scoped per agent: primary key `(agent_id, key)`. The row stays `in_progress` until the payment is terminal, so
-a retry can resume a paused or orphaned payment instead of replaying a stale `202`.
+a retry can resume an orphaned payment instead of replaying a stale `202`.
 
 ```text
 Begin(agent, key, body):
@@ -223,8 +217,7 @@ Begin(agent, key, body):
     return Acquired{token, payment=row.payment_id}               // resume from stored state
 
 Resume(payment):  // same orchestrator code, driven by the stored state
-  CREATED + approval pending          -> 202 again, release lease
-  CREATED + approved/no decision      -> evaluate / continue
+  CREATED                             -> evaluate policy / continue
   RESERVED | SIGNED                   -> sign (same nonce) / submit stored authorization;
                                          sweep abandons instead if the window is too short (§6.1)
   SUBMITTED (lease had expired)       -> outcome_unknown -> UNKNOWN (never re-send)
@@ -271,8 +264,8 @@ state using the same code path. Budget figures assume `amt` is the price.
 | 21 | Orphaned `RESERVED`/`SIGNED` found after `validBefore − now` < 30 s | `RESERVED`/`SIGNED` → `FAILED` | Sweep `abandon` (D-13); key completed with `failed` | Nothing left the process: `SUBMITTED` is durable before any send (D-14), and the authorization expires unused | Released by `ReleaseEntry` |
 | 22 | Redis down | unchanged | Rate limiter fails open (log + `ratelimit_fail_open_total`); catalog/stats caches read Postgres; recovers by itself | Redis holds no payment, key or nonce state (D-42) | Budget lives only in Postgres (D-12) |
 | 23 | NATS down | payments proceed normally; outbox rows stay `published_at IS NULL` | Relay retries every tick; `outbox_oldest_unpublished_seconds` alerts; drains in order on recovery; `UNKNOWN` resolved by polling (D-18) | The payment path never waits on NATS (D-43) | Same |
-| 24 | Relay crash after JetStream ack, before mark-published commits | row still unpublished (tx rolled back) | Next tick republishes with the same `Nats-Msg-Id`; inside the 2-min window JetStream drops it (`PubAck.Duplicate`) and the row is marked; outside it, consumers dedupe on `event_id` (§9) | Events never move money | — |
-| 25 | Consumer crash before ack | message unacked | Redelivered after AckWait (≤ 8 deliveries); handler is idempotent on `event_id` (§9) | Webhook receiver may see a POST twice and dedupes on `AgentPay-Event-Id` (D-26); reconcile-trigger re-reads state | — |
+| 24 | Relay crash after JetStream ack, before the mark-published tx commits | row still unpublished, claim lease set | The lease expires; the next claim republishes with the same `Nats-Msg-Id`; inside the 2-min window JetStream drops it (`PubAck.Duplicate`) and the row is marked; outside it, consumers dedupe on `event_id` (§9) | Events never move money | — |
+| 25 | Consumer crash before ack | message unacked | Redelivered after AckWait (≤ 8 deliveries); handler is idempotent on `event_id` (§9) | Events never move money; `reconcile-trigger` re-reads state, `stats` recomputes from Postgres | — |
 | 26 | Worker pod rescheduled mid-reconcile (eviction, Spot reclaim) | last committed state | Advisory lock drops with the connection; the new pod takes it, runs the start-up sweep and the next reconcile tick. A half-done resolve rolled back; `WHERE state='UNKNOWN'` stops a double resolve | Resolve never sends anything; it only reads the chain | Release still needs chain proof (§6.2) |
 | 27 | api pod killed mid-purchase (eviction, rollout, Spot reclaim) | depends on the line reached | SIGTERM within the grace period ⇒ row 20; SIGKILL / node loss ⇒ rows 1-7 by state; the worker sweep resumes. A gateway pod killed after settle, before its commit ⇒ G-3 | As rows 1-7, 20 | As rows 1-7, 20 |
 
@@ -290,7 +283,7 @@ worker advisory lock ([`architecture.md` §6](architecture.md#6-concurrency-mode
 
 ```text
 for p in payments where state in (CREATED, RESERVED, SIGNED, SUBMITTED)
-                    and key.locked_until < now and not (state=CREATED and approval='pending'):
+                    and key.locked_until < now:
   if not TakeLease(p.key): continue
   if p.state == SUBMITTED: transition(p, outcome_unknown)    // never re-send (D-17)
   elif p.state in (RESERVED, SIGNED) and p.validBefore - now < 30s:
@@ -331,7 +324,8 @@ for p in payments where state = UNKNOWN order by updated_at limit 100:
 | Seller `settled` rows have a `RevenueEntry` (G-3) | `gateway_sales` vs ledger | Missing revenue |
 | Ledger audit (INV-1, INV-2) | SQL | Any non-zero difference |
 
-The result is stored in `reconciliation_reports` and shown in the console.
+The result is stored in `reconciliation_runs` / `reconciliation_results` ([`data-model.md`](data-model.md)) and logged;
+any mismatch also increments `agentpay_reconcile_mismatches_total`. `make audit` runs the same SQL checks on demand.
 
 ---
 
@@ -361,30 +355,26 @@ insert; a deferred constraint trigger checks again in SQL (D-09). `chain:inbound
 
 ---
 
-## 8. Policy and approval (D-22, D-23)
+## 8. Policy (D-22)
 
-`Evaluate(policy, req, usage) Decision` checks rules in a fixed order and returns the first non-allow result:
+`Evaluate(policy, req, usage) Decision` checks three rules in a fixed order and returns the first deny, else allow:
 
 | # | Rule | Deny reason code |
 |---|------|------------------|
 | 1 | Agent status is `active` | `agent_paused` |
-| 2 | Merchant/service in allowlist; network and asset in allowlist | `merchant_not_allowed`, `network_not_allowed` |
-| 3 | `amount ≤ per_tx_max` | `per_tx_limit_exceeded` |
-| 4 | `usage.today + amount ≤ daily_limit` (UTC day; usage = spent + reserved of today's payments) | `daily_limit_exceeded` |
-| 5 | `amount ≤ approval_threshold`, else `needs_approval` | `approval_required` |
+| 2 | `amount ≤ per_tx_max` (per-purchase max) | `per_tx_max` |
+| 3 | `usage.today + amount ≤ daily_limit` (UTC day; usage = spent + reserved of today's payments) | `daily_limit` |
 
-The **hard** budget guarantee is D-12, not rule 4: `usage` is read before the reservation, so concurrent requests can
-pass rule 4 together. The daily limit is therefore soft (D-22) by up to (in-flight requests × `per_tx_max`).
+An omitted (`null`) limit means "no limit". Every deny ends `CREATED → DENIED` (`policy_deny`) with `422 policy_denied`
+and the reason code. There are no allowlists and no approval step (D-22, D-23); the catalog itself is the list of
+things an agent can buy (D-24), and the broker's probe rejects any seller quote that doesn't match it (`price_mismatch`).
 
-Approval flow: the payment waits in `CREATED` with `approval = pending` and the agent gets `202`. The operator calls
-approve or deny in the console. **Approve** runs `operator_approve` + `reserve` in one tx (zero rows ⇒ `409
-insufficient_budget` to the operator, payment stays `CREATED`); the sweep (§6.1) or the agent's retry then signs and
-submits, and the agent reads the result by retrying the key or `GET /v1/purchases/{id}`. **Deny** writes `DENIED` and
-completes the key. There is no timeout or auto-escalation (D-23).
+The **hard** budget guarantee is D-12, not rule 3: `usage` is read before the reservation, so concurrent requests can
+pass rule 3 together. The daily limit is therefore soft (D-22) by up to (in-flight requests × `per_tx_max`).
 
 ---
 
-## 9. Outbox → JetStream → consumers (D-25, D-26, D-43)
+## 9. Outbox → JetStream → consumers (D-25, D-43)
 
 Events (`payment.settled`, `payment.failed`, `payment.denied`, `payment.unknown`) are inserted into `outbox_events` in
 the **same tx** as the state change; the row id is the `event_id`. Nothing in the payment path publishes to NATS. The
@@ -398,31 +388,19 @@ sequenceDiagram
     participant RL as worker: outbox.Relay
     participant JS as JetStream AGENTPAY_EVENTS
     participant C as worker: durable consumers
-    participant W as Webhook endpoint
 
     P->>DB: tx: state change + INSERT outbox_events (event_id)
     loop every 1 s
-        RL->>DB: BEGIN; SELECT ... WHERE published_at IS NULL ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
-        RL->>JS: Publish(EventSubject(type), payload, Nats-Msg-Id = event_id), wait PubAck (2 s)
+        RL->>DB: tx 1: claim unpublished rows (FOR UPDATE SKIP LOCKED, ORDER BY created_at LIMIT 100), set 30 s lease; COMMIT
+        RL->>JS: Publish(EventSubject(type), payload, Nats-Msg-Id = event_id), wait PubAck (2 s), no tx open
         alt PubAck (new or Duplicate)
-            RL->>DB: UPDATE outbox_events SET published_at = now; COMMIT
+            RL->>DB: tx 2: UPDATE outbox_events SET published_at = now WHERE claimed by us; COMMIT
         else NATS down / timeout
-            RL->>DB: ROLLBACK (row stays unpublished, retried next tick)
+            RL->>DB: tx 2: clear lease, record last_error (row stays unpublished, retried next tick)
         end
     end
-    JS->>C: deliver to webhooks, reconcile-trigger, stats (each its own durable)
-    alt webhooks
-        C->>DB: upsert webhook_deliveries (event_id, endpoint_id); skip rows already succeeded
-        C->>W: POST + AgentPay-Event-Id + AgentPay-Signature
-        alt all endpoints 2xx
-            C->>JS: Ack
-        else any failure, deliveries < 8
-            C->>JS: NakWithDelay(NextAttempt(n))
-        else 8th delivery failed
-            C->>DB: remaining rows status = dead
-            C->>JS: Term
-        end
-    else reconcile-trigger (payment.unknown)
+    JS->>C: deliver to reconcile-trigger, stats (each its own durable)
+    alt reconcile-trigger (payment.unknown)
         C->>DB: Reconciler.ResolveOne(payment_id) (no-op unless still UNKNOWN)
         C->>JS: Ack
     else stats
@@ -431,40 +409,29 @@ sequenceDiagram
     end
 ```
 
-**Relay.** One goroutine in the worker. Publish and mark-published sit inside the claim transaction, so the row lock
-covers both; the publish is the only network call allowed inside a transaction, and it is in-cluster with a 2 s ack
-timeout. A second relay (rollout overlap) skips locked rows. Publishing in `created_at` order gives roughly ordered
+**Relay.** One goroutine in the worker. It claims rows in a short transaction that sets a lease and commits, publishes
+**outside any transaction**, then marks the acked rows published in a second short transaction (D-25), so no network
+I/O runs while row locks are held. A second relay (rollout overlap) skips locked and leased rows; an expired lease lets
+it retry. SQL: [`data-model.md` §4.4](data-model.md). Publishing in `created_at` order gives roughly ordered
 delivery, but redelivery can reorder, so **no consumer depends on order**: the payload carries the payment state and a
 timestamp, and handlers re-read Postgres when they need current truth.
 
-**Crash between publish and mark-published.** The transaction rolls back, so the row is still unpublished and the next
-tick publishes it again with the same `Nats-Msg-Id`. Inside the stream's 2-minute duplicate window JetStream answers
+**Crash between publish and mark-published.** The mark tx never commits, so the row is still unpublished; once the
+claim lease expires, the next claim publishes it again with the same `Nats-Msg-Id`. Inside the stream's 2-minute duplicate window JetStream answers
 `PubAck{Duplicate: true}` without storing a second copy, and the row is marked. If the relay stays down longer than the
 window (NATS or Postgres outage), a second copy can be stored; consumers absorb it because every handler is idempotent
 on `event_id`. Either way consumers observe each event's effect once.
 
-**Consumers.** All three are durable pull consumers in the worker with explicit ack, AckWait 30 s and **max 8
+**Consumers.** Both are durable pull consumers in the worker with explicit ack, AckWait 30 s and **max 8
 deliveries** (D-43). A message that is not acked in time (crash, pod eviction) is redelivered.
 
 | Consumer | Filter | Idempotent on `event_id` because | After 8 deliveries |
 |----------|--------|----------------------------------|--------------------|
-| `webhooks` | `agentpay.events.>` | One `webhook_deliveries` row per `(event_id, endpoint_id)` (unique); rows already `succeeded` are skipped on redelivery | Remaining rows `dead`, message `Term`, metric; replay from the console |
 | `reconcile-trigger` | `agentpay.events.payment.unknown` | `ResolveOne` reads current state; the resolving update is guarded by `WHERE state = 'UNKNOWN'` | `Term` + log; the 10 s polling loop is the backstop (D-18) |
-| `stats` | `agentpay.events.>` | Recomputes aggregates from Postgres; a repeat is a no-op | `Term`; the 30 s cache TTL covers it |
+| `stats` | `agentpay.events.>` | Recomputes aggregates from Postgres; a repeat is a no-op. Also feeds the Demo screen's live payment feed (D-43, D-51) | `Term`; the 30 s cache TTL covers it |
 
-**Webhook delivery** (D-26). The handler posts to every due endpoint with `AgentPay-Event-Id: <event_id>` and
-`AgentPay-Signature: t=<unix>,v1=hex(HMAC-SHA256(secret, t + "." + body))`, 5 s timeout each, calling `InProgress()`
-between endpoints so AckWait does not expire mid-batch. Retry delays come from `NextAttempt` via `NakWithDelay`:
-
-| Delivery | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-|----------|---|---|---|---|---|---|---|---|
-| Delay before it | 0 | 10 s | 30 s | 2 min | 10 min | 30 min | 1 h | 3 h |
-
-Delays get ±20 % jitter (jitter is an argument, so `NextAttempt` stays pure). The whole schedule (~5 h) fits well
-inside the stream's 7-day retention. Delivery to receivers is at least once, so they dedupe on `AgentPay-Event-Id`.
-**Replay** of a `dead` delivery from the console resets that row to `pending` and republishes the event with
-`Nats-Msg-Id = <event_id>:replay:<n>` (a new id, so the dedupe window does not swallow it); only endpoints whose row is
-`pending` are posted.
+There are no webhooks in v1 (D-26 removed): nothing outside the cluster receives events, so there is no delivery
+table, backoff schedule or replay.
 
 **Outages.** NATS down: payments are unaffected, rows accumulate (metric `outbox_oldest_unpublished_seconds`), and the
 relay drains them in order on recovery with no lost or duplicated effect (D-35). JetStream volume lost: events marked
@@ -483,12 +450,40 @@ skipped.
 | INV-3 | `reserved + spent ≤ limit` at all times | Conditional `UPDATE` (D-12) + `CHECK` constraint | `TestConcurrentReservationsNeverOverspend` (1,000 goroutines) |
 | INV-4 | At most one settled transfer per payment | One stored nonce (D-16); never re-send from `SUBMITTED`/`UNKNOWN`; unique `(payer, nonce)` | `TestRetryReusesStoredAuthorization`, `TestSettleThenCrashSettlesOnce`, `TestDuplicatePurchaseSettlesOnce` |
 | INV-5 | Terminal states never change | `Next` returns `ErrTerminal`; `WHERE state = $cur` guard | `TestNextRejectsTransitionsFromTerminal`, `TestTerminalPaymentRowNeverUpdated` |
-| INV-6 | Every `SETTLED` payment has a `payment.settled` outbox event | Inserted in the settle tx (D-25) | `TestEverySettledPaymentHasOutboxEvent` |
+| INV-6 | Every `SETTLED` payment has a `payment.settled` outbox event | Inserted in the settle tx, including the reconciler's `chain_used` tx (D-25) | `TestEverySettledPaymentHasOutboxEvent` |
 | INV-7 | `UNKNOWN` never releases budget | Release only via `chain_expired_unused`; `abandon` applies only before `SUBMITTED` | `TestUnknownKeepsReservation`, `TestReconcilerNeedsBlockPastValidBefore`, `TestAbandonRejectedFromSubmitted` |
 | INV-8 | One payment per `(agent_id, Idempotency-Key)` | Primary key + lease | `TestConcurrentSameKeyCreatesOnePayment` |
-| INV-9 | Every outbox event is eventually published, and its effect is observed **exactly once per `event_id`** by each consumer | Outbox in the state tx (D-25); publish + mark in one claim tx; `Nats-Msg-Id = event_id` dedupe window; consumer idempotency on `event_id` (§9) | `TestRelayCrashAfterPublishDeliversOnce`, `TestRelayRepublishOutsideDedupeWindowDeliversOnce`, `TestOutboxDrainsAfterNATSOutage`, `TestConsumerRedeliveryIsIdempotent`, `TestWebhookDeadAfterEightDeliveries` |
+| INV-9 | Every outbox event is eventually published, and its effect is observed **exactly once per `event_id`** by each consumer | Outbox in the state tx (D-25); claim lease, publish outside any tx, mark in a second tx; `Nats-Msg-Id = event_id` dedupe window; consumer idempotency on `event_id` (§9) | `TestRelayCrashAfterPublishDeliversOnce`, `TestRelayRepublishOutsideDedupeWindowDeliversOnce`, `TestOutboxDrainsAfterNATSOutage`, `TestConsumerRedeliveryIsIdempotent` |
 | INV-10 | Redis and NATS are never on the money-correctness path: with either stopped, purchases reserve, settle and balance exactly as with both up | No money package imports them (`architecture.md` §4); rate limiter fails open; payment path never publishes (D-42, D-43) | `TestMoneyPathImportsNoRedisOrNATS`, `TestRateLimiterFailsOpen`, `TestPurchasesSucceedWithRedisDown`, `TestPurchasesSucceedWithNATSDown` |
 
 Each invariant test ships with a planted failure (e.g. a builder that drops a posting, a reservation without the `WHERE`
-guard, a relay that commits the mark in its own tx before publishing, a webhook handler that ignores `webhook_deliveries`) that must make it fail
-(D-35).
+guard, a relay that marks rows published before the publish is acked, a `reconcile-trigger` handler without the
+`WHERE state = 'UNKNOWN'` guard) that must make it fail (D-35).
+
+---
+
+## 11. Demo scenarios (D-51)
+
+The demo runner (`internal/demo`, api mode, `DEMO_MODE=true` only) runs each scenario as a pure list of steps
+(`Scenario`) against the **real** agent API with a dedicated demo agent, then reads the actual outcome from Postgres and
+compares it with the expected one (`Check(expected, actual)`, pure). Every scenario starts with its own reset: the
+previous demo agent is paused (its rows stay; the ledger is append-only, D-09) and a fresh `demo-<n>` agent is created
+and funded with an ordinary `fund` entry. The demo agent's policy is `per_tx_max` $0.50 and `daily_limit` $5.00, and its
+rate-limit burst is raised to 100 (D-51). Results are returned, not stored. Idempotency keys are `demo:<run_id>:<step>`. Every scenario ends with the same
+two closing checks: the INV-1/INV-2 audit queries return zero rows for the demo agent, and `reserved + spent ≤ limit`
+(INV-3). The API shape is in [`api-design.md` §3.4](api-design.md).
+
+| Scenario | Setup | Steps | Expected outcome | Demonstrates |
+|----------|-------|-------|------------------|--------------|
+| `research-agent` | Budget $1.00 (`1000000`); demo policy | 1. Buy market data ($0.05). 2. Buy news ($0.02). 3. Buy sentiment ($0.15). 4. Buy the premium report ($0.80) | 1-3 `SETTLED`; 4 `DENIED` `policy_denied` / `per_tx_max` with no reservation; `spent = 220000`, `reserved = 0`, `available = 780000`; three `payment.settled` and one `payment.denied` outbox events | Policy is enforced before any money moves (D-22); ledger and counters agree (INV-1, INV-2); every settle has an event (INV-6) |
+| `duplicate-retry` | Budget $1.00 | 1. Send `POST /v1/purchases` for market data **5×** in parallel with the same `Idempotency-Key` and body. 2. After the first finishes, send it once more | Exactly **one** payment row and one settled transfer; every response is the same payment (`200`, later ones with `Idempotent-Replayed: true`) or `409 request_in_progress`; `spent = 50000` | One payment per key (INV-8); at most one transfer per payment (INV-4); D-15, D-16 |
+| `concurrent-burst` | Budget $0.20 (`200000`); demo policy (the $5.00 daily limit is far above the budget, so only D-12 decides) | 1. Fire **50** parallel market-data purchases ($0.05), each with its own key | Exactly **4** `SETTLED` and exactly **46** `422 insufficient_budget`; no `429` (burst 100 covers all 50); `spent = 200000`, `reserved = 0`; zero overspend | The D-12 conditional `UPDATE` admits only what fits (INV-3); the test is the budget, not the limiter (D-51) |
+| `settlement-timeout` | Budget $1.00; runner scripts `mockfacilitator` (`POST /_faults`): the next `/settle` performs the transfer, then drops the response | 1. Buy market data. 2. Poll the payment (deadline 60 s) | Step 1 returns `202` with state `UNKNOWN`; while `UNKNOWN`, `reserved = 50000` (not released); then the reconciler (fast path: the `reconcile-trigger` consumer; backstop: the 10 s poll) moves it `UNKNOWN → SETTLED`; `spent = 50000`, one transfer | Unknown outcomes keep the reservation (INV-7, D-17); the reconciler decides from chain evidence (D-18); one settle and one event even after the retry path (INV-4, INV-6) |
+
+In mock mode (and on EKS) the reconciler runs unchanged against `mockfacilitator`'s fake chain view (D-04): a JSON-RPC
+subset (`eth_call` for USDC `authorizationState`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`) backed by its
+record of settled authorizations. Locally with `FACILITATOR=public`, the same scenario resolves against Base Sepolia.
+
+`make demo` runs all four through `POST /v1/admin/demo/scenarios/{name}` and exits non-zero if any check fails; CI runs
+it as the end-to-end smoke test (D-35, D-51). A scenario that fails a check is a bug report, not a flaky test: each one
+maps to an invariant above.

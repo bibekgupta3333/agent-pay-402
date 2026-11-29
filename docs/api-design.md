@@ -4,15 +4,14 @@ Builds on [design-decisions.md](design-decisions.md) (`D-xx`). Related: [archite
 [system-design.md](system-design.md), [data-model.md](data-model.md), [x402-protocol.md](x402-protocol.md),
 [wireframes.md](wireframes.md).
 
-`agentpayd` exposes three HTTP surfaces and one stdio surface. All are plain `net/http` with Go 1.22+ pattern
+`agentpayd` exposes three HTTP surfaces. All are plain `net/http` with Go 1.22+ pattern
 routing (`mux.HandleFunc("POST /v1/purchases", ...)`, D-29).
 
 | Surface | Listener | Callers | Auth |
 |---------|----------|---------|------|
-| Agent API `/v1/*` | `:8080` | Agents, Python SDK, MCP server | Agent key (D-20) |
+| Agent API `/v1/*` | `:8080` | Agents, Python SDK, the demo runner (D-51) | Agent key (D-20) |
 | Admin API `/v1/admin/*` | `:8080` | Dashboard (D-28), `curl` | Admin token (D-20) |
 | Seller gateway `/{gateway_path...}` | `:8081` | Any x402 V2 client (incl. our broker) | x402 payment (D-03) |
-| MCP server | stdio (`cmd/agentpay-mcp`) | LLM hosts | Agent key in env (D-27) |
 | Health `/livez` `/readyz` `/metrics` | both ports | Compose, Prometheus | none |
 
 ---
@@ -29,7 +28,7 @@ routing (`mux.HandleFunc("POST /v1/purchases", ...)`, D-29).
 | IDs | UUIDv7 strings (`"0193a0c4-7f1e-7c3a-9b1d-2f6e8a4b5c01"`), time-ordered, so cursors sort cheaply. |
 | Timestamps | RFC 3339 in UTC with milliseconds: `"2026-11-28T14:02:11.482Z"`. Server clock via `clock.Clock` (D-32). |
 | Field names | `snake_case`. Enums are lowercase, except payment states which are uppercase as in D-13. |
-| Request IDs | Client may send `X-Request-Id` (≤ 64 chars `[A-Za-z0-9-]`); otherwise the server makes one. Echoed in the response header, in every problem body, and in every log line with `trace_id` (D-34). |
+| Request IDs | Client may send `X-Request-Id` (≤ 64 chars `[A-Za-z0-9-]`); otherwise the server makes one. Echoed in the response header, in every problem body, and in every log line as `request_id` (D-34). |
 
 ### 1.2 Authentication
 
@@ -71,7 +70,7 @@ rejected with `400 invalid_request` (`money.Parse` is a pure function, D-30).
 - Same key + same body, first request still holding its 60 s lease ⇒ `409 request_in_progress` with
   `Retry-After`. After the lease expires a retry **resumes** the stored payment (system-design.md §4).
 - Same key + different body ⇒ `409 idempotency_conflict`.
-- A retry of an `UNKNOWN` (or approval-pending) payment gets `202` with its current state, never a new payment
+- A retry of an `UNKNOWN` payment gets `202` with its current state, never a new payment
   (D-17). Keys expire after 7 days.
 
 ### 1.5 Rate limits and caching (D-42)
@@ -95,7 +94,8 @@ RateLimit-Reset: 2
   `Idempotency-Key` is safe.
 - **Redis down ⇒ fail open:** the request is allowed without `RateLimit-*` headers, logged, and counted in
   `agentpay_ratelimit_failopen_total`. The D-12 budget still caps spend.
-- Caches: `GET /v1/services` (and `/{id}`) 60 s TTL, invalidated on any catalog write; `/v1/admin/stats/*` 30 s TTL.
+- Caches: `GET /v1/services` (and `/{id}`) 60 s TTL only, no invalidation: the catalog changes only by migration
+  (D-24, D-42). `/v1/admin/stats/*` 30 s TTL.
   Redis down ⇒ read Postgres directly. Budgets, idempotency and payments are never cached.
 
 ### 1.6 Pagination
@@ -147,14 +147,14 @@ resource". Only the seller gateway (§4) returns 402.
 | `method_not_allowed` | 405 | Wrong method on a known path (stdlib mux behaviour) |
 | `idempotency_conflict` | 409 | Same key, different request |
 | `request_in_progress` | 409 | Same key, first request still holds the lease; `Retry-After` set |
-| `invalid_state` | 409 | Illegal transition, e.g. approving a settled payment (D-13) |
+| `invalid_state` | 409 | Illegal transition, e.g. rechecking a payment that is not `UNKNOWN` (D-13) |
 | `version_conflict` | 409 | `If-Match` version mismatch on PATCH/PUT |
+| `demo_in_progress` | 409 | Another demo scenario is running (one at a time, D-51) |
 | `payload_too_large` | 413 | Body over 1 MiB |
 | `rate_limited` | 429 | Agent's token bucket is empty (D-42); `Retry-After` + `RateLimit-*` set (§1.5) |
 | `insufficient_budget` | 422 | D-12 reservation updated zero rows |
-| `policy_denied` | 422 | Policy said deny; `reason` ∈ `agent_paused`, `service_not_allowed`, `merchant_not_allowed`, `network_not_allowed`, `asset_not_allowed`, `per_tx_max`, `daily_limit` (D-22) |
+| `policy_denied` | 422 | Policy said deny; `reason` ∈ `agent_paused`, `per_tx_max`, `daily_limit` (D-22) |
 | `price_exceeds_max` | 422 | Seller quote above `max_amount` (default: catalog price) |
-| `service_disabled` | 422 | Service exists but is disabled |
 | `internal` | 500 | Bug. Details only in logs |
 | `upstream_failed` | 502 | Seller's upstream returned non-2xx or was unreachable; nothing settled (D-05); `response` member holds the upstream reply |
 | `payment_failed` | 502 | Facilitator rejected verify/settle; payment `FAILED`, reservation released |
@@ -166,7 +166,7 @@ resource". Only the seller gateway (§4) returns 402.
 
 | Method & path | Purpose |
 |---------------|---------|
-| `GET /v1/services` | Marketplace: active services (D-24). Filters `?merchant_id=` |
+| `GET /v1/services` | The seeded catalog: five demo APIs (D-24), read-only |
 | `GET /v1/services/{id}` | One service |
 | `POST /v1/purchases` | Buy one call to a service (the broker flow, D-02) |
 | `GET /v1/purchases/{id}` | Payment status + stored result (poll after `202`) |
@@ -256,7 +256,6 @@ reply in the problem's `response` member.
 
 | HTTP | `payment.state` | Body |
 |------|-----------------|------|
-| `202` | `CREATED` (`decision: "needs_approval"`) | `payment` only. Waits for an operator (D-23); poll `GET /v1/purchases/{id}` |
 | `202` | `UNKNOWN` | `payment` only. Budget stays reserved (D-17); the reconciler resolves it (D-18) |
 | `422` | `DENIED` | problem `insufficient_budget` / `policy_denied` / `price_exceeds_max`, with `payment_id` |
 | `502` | `FAILED` | problem `upstream_failed` / `payment_failed`; reservation released |
@@ -296,41 +295,28 @@ transaction (D-31).
 | `POST /agents/{id}/rotate-key` | New key, old one revoked | `201 {api_key}` |
 | `POST /agents/{id}/fund` † | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
 | `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` | Read / replace policy JSON (D-22) | Body below; `PUT` bumps `version` |
-| `POST /merchants` · `GET /merchants` | Merchants (`name`, `pay_to`) | |
-| `POST /services` · `GET /services` · `GET /services/{id}` · `PATCH /services/{id}` | Catalog (D-24) | Admin view includes `upstream_url`, `status`; `PATCH` can disable |
+| `GET /services` | Seeded catalog, read-only (D-24) | Admin view adds `upstream_url`. No create/patch: the catalog changes only by migration |
 | `GET /payments` | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
-| `GET /payments/{id}` | Detail | payment + `x402` + `events` + `ledger` + `approval` |
+| `GET /payments/{id}` | Detail | payment + `x402` + `events` + `ledger` |
 | `GET /payments/{id}/events` | State history only | `[{from, to, event, at, note}]` |
 | `GET /payments/{id}/ledger` | Ledger postings only | `[{entry_id, kind, account, amount, at}]` (signed amounts) |
-| `POST /payments/{id}/approve` † | Approve a `needs_approval` payment (D-23) | Event `operator_approve`; runs the reservation, may end `DENIED insufficient_budget`. Not pending ⇒ `409 invalid_state` |
-| `POST /payments/{id}/deny` | Deny it | `{note}` ⇒ event `operator_deny`, `DENIED` reason `operator_denied` |
-| `GET /reconciliation` | Worker status, `UNKNOWN` queue, mismatches, recent runs | One call feeds the whole screen |
-| `POST /reconciliation/{payment_id}/recheck` † | Query `authorizationState` now | Applies D-18 rules; inconclusive ⇒ unchanged |
-| `POST /reconciliation/sweep` | Run one sweep now | `202` |
-| `GET /webhooks/endpoints` · `POST /webhooks/endpoints` · `PATCH /webhooks/endpoints/{id}` | Subscribers | `POST` returns `secret` once |
-| `POST /webhooks/endpoints/{id}/rotate-secret` | New HMAC secret | `201 {secret}` |
-| `GET /webhooks/deliveries` | Delivery log | `?status=&endpoint_id=&event_type=` |
-| `POST /webhooks/deliveries/{id}/replay` | Re-send the same event (same event ID, D-26) | Resets attempts |
+| `POST /reconciliation/{payment_id}/recheck` † | Payment detail's **Recheck** button, shown only for `UNKNOWN` | Queries `authorizationState` now and applies the D-18 rules; inconclusive ⇒ unchanged (`200` with current state). Not `UNKNOWN` ⇒ `409 invalid_state`. No manual resolve exists (D-17) |
 | `GET /stats/overview` | KPI tiles | `?days=7` (1–90) |
 | `GET /stats/volume` | Daily settled volume | `?days=7` ⇒ `[{date, volume, tx_count}]`, UTC days, zero-filled |
-| `POST /simulate` | Dry-run policy + budget for a basket | No rows written, no money moves |
+| `POST /demo/reset` † | Fresh demo agent + budget (D-51) | `DEMO_MODE` only (else `404`). §3.4 |
+| `POST /demo/scenarios/{name}` † | Run one demo scenario, return steps and checks (D-51) | `DEMO_MODE` only. §3.4 |
 
 ### 3.1 Policy body (`PUT /v1/admin/agents/{id}/policy`)
 
 ```json
 {
   "per_tx_max": "200000",
-  "daily_limit": "500000",
-  "approval_threshold": "150000",
-  "allowed_service_ids": ["0193a0b1-1111-7000-8000-000000000001"],
-  "allowed_merchant_ids": [],
-  "allowed_networks": ["eip155:84532"],
-  "allowed_assets": ["0x036CbD53842c5426634e7929541eC2318f3dCF7e"]
+  "daily_limit": "500000"
 }
 ```
 
-Omitted or `null` limit ⇒ no limit. Empty allowlist ⇒ allow all. Validated by the same pure package that
-evaluates it.
+Two rules only, plus the agent's `active`/`paused` status (D-22). Omitted or `null` ⇒ no limit. Unknown fields ⇒
+`400 invalid_request`. Validated by the same pure package that evaluates it.
 
 ### 3.2 `GET /v1/admin/payments/{id}`
 
@@ -357,7 +343,7 @@ evaluates it.
     { "entry_id": 813, "kind": "settle",  "account": "agent:0193a0a0-...:reserved",  "amount": "-50000" },
     { "entry_id": 813, "kind": "settle",  "account": "agent:0193a0a0-...:spent",     "amount": "50000" }
   ],
-  "approval": null, "version": 7,
+  "version": 7,
   "created_at": "2026-11-28T14:02:10.903Z", "updated_at": "2026-11-28T14:02:11.482Z"
 }
 ```
@@ -371,44 +357,83 @@ evaluates it.
 
 `success_rate_bps` = settled / (settled + failed) in basis points (integer, no floats). `blocked_count` = `DENIED`.
 
-### 3.4 `POST /v1/admin/simulate`
+### 3.4 Demo (D-51)
 
-```json
-{ "agent_id": "0193a0a0-...", "service_ids": ["0193a0b1-...01", "0193a0b1-...05"], "budget_cap": "1000000" }
-```
+Registered only when `DEMO_MODE=true` (sandbox config); otherwise both paths return `404 not_found`. One run at a
+time: a second call while one runs gets `409 demo_in_progress`. Scenario names: `research-agent`, `duplicate-retry`,
+`concurrent-burst`, `settlement-timeout` (steps and expectations: system-design.md §11). Unknown name ⇒ `404
+not_found`.
+
+**`POST /v1/admin/demo/reset`** pauses the current demo agent (its rows stay; the ledger is append-only) and creates a
+fresh `demo-<n>` agent, funded with a normal `fund` entry for a $1.00 budget; its policy is $0.50 per purchase and
+$5.00 daily, and its rate-limit burst is raised to 100 (D-51). No body. The Demo screen calls it from its **Reset** button; each scenario run also
+resets with its own budget first.
 
 ```json
 {
-  "decision": "deny", "requested": "850000", "available": "312000",
-  "items": [
-    { "service_id": "0193a0b1-...01", "price": "50000",  "decision": "allow" },
-    { "service_id": "0193a0b1-...05", "price": "800000", "decision": "deny", "reason": "per_tx_max" }
+  "agent": { "id": "0193a0d1-0000-7000-8000-00000000d001", "name": "demo-7", "status": "active" },
+  "budget": { "limit": "1000000", "reserved": "0", "spent": "0", "available": "1000000" },
+  "policy": { "per_tx_max": "500000", "daily_limit": "5000000" },
+  "previous_agent_id": "0193a0c9-0000-7000-8000-00000000c901"
+}
+```
+
+**`POST /v1/admin/demo/scenarios/{name}`** runs the scenario synchronously (the longest, `settlement-timeout`, waits up
+to 60 s for the reconciler) and returns `200` whether or not the checks passed; `passed` says which. Nothing is
+stored beyond the ordinary payments, ledger rows and outbox events the run creates (data-model.md §2.8).
+
+```json
+{
+  "run_id": "0193a0d2-5c1e-7a00-8000-000000000042",
+  "scenario": "concurrent-burst",
+  "agent_id": "0193a0d1-0000-7000-8000-00000000d002",
+  "started_at": "2026-11-29T10:15:02.114Z",
+  "finished_at": "2026-11-29T10:15:03.870Z",
+  "passed": true,
+  "steps": [
+    { "n": 1, "action": "reset", "detail": "demo-8: budget 200000, per_tx_max 500000, daily_limit 5000000", "result": "ok" },
+    { "n": 2, "action": "purchase_parallel", "detail": "50 × market-data (50000), distinct keys",
+      "result": { "settled": 4, "insufficient_budget": 46, "other": 0 } }
+  ],
+  "checks": [
+    { "name": "settled_count",       "expected": "4",      "actual": "4",      "passed": true, "invariant": "INV-3" },
+    { "name": "spent",               "expected": "200000", "actual": "200000", "passed": true, "invariant": "INV-3" },
+    { "name": "insufficient_budget", "expected": "46",     "actual": "46",     "passed": true, "invariant": "INV-3" },
+    { "name": "reserved",            "expected": "0",      "actual": "0",      "passed": true, "invariant": "INV-3" },
+    { "name": "other_outcomes",      "expected": "0",      "actual": "0",      "passed": true, "invariant": null },
+    { "name": "ledger_audit_rows",   "expected": "0",      "actual": "0",      "passed": true, "invariant": "INV-2" },
+    { "name": "unbalanced_entries",  "expected": "0",      "actual": "0",      "passed": true, "invariant": "INV-1" }
   ]
 }
 ```
 
-Items are evaluated in order against a running total (same pure `policy.Evaluate`, D-22), so later items see
-earlier ones' usage. `budget_cap` is optional and only narrows `available`. `decision` is `allow` only if all
-items allow; `needs_approval` if any item needs it and none deny.
+A failed check looks the same with `"passed": false` on the check and on the run, for example a broken reservation
+guard in `concurrent-burst`:
+
+```json
+{ "name": "settled_count", "expected": "4", "actual": "7", "passed": false, "invariant": "INV-3" }
+```
+
+`expected` and `actual` are strings (counts, atomic USDC amounts, or states such as `"UNKNOWN→SETTLED"`) so `Check`
+compares them exactly with no floats (D-08). `make demo` calls this endpoint for all four names and exits non-zero if
+any run has `"passed": false`. The Demo screen's live payment feed is `GET /v1/admin/payments?agent_id=<demo agent>`
+polled every second; the budget bar is `GET /v1/admin/agents/{id}`.
 
 ### 3.5 Wireframe mapping
 
-[wireframes.md](wireframes.md) sketches endpoints without the `/admin` prefix. This document is the contract:
+The dashboard has four screens (D-28). [wireframes.md](wireframes.md) sketches endpoints without the `/admin` prefix;
+this document is the contract:
 
-| Wireframe | Here |
-|-----------|------|
-| `/v1/agents…`, `/v1/payments…`, `/v1/stats/*`, `/v1/webhooks/*` | Same path under `/v1/admin/…` |
-| `POST /v1/services` | `POST /v1/admin/services` (agents read `GET /v1/services`) |
-| `POST /v1/agents/{id}/pause` · `/resume` | `PATCH /v1/admin/agents/{id}` `{status}` |
-| `POST /v1/agents/{id}/budget/top-ups` | `POST /v1/admin/agents/{id}/fund` |
-| `?status=` on payments | `?state=` (D-13 term) |
-| `?range=7d&bucket=day` | `?days=7` (always daily buckets) |
-| `GET /v1/reconciliation/queue`, `/status`, `/mismatches` | `GET /v1/admin/reconciliation` (one response) |
-| `POST /v1/reconciliation/{id}/check` | `POST /v1/admin/reconciliation/{id}/recheck` |
-| `POST /v1/reconciliation/{id}/resolve` | **Not provided.** Only the reconciler resolves `UNKNOWN` from chain evidence (D-13, D-17); `recheck` applies the result |
-| `POST /v1/policy/evaluate` | `POST /v1/admin/simulate` |
-| `POST /v1/simulator/runs`, `GET …/{id}` | **Not provided in v1.** Real runs use the Python demo agent against the agent API |
-| `*_units` field suffix | Plain names (`amount`, `limit`); every money field is atomic units |
+| Screen | Endpoints |
+|--------|-----------|
+| Overview | `GET /v1/admin/stats/overview?days=7`, `GET /v1/admin/stats/volume?days=7`, `GET /v1/admin/payments?limit=10` (recent activity) |
+| Agents | `GET/POST /v1/admin/agents`, `GET/PATCH /v1/admin/agents/{id}` (pause/resume via `{status}`), `POST /v1/admin/agents/{id}/rotate-key`, `POST /v1/admin/agents/{id}/fund` (budget top-up; `Idempotency-Key` required), `GET/PUT /v1/admin/agents/{id}/policy` |
+| Transactions + Payment detail | `GET /v1/admin/payments` (`?state=` is the D-13 term), `GET /v1/admin/payments/{id}` (state timeline, x402 details, ledger lines), `POST /v1/admin/reconciliation/{id}/recheck` (Recheck button, `UNKNOWN` only), `GET /v1/admin/services` (service names for filters) |
+| Demo | `POST /v1/admin/demo/reset`, `POST /v1/admin/demo/scenarios/{name}`, `GET /v1/admin/payments?agent_id=` (live feed), `GET /v1/admin/agents/{id}` (budget bar) |
+
+Wireframe conventions mapped here: `?range=7d&bucket=day` ⇒ `?days=7` (always daily buckets); `*_units` field
+suffix ⇒ plain names (`amount`, `limit`), every money field is atomic units. Not provided: webhooks, approvals,
+marketplace admin, reconciliation queue, simulator (D-07, D-23, D-24, D-26).
 
 ---
 
@@ -466,70 +491,10 @@ Every outcome is a `gateway_sales` row (data-model.md).
 
 ---
 
-## 5. Webhooks (D-25, D-26)
-
-```http
-POST https://consumer.example/hooks
-Content-Type: application/json
-AgentPay-Event-Id: 0193a0c5-aaaa-7bbb-8ccc-000000000123
-AgentPay-Event-Type: payment.settled
-AgentPay-Signature: t=1764338531,v1=5f2b0c...e91a
-```
-
-```json
-{
-  "id": "0193a0c5-aaaa-7bbb-8ccc-000000000123",
-  "type": "payment.settled",
-  "created_at": "2026-11-28T14:02:11.482Z",
-  "data": { "payment": { "id": "0193a0c4-...", "agent_id": "0193a0a0-...", "service_id": "0193a0b1-...",
-            "state": "SETTLED", "amount": "50000", "tx_hash": "0x8c1d...e4f0" } }
-}
-```
-
-- `v1 = hex(HMAC-SHA256(secret, t + "." + raw_body))`. Consumers recompute, compare in constant time, and reject
-  `|now − t| > 300 s`. Signing is a pure function (D-30).
-- Event types: `payment.settled`, `payment.failed`, `payment.denied`, `payment.unknown`. No others in v1.
-- At-least-once: any non-2xx or no reply within 10 s is a failure. Retry after `30 s × 2^(attempt−1)`
-  (30 s … 64 min), 8 attempts, then `dead`. Consumers dedupe on `id`. Replay re-sends the same `id`.
-
----
-
-## 6. MCP tools (D-27)
-
-`cmd/agentpay-mcp` reads `AGENTPAY_URL` and `AGENTPAY_API_KEY` from env and maps each tool to one agent-API call.
-
-| Tool | Calls | `inputSchema` |
-|------|-------|---------------|
-| `list_services` | `GET /v1/services` | `{"type":"object","properties":{"merchant_id":{"type":"string"}},"additionalProperties":false}` |
-| `get_budget` | `GET /v1/budget` | `{"type":"object","properties":{},"additionalProperties":false}` |
-| `purchase` | `POST /v1/purchases` | below |
-
-```json
-{
-  "type": "object",
-  "required": ["service_id", "idempotency_key"],
-  "additionalProperties": false,
-  "properties": {
-    "service_id":      { "type": "string", "description": "From list_services" },
-    "idempotency_key": { "type": "string", "maxLength": 128, "description": "Reuse when retrying the same purchase" },
-    "max_amount":      { "type": "string", "pattern": "^[0-9]{1,18}$", "description": "Atomic USDC units" },
-    "method":          { "type": "string", "enum": ["GET", "POST"], "default": "GET" },
-    "path":            { "type": "string", "default": "/" },
-    "query":           { "type": "object", "additionalProperties": { "type": "string" } },
-    "body":            { "description": "Any JSON value, sent as the request body" }
-  }
-}
-```
-
-Tool results are the API JSON as text content. Problems become `isError: true` with the `code` first, so the
-model can tell `insufficient_budget` from `upstream_failed`.
-
----
-
-## 7. Health
+## 5. Health
 
 | Path | Meaning |
 |------|---------|
 | `GET /livez` | Process is up. Always `200 ok` unless the process is wedged. No DB call. |
 | `GET /readyz` | `200` if the DB pings within 1 s and all migrations are applied; else `503` with failed checks. Goes `503` at shutdown start so traffic drains. |
-| `GET /metrics` | Prometheus text (D-34): `agentpay_payments_total{state}`, `agentpay_payment_duration_seconds`, `agentpay_reservation_denied_total`, `agentpay_outbox_lag_seconds`, `agentpay_webhook_deliveries_total{status}`, `agentpay_gateway_sales_total{outcome}`, Go runtime metrics. |
+| `GET /metrics` | Prometheus text (D-34): `agentpay_payments_total{state}`, `agentpay_payment_duration_seconds`, `agentpay_reservation_denied_total`, `agentpay_outbox_lag_seconds`, `agentpay_gateway_sales_total{outcome}`, Go runtime metrics. |

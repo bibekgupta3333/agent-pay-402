@@ -7,6 +7,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Changed
 
+- Scope trimmed for a learning v1 (2026-11-29): removed human approvals (D-23), webhooks (D-26), MCP server (D-27),
+  marketplace admin (D-24 is now a seeded read-only catalog), policy allowlists/threshold (D-22), tracing/Grafana
+  (D-34) and k6. Dashboard reduced to Overview, Agents, Transactions and a new Demo screen (D-28).
+- Added D-51 Demo: sandbox-only demo runner with four scenarios (research-agent, duplicate-retry, concurrent-burst,
+  settlement-timeout), demo admin endpoints, a Demo screen, `make demo`, and `docs/demo.md`. Plan is now ~6.5 weeks.
+
 - Deployment target is a real AWS account with **Argo CD GitOps** (D-50): Terraform bootstraps a minimal Argo CD
   and an app-of-apps; the Helm chart is split into `agentpay-platform` (Postgres, Redis, NATS) and `agentpay` (app)
   so migrations run as a normal PreSync hook (D-44); secrets come from SSM Parameter Store (D-48); releases are

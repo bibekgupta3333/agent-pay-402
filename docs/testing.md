@@ -15,7 +15,9 @@ AgentPay is a learning project. The goal of testing is not coverage numbers; it 
 5. **Infrastructure can fail without touching money.** Redis down never blocks or corrupts a purchase; NATS down
    never loses or duplicates an event; a killed pod behaves like a crash (D-42, D-43, D-44).
 
-Load numbers in §10 are **test targets, not achieved benchmarks**.
+The four demo scenarios (§10, D-51) show these promises live and double as an end-to-end smoke test on every PR. Load
+testing (k6), tracing, webhooks, MCP and approvals were removed from v1 on 2026-11-29 (D-07), so they have no tests
+here.
 
 ---
 
@@ -30,7 +32,7 @@ Load numbers in §10 are **test targets, not achieved benchmarks**.
 3. **Every safety check must be able to fail.** Each one has a planted failure that proves the test catches the bug it
    exists for (§7). A test that cannot go red proves nothing.
 4. **Invariants after everything.** `make audit` (§6) runs after the integration suite, every fault test, the kill
-   suite and the load test. A green test with a dirty audit is a red test.
+   suite and every `make demo` run. A green test with a dirty audit is a red test.
 5. **Never retry a red safety test until it is green.** A failed concurrency, fault or audit check is a bug until
    proven otherwise.
 6. **Testnet is for evidence, not for testing.** Every automated test runs against `mockfacilitator`. The real chain is
@@ -44,14 +46,16 @@ Load numbers in §10 are **test targets, not achieved benchmarks**.
 
 ```mermaid
 flowchart TB
-    U["Unit (pure, table-driven, golden files, fuzz seeds)<br/>money · x402 · state machine · policy · ledger builders · HMAC · backoff"]
+    U["Unit (pure, table-driven, golden files, fuzz seeds)<br/>money · x402 · state machine · policy · ledger builders · demo checks"]
     I["Integration (real Postgres, Redis, NATS via compose, build tag integration)<br/>store · migrations · ledger · budgets · idempotency · orchestrator · API · limiter · outbox relay · consumers"]
     C["Concurrency<br/>1,000-goroutine reservation · same-key idempotency · relay claims"]
     F["Fault injection<br/>mockfacilitator scenarios · failpoint process kills · Redis/NATS outages"]
-    K["Kubernetes and GitOps<br/>helm lint · kubeconform · helm test · kind smoke · Argo CD wave order · drift · rollback · PostSync smoke · pod kills"]
+    D["Demo scenarios (make demo, D-51)<br/>research-agent · duplicate-retry · concurrent-burst · settlement-timeout"]
+    K["Kubernetes and GitOps<br/>helm lint · kubeconform · helm test · kind smoke · Argo CD wave order · drift · rollback · PostSync smoke"]
     A["Invariant audit (make audit, INV-1..INV-6)"]
-    L["Load (k6 against kind, nightly/manual) · Testnet smoke (manual)"]
-    U --> I --> C --> F --> K --> L
+    L["Testnet smoke (manual) · live failures on demo day (manual)"]
+    U --> I --> C --> F --> D --> K --> L
+    A -.-> D
     A -.-> I
     A -.-> C
     A -.-> F
@@ -64,17 +68,18 @@ flowchart TB
 | Unit | `internal/**/*_test.go` | Pure functions and small structs with fakes | Every PR, `-race` |
 | Integration | `internal/**/*_integration_test.go`, `//go:build integration` | Real Postgres, Redis and NATS: migrations, ledger, budgets, payments, idempotency, rate limiter, caches, outbox relay, JetStream consumers, HTTP API | Every PR (Postgres, Redis, NATS services) |
 | Concurrency | `test/concurrency/` (`integration` tag) | D-12 reservation, D-15 same-key, D-25 `SKIP LOCKED` | Every PR; `-count=20` nightly |
-| Dependency outage | `test/outage/` (`integration` tag) | Redis or NATS container stopped and restarted mid-test (§5.3) | Every PR (single-outage tests); under load nightly |
+| Dependency outage | `test/outage/` (`integration` tag) | Redis or NATS container stopped and restarted mid-test (§5.3) | Every PR and nightly (single-outage tests) |
 | Fault | `test/faults/` (`integration` tag) | `mockfacilitator` scenarios, slow upstream, retry storm | Nightly; short subset on PR |
+| Demo | `internal/demo/*_test.go` (`integration` tag) and `make demo` | The four D-51 scenarios against the real purchase path, each check pass/fail (§10) | Every PR (compose stack) |
 | Process kill | `test/faults/kill_test.go` (`integration,failpoint` tags) | `agentpayd` killed at each crash point, restart, invariants | Nightly |
 | Chart | `deploy/helm/agentpay-platform`, `deploy/helm/agentpay` | `helm lint`, `helm template` + `kubeconform`, schema rejects bad values (§5.4) | Every PR |
 | GitOps manifests | `deploy/gitops/{kind,eks}` | `kubeconform` with Argo CD CRD schemas, pinned-version and wave check (§5.6) | Every PR |
-| kind | `test/k8s/` (`k8s` tag) | Chart install, `helm test`, smoke purchase, pod kills (§5.4, §5.5) | Nightly |
+| kind | `test/k8s/` (`k8s` tag) | Chart install, `helm test`, smoke purchase (§5.4) | Nightly |
 | Argo CD on kind | `test/k8s/argo_*_test.go` (`k8s` tag), `make kind-argocd` | Wave order, drift self-heal, rollback by revert, PostSync smoke (§5.6) | Nightly (wave order, drift); manual (rollback) |
 | Audit | `agentpayd audit` / `make audit` | INV-1..INV-6 over the live database | After every suite above |
-| Python | `agent/tests/` (pytest) | Client, research agent, webhook consumer | Every PR |
+| Python | `agent/tests/` (pytest) | Client, research agent | Every PR |
 | Web | `web/**/*.test.ts(x)` | Lint, build, a few component tests | Every PR |
-| Load | `test/k6/` | 1,000 VUs, 100,000 payments against the kind install | Manual / weekly (M7) |
+| Pod kills | manual, `kubectl delete pod` during `make demo` | Live failures on kind (rehearsal) and EKS (demo day) (§5.5) | Manual (M7) |
 | Testnet smoke | `make testnet-smoke` | One real Base Sepolia payment | Manual, evidence = tx hash |
 
 ---
@@ -90,15 +95,14 @@ Table-driven, no I/O, no clock, no goroutines unless the unit is about concurren
 | `internal/evm` (D-16) | EIP-712 domain and `TransferWithAuthorization` hash against a vector from an independent implementation; signature recovers to the signer; authorization builder | `TestTypedDataHashVector`, `TestSignatureRecoversToSigner`, `TestBuildAuthorization` |
 | `internal/signer` (D-21) | AES-GCM round trip, wrong master key fails, no key material in logs | `TestEncryptedSignerRoundTrip`, `TestWrongMasterKeyFails`, `TestSignerNeverLogsKey` |
 | `internal/payment` state machine (D-13) | **Every legal and every illegal transition**: the test loops over all `State × Event` pairs; legal pairs must match the table in design-decisions.md, all others must return `ErrIllegalTransition` | `TestNextEveryPair`, `TestTerminalStatesAreFinal`, `TestUnknownExitsOnlyViaReconciler` |
-| `internal/policy` (D-22) | Each rule alone with boundaries (`= limit` allowed, `limit + 1 unit` denied, empty allowlist, paused agent); evaluation order (first failure wins); reason codes | `TestRuleStatus`, `TestRuleAllowlist`, `TestRulePerTxMax`, `TestRuleDailyLimit`, `TestRuleApprovalThreshold`, `TestEvaluateOrder` |
+| `internal/policy` (D-22) | The two rules plus agent status, each alone with boundaries (`= limit` allowed, `limit + 1 unit` denied, paused agent); evaluation order (first failure wins); reason codes | `TestRuleStatus`, `TestRulePerPurchaseMax`, `TestRuleDailyLimit`, `TestEvaluateOrder` |
 | `internal/ledger` builders (D-09, D-10) | `Fund`, `Reserve`, `Settle`, `Release` produce postings that **sum to zero** and hit exactly the D-10 accounts | `TestBuildersSumToZero`, `TestBuilderAccounts` |
-| `internal/outbox` (D-26) | HMAC-SHA256 against a fixed vector; tamper detection; backoff schedule for attempts 1–8 then `dead` | `TestWebhookSignatureVector`, `TestVerifyRejectsTampered`, `TestBackoffSchedule` |
 | `internal/ratelimit` (D-42) | Limiter middleware with the in-memory fake: `429 rate_limited` + `Retry-After`; a failing client allows the request and bumps the fail-open counter | `TestRateLimited429NoPaymentRow`, `TestLimiterFailsOpen` |
 | `cmd/agentpayd` modes (D-01) | `api|gateway|worker|all|migrate` dispatch; unknown mode exits 2 | `TestModeDispatch` |
 | `internal/reconcile` (D-18) | Decision function over (used?, `validBefore`, now): settle / fail+release / wait | `TestReconcileBranches` |
 | `internal/gateway` (D-05) | Order of calls with fake facilitator and fake upstream: no settle on upstream failure | `TestGatewaySettlesAfterUpstream`, `TestGatewayNoSettleOnUpstreamFailure`, `TestGateway402Golden` |
 | `internal/payment` orchestrator (D-14) | With recording fakes for store, signer and seller: the state commit happens **before** each side effect | `TestCommitBeforeSideEffect`, `TestRetryReusesAuthorization` |
-| `cmd/agentpay-mcp` (D-27) | JSON-RPC framing and tool calls against a golden stdin/stdout transcript | `TestMCPTranscriptGolden`, `TestMCPToolsCall` |
+| `internal/demo` (D-51) | Pure `Compare(expected, observed)` gives one pass/fail per expected outcome; each scenario script's expectations are consistent with its setup; demo mode is off unless `DEMO_MODE=true` | `TestCompareOutcomes`, `TestDemoModeOffByDefault` |
 
 Fuzz seed corpora run as ordinary tests in `make test`; `make fuzz FUZZTIME=60s` fuzzes locally. Crashers are committed
 under `testdata/fuzz/<Target>/`.
@@ -118,7 +122,7 @@ under `testdata/fuzz/<Target>/`.
   (`TestUnbalancedEntryFailsAtCommit`), budgets (`TestTopUpUpdatesCounterAndLedger`, `TestReserveInsufficientBudget`,
   `TestSettleAndReleaseMatchLedger`), transitions (`TestTransitionRejectsStaleState`, `TestPurchaseEventOrder`),
   idempotency (`TestIdempotentReplaySameResponse`, `TestIdempotencyKeyDifferentBody409`,
-  `TestMissingIdempotencyKey400`), policy (`TestPolicyDeniedWritesNoLedger`), approvals (`TestApprovalFlow`), outbox
+  `TestMissingIdempotencyKey400`), policy (`TestPolicyDeniedWritesNoLedger`, `TestPausedAgentDenied`), outbox
   (`TestOutboxSameTransaction`), the HTTP API (`TestCreateAgentShowsKeyOnce`, `TestStatsOverview`,
   `TestPaymentsCursorPagination`), and the end-to-end purchase with `mockfacilitator` and `demo-merchant` started
   in-process (`TestMinimalPurchaseMock`, `TestSettledPurchaseLedger`), and the mode skeleton
@@ -135,13 +139,12 @@ afterwards, so tests run in parallel and never share messages. The stream config
 | Test | Covers | Pass condition |
 |---|---|---|
 | `TestTokenBucketLua` (D-42) | The Lua token bucket with `now` passed in | Burst of N allowed, N+1 denied, one token back after `1/rate` seconds of passed-in time; one round trip per check |
-| `TestCatalogCacheInvalidatedOnWrite` (D-42) | 60 s catalog cache | A `POST /v1/services` is visible on the next `GET` without waiting for the TTL |
+| `TestCatalogCacheHit` (D-42) | 60 s catalog cache | A second `GET /v1/services` inside the TTL is served from Redis without a Postgres query (the catalog only changes by migration, D-24) |
 | `TestCatalogFallsThroughWhenRedisDown` (D-42) | Cache miss path | With a closed Redis client, `GET /v1/services` is served from Postgres |
 | `TestEnsureStreamIdempotent` (D-43) | Stream setup on worker start | Second call changes nothing; limits, storage and duplicate window match D-43 |
 | `TestRelayPublishesAndMarks` (D-25) | Relay happy path | Each outbox row becomes one stream message with `Nats-Msg-Id = event_id`, then `published_at` is set |
-| `TestConsumersSurviveRestart` (D-43) | Durable consumers `webhooks`, `reconcile-trigger`, `stats` | Messages published while a consumer is stopped are processed after it restarts; none skipped |
+| `TestConsumersSurviveRestart` (D-43) | Durable consumers `reconcile-trigger`, `stats` | Messages published while a consumer is stopped are processed after it restarts; none skipped |
 | `TestUnknownEventTriggersReconcile` (D-43, D-18) | `reconcile-trigger` | A `payment.unknown` event causes an immediate reconcile attempt; with the consumer stopped, the poller still resolves it |
-| `TestDeliveryGoesDeadAfter8` (D-26) | `webhooks` consumer backoff | After 8 failed deliveries the delivery is `dead` and the message is terminated, not redelivered forever |
 
 The duplicate-delivery and outage tests are in §5.3 because they kill or skip something on purpose.
 
@@ -173,7 +176,7 @@ N calls); fault tests run serially (`-p 1`) because the scenario is global.
 | `verify_5xx` | `/verify` returns 500 | Gateway never forwards or settles; buyer `FAILED`, budget released | `TestFaultVerify5xx` |
 | `settle_5xx` | `/settle` returns 500 without recording the nonce | Buyer `FAILED` (definite) or `UNKNOWN` per x402-protocol.md error mapping; audit clean | `TestFaultSettle5xx` |
 | `settle_timeout` | `/settle` hangs past the client timeout, then records the nonce | Buyer `UNKNOWN`, budget stays reserved; reconciler → `SETTLED` | `TestFaultSettleTimeout`, `TestSubmitTimeoutBecomesUnknown` |
-| `settle_lost_response` | Records the nonce as used (settled), then drops the connection before responding | Buyer `UNKNOWN`; reconciler sees nonce used → `SETTLED`; exactly one settlement | `TestFaultSettleLostResponse`, `TestSettleLostResponseReconcilesToSettled` |
+| `settle_lost_response` | Records the nonce as used (settled), then drops the connection before responding | Buyer `UNKNOWN`; reconciler sees nonce used → `SETTLED`; exactly one settlement | `TestFaultSettleLostResponse`, `TestSettleLostResponseReconcilesToSettled`, `TestDemoSettlementTimeout` |
 | slow upstream (demo-merchant `?delay_ms=`) | Upstream slower than the gateway's upstream timeout | Gateway does not settle (D-05); buyer `FAILED` + release. If the buyer's own timeout fires first it is `UNKNOWN`, and the reconciler fails it once `validBefore` passes | `TestFaultSlowUpstreamNoSettle` |
 | retry storm | 50 concurrent retries of one key, random client disconnects mid-request | One payment, settle count per nonce = 1 | `TestRetryStormNoDuplicateSettlement` |
 
@@ -194,7 +197,7 @@ point: no deferred cleanup, no graceful shutdown, like a real crash.
 | `gateway.after_settle_before_response` | Seller settled, response not yet written | buyer `SUBMITTED` | Sweep → `UNKNOWN`; reconciler: nonce used → `SETTLED` |
 | `purchase.after_response_before_commit` | Buyer got `PAYMENT-RESPONSE`, crash before committing `SETTLED` | `SUBMITTED` | Sweep → `UNKNOWN`; reconciler → `SETTLED` |
 | `outbox.after_publish_before_mark` | Relay got the PubAck, crash before marking the row published | outbox row unpublished | Republished with the same `Nats-Msg-Id`; JetStream drops it inside the 2-minute duplicate window (D-43) |
-| `consumer.after_effect_before_ack` | Webhook delivered (or reconcile done), crash before ack | message unacked | Redelivered. `reconcile-trigger` and `stats` find `event_id` in `processed_events` and ack without repeating the effect; a webhook may reach the receiver twice with the same event ID, which is the at-least-once contract (D-26) |
+| `consumer.after_effect_before_ack` | Reconcile attempt done (or stats refreshed), crash before ack | message unacked | Redelivered. `reconcile-trigger` and `stats` find `event_id` in `processed_events` and ack without repeating the effect |
 
 `TestKillAtEachCrashPoint` is a table over these rows. For each: start `agentpayd` (the `failpoint` build) with the
 env var, send one purchase, wait for the process to exit, restart without the env var, advance past `validBefore`
@@ -206,8 +209,7 @@ env var, send one purchase, wait for the process to exit, restart without the en
 - `make audit` exits 0.
 
 The two outbox/consumer rows assert on events instead of payments: the stream holds exactly one message per
-`event_id`, and every consumer's effect happened once (webhook receiver counts by event ID, allowing a repeat only for
-the webhook row).
+`event_id`, and every consumer's effect happened once (one `processed_events` row per consumer and event ID).
 
 ### 5.3 Dependency outages (Redis, NATS)
 
@@ -218,11 +220,9 @@ containers are shared. Each ends with the §6 audit.
 | Test | Setup | Pass condition |
 |---|---|---|
 | `TestPurchaseSucceedsWhenRedisDown` (D-42) | Stop Redis, run 20 purchases, start Redis | All 20 settle; no `429`; `agentpay_ratelimit_fail_open_total` ≥ 20; catalog served from Postgres; audit clean. Budget still caps spend: an agent with $0.10 left gets `insufficient_budget` on the third $0.05 purchase |
-| `TestOutboxDrainsAfterNatsOutage` (D-25, D-43) | Stop NATS, run 50 purchases, check `agentpay_outbox_pending` = 50, start NATS | All 50 purchases settle while NATS is down (the payment path never waits on NATS); after restart the backlog reaches 0 within 30 s; the webhook receiver sees each of the 50 event IDs **exactly once**; stream message count = 50 |
+| `TestOutboxDrainsAfterNatsOutage` (D-25, D-43) | Stop NATS, run 50 purchases, check `agentpay_outbox_pending` = 50, start NATS | All 50 purchases settle while NATS is down (the payment path never waits on NATS); after restart the backlog reaches 0 within 30 s; each consumer has each of the 50 event IDs in `processed_events` **exactly once**; stream message count = 50 |
 | `TestRelayCrashAfterPublishNoDuplicateDelivery` (D-25, D-43) | Relay publishes a batch, the test stops it before the mark (hook), restart the relay | The rows are republished with the same `Nats-Msg-Id`; stream message count is unchanged; each consumer handles each event once |
 | `TestConsumerRedeliveryIsIdempotent` (D-43) | A consumer handles a message, the test withholds the ack, JetStream redelivers after `AckWait` | `processed_events` has one row per `(consumer, event_id)`; the effect (reconcile attempt, stats refresh) ran once; delivery count = 2 |
-| `TestFaultRedisOutageUnderLoad` (M7) | Purchase loop (20 agents, 2 min); Redis stopped for 30 s in the middle | No purchase fails because of Redis; fail-open metric > 0 during the gap and flat after; audit clean |
-| `TestFaultNatsOutageUnderLoad` (M7) | Same loop; NATS stopped for 60 s in the middle | No purchase fails; outbox backlog peaks then drains to 0; every event delivered once; audit clean |
 
 ### 5.4 Helm chart and kind
 
@@ -240,27 +240,24 @@ locally built images, `make k8s-secrets` with test values, `helm upgrade --insta
 `helm test agentpay`, then over `kubectl port-forward` create an agent,
 top it up and make one purchase through `mockfacilitator`, and finally run `agentpayd audit` inside the cluster
 (`kubectl exec deploy/agentpay-api -- agentpayd audit`). Pass: `helm test` green, the purchase is `SETTLED`, the
-webhook test receiver got `payment.settled`, audit exits 0. Test name: `TestKindSmoke`.
+`stats` consumer recorded its `payment.settled` event in `processed_events`, audit exits 0. Test name: `TestKindSmoke`.
 
-### 5.5 Pod-kill tests (kind)
+### 5.5 Pod kills (manual: kind rehearsal, EKS demo day)
 
-Process kills (§5.2) prove the code's crash points. Pod kills prove the same thing through Kubernetes: the scheduler,
-probes, PVC reattach and the migrate hook not re-running. `make pod-kill` runs `TestPodKillKind` on the kind install:
-a purchase loop (10 agents) runs while the test deletes one pod at a time with
-`kubectl delete pod -l app.kubernetes.io/component=<c> --wait=false` and waits for it to become ready again.
+Process kills (§5.2) prove the code's crash points in CI. Pod kills show the same thing through Kubernetes (the
+scheduler, probes, PVC reattach, the migrate hook not re-running). In v1 they are a **manual, live** check, not an
+automated suite (the automated kind pod-kill suite and the outage-under-load tests are post-1.0): while `make demo`
+runs, the operator injects a failure, and the demo's own checks plus `agentpayd audit` are the pass condition. They are
+rehearsed on compose and kind (WBS 7.1.2) and shown on EKS on demo day (WBS 7.2.3).
 
-| Pod deleted | Expected |
+| Failure injected | Expected |
 |---|---|
-| `api` | In-flight purchases end `SETTLED`, `FAILED` or `UNKNOWN` → reconciled; clients retrying with the same `Idempotency-Key` get the same payment |
-| `gateway` | Buyer sees a connection error after `SUBMITTED` → `UNKNOWN` → reconciler decides; no settle without a forwarded upstream call |
-| `worker` | Outbox backlog pauses and drains after restart; the restart sweep and reconciler resume; no duplicate consumer effect |
-| `redis` | Rate limiting fails open until the pod is back; no purchase fails |
-| `nats` | Outbox backs up and drains (JetStream data on its PVC survives) |
-| `postgres` | Purchases fail cleanly with `503` while it is down (`/readyz` red); after it returns, every payment is terminal or `UNKNOWN` → reconciled |
+| Redis stopped (`docker compose stop redis`; on kind/EKS the Redis pod deleted or scaled to 0, Argo CD self-heal restores it) | Rate limiting fails open; every purchase still settles; `agentpay_ratelimit_fail_open_total` rises; every demo check passes |
+| `kubectl delete pod -l app.kubernetes.io/component=worker` mid-run | Outbox backlog pauses and drains after the new pod starts; the restart sweep and reconciler resume (`settlement-timeout` still resolves to `SETTLED`); no duplicate consumer effect; every demo check passes |
 
-Pass condition after the last pod is back and the reconciler has run: every payment terminal, `mockfacilitator`
-settle count per nonce ≤ 1, outbox backlog 0, every event delivered, `agentpayd audit` exits 0. One manual run on EKS
-(same script, `KUBECONTEXT=eks`) is recorded in memory.md (WBS 7.1.5); it is never part of CI.
+Pass condition after the pod is back and the reconciler has run: `make demo` exits 0, every payment terminal,
+`mockfacilitator` settle count per nonce ≤ 1, outbox backlog 0, `agentpayd audit` exits 0. Output and screenshots are
+the M7 evidence.
 
 ### 5.6 GitOps checks (Argo CD, D-50)
 
@@ -287,7 +284,7 @@ recorded as M6 evidence (an `argocd app list` screenshot, Application history fo
 ## 6. Invariant audit (`make audit`)
 
 `agentpayd audit` runs these checks against the database and prints every violating row; `make audit` exits non-zero
-on any row. It runs after every integration, fault, kill and load run, and on demand against the compose stack. Table
+on any row. It runs after every integration, fault and kill run and every `make demo`, and on demand against the compose stack. Table
 and column names follow [data-model.md](data-model.md); if that doc names these invariants differently, the M2
 docs-sync leaf (WBS 2.8.1) makes them agree.
 
@@ -322,8 +319,7 @@ test-only hook) so it never ships. The rule is checked when the check is written
 | D-16 nonce reuse on retry | Generate a fresh nonce on each retry | `TestRetryReusesAuthorization`; INV-4 in the retry storm |
 | D-17 never release on a guess | Release the budget on timeout | `TestSubmitTimeoutBecomesUnknown`; `TestFaultSettleLostResponse` (released then settled ⇒ INV-5) |
 | D-05 settle after upstream | Settle before forwarding | `TestGatewayNoSettleOnUpstreamFailure` |
-| D-22 policy order | Swap two rules or drop per-tx max | `TestEvaluateOrder`, `TestRulePerTxMax` |
-| D-26 HMAC | Sign without the timestamp | `TestWebhookSignatureVector` |
+| D-22 policy order | Swap the two rules or drop per-purchase max | `TestEvaluateOrder`, `TestRulePerPurchaseMax`; `TestDemoResearchAgent` (premium report no longer denied) |
 | `make audit` itself | Fixtures in `TestAuditDetectsPlantedViolations` | each INV reported |
 | D-32 no `time.Now` in domain code | Throwaway `time.Now()` in `internal/policy` | `make lint` (forbidigo) |
 | D-42 Redis fails open | `-tags plant_failclosed`: limiter returns an error on Redis failure | `TestPurchaseSucceedsWhenRedisDown` |
@@ -336,6 +332,8 @@ test-only hook) so it never ships. The rule is checked when the check is written
 | D-50 sync waves | Swap the waves of the two Applications on the rehearsal branch | `TestArgoWaveOrder` (app syncs before the platform is Healthy; migrate fails or runs first) |
 | D-50 self-heal | `selfHeal: false` on the rehearsal branch | `TestArgoDriftSelfHeal` (times out with the drift still in place) |
 | D-50 post-sync smoke | `smoke.enabled` with a wrong api Service name | PostSync Job fails and the Application sync is marked failed |
+| D-51 demo off by default | Default `DEMO_MODE` to `true` in config | `TestDemoModeOffByDefault` |
+| D-51 demo checks can fail | A wrong expectation (5 settles in `concurrent-burst`), or the D-12 guard removed with `plant_noguard` | `make demo` exits non-zero; `TestDemoConcurrentBurst` |
 
 ---
 
@@ -343,9 +341,7 @@ test-only hook) so it never ships. The rule is checked when the check is written
 
 - `agent/tests/`, Python 3.12, `pytest` and `ruff` (dev-only, recorded in D-29 per WBS 0.1.5).
 - Unit tests use `httpx.MockTransport` (part of `httpx`, no extra mocking library): `test_client.py` (headers,
-  `Idempotency-Key` generation and reuse on retry, problem+json → typed exceptions, money as strings),
-  `test_purchase_waits_for_approval`. (`test_webhook_consumer.py` for the example consumer is deferred to post-1.0,
-  WBS 4.3.5.)
+  `Idempotency-Key` generation and reuse on retry, problem+json → typed exceptions, money as strings).
 - Integration tests are marked `@pytest.mark.integration` and run against `make up`:
   `test_research_agent_smoke` (buys market data, news and sentiment; total spend = $0.22 = `220000` units).
 - PR job: `ruff check`, `ruff format --check`, `pytest -m "not integration"`; the integration marker runs in the job
@@ -359,24 +355,37 @@ test-only hook) so it never ships. The rule is checked when the check is written
   / `$0.05`, large values, zero), `StatusChip.test.tsx` (every state maps to the fixed label and colour, text always
   present), `api.test.ts` (problem+json → error object), `Chart.test.tsx` (SVG renders sample data). The runner is
   the one recorded in D-29 (WBS 0.1.5).
-- No end-to-end browser suite in v1; each screen is checked by hand against [wireframes.md](wireframes.md) with a
-  screenshot (WBS 5.4.1).
+- No end-to-end browser suite in v1; each of the four screens (Overview, Agents, Transactions + Payment detail, Demo)
+  is checked by hand against [wireframes.md](wireframes.md) with a screenshot (WBS 5.6.1). The Demo screen's logic is
+  covered by the backend demo tests (§10); the screen only renders their checks.
 
-## 10. Load test (k6)
+## 10. Demo scenarios (D-51)
 
-The numbers here are **targets, not achieved benchmarks**. Results are recorded honestly in the M7 exit evidence,
-pass or fail.
+The demo runner (`internal/demo`) exists only when `DEMO_MODE=true` (sandbox config; default `false`). It drives the
+**real** `POST /v1/purchases` path with a dedicated demo agent, so a demo step runs exactly the code a real agent runs.
+Each scenario is a pure script of steps plus expected outcomes; a pure `Compare(expected, observed)` turns them into
+one pass/fail check per outcome, and every scenario ends with the INV-1..INV-6 audit as its last check. Every scenario
+starts with `POST /v1/admin/demo/reset` (fresh demo agent and budget), so runs are independent and repeatable. The demo
+agent's policy is per-purchase max $0.50 with a daily limit above its budget, and its rate-limit burst is at least 50,
+so neither shapes a scenario by accident.
 
-| Setting | Value |
-|---|---|
-| Stack | kind install (`make kind-up`, `values-kind.yaml`) with `mockfacilitator`, demo-merchant with zero delay, one replica each of `api`, `gateway`, `worker`; per-agent rate limit raised so it does not shape the run. k6 runs on the host against port-forwarded Services. Never run against EKS (cost) or testnet (D-06) |
-| Seed | `agentpayd seed --agents 1000` (1,000 agents, keys, budgets large enough for their share) |
-| Profile | `test/k6/purchase.js`: 1,000 VUs, one agent key each, each VU loops `POST /v1/purchases` with a fresh `Idempotency-Key` over random services, plus 5 % deliberate retries with a reused key |
-| Volume | 100,000 purchases total (`shared-iterations`) |
-| Thresholds | `http_req_failed < 1%` (excluding expected `insufficient_budget`/`policy_denied`); gateway overhead p95 < 50 ms |
-| Overhead metric | `agentpay_gateway_overhead_seconds` = gateway request time − upstream time − facilitator time, scraped from `/metrics` after the run (excludes upstream and chain by construction) |
-| After the run | `make audit` must exit 0; INV-4 shows zero duplicate settlements; settled count in DB equals `mockfacilitator` settle count; outbox backlog drains to 0 |
-| Output | `make load` writes `test/k6/results/<date>-summary.json`, committed as evidence |
+| Scenario | Setup and steps | Expected outcomes (checks) | Invariant it proves | Test |
+|---|---|---|---|---|
+| `research-agent` | $1.00 budget; buy market data, news, sentiment, then the premium report ($0.80) | Three `SETTLED` ($0.22 = `220000` units spent); premium report `DENIED` (`policy_denied`, per-purchase max) with **no** ledger rows; `spent` equals the `agent:{id}:spent` balance | Counters equal ledger and every entry balances (INV-1, INV-2); a policy denial moves no money (D-22) | `TestDemoResearchAgent` |
+| `duplicate-retry` | Same `Idempotency-Key` and body sent 5× | One payment, one settle call at `mockfacilitator`, five identical responses, `spent` = one price | No duplicate settlement (INV-4; D-15, D-16) | `TestDemoDuplicateRetry` |
+| `concurrent-burst` | $0.20 budget; 50 parallel $0.05 purchases (start barrier) | Exactly 4 `SETTLED`, 46 `insufficient_budget`, `reserved + spent ≤ limit`, `spent` = `200000` units | No overspend (INV-3; D-12) | `TestDemoConcurrentBurst` |
+| `settlement-timeout` | `mockfacilitator` set to `settle_lost_response` for one call | Payment goes `UNKNOWN` with its amount still reserved; `reconcile-trigger` (or the poller) resolves it to `SETTLED`; one settlement for the nonce | Reservation matches state and history is legal (INV-5, INV-6); never release on a guess (D-17, D-18) | `TestDemoSettlementTimeout` |
+| (mode guard) | `DEMO_MODE` unset | No runner constructed; `/v1/admin/demo/*` returns 404 | Demo code cannot run outside a sandbox config (D-51) | `TestDemoModeOffByDefault` |
+
+The four `TestDemo*` scenario tests are integration tests (`integration` tag) against the compose stack with
+`mockfacilitator`; `TestDemoModeOffByDefault` is a unit test. `make demo` runs the same four scenarios against a
+running stack through the admin endpoints, prints every check and **exits non-zero on any failed check**. It runs:
+
+- on every PR, in the `pr.yml` demo smoke job (`make up` with `DEMO_MODE=true`, `make demo`, `make audit`);
+- on kind and on EKS (via Argo CD, with `mockfacilitator` and `DEMO_MODE` enabled in the values file) on demo day (M7),
+  including the live failures in §5.5.
+
+The demo never runs on testnet: the real Base Sepolia payment is shown separately with `make testnet-smoke` (§11).
 
 ## 11. Testnet smoke test (manual)
 
@@ -384,8 +393,8 @@ pass or fail.
   agent buys market data ($0.05).
 - **Evidence = the tx hash.** Paste it into the milestone's exit evidence and CHANGELOG; sepolia.basescan.org must show
   a 50,000-unit USDC transfer from the agent's address to the service's `payTo`.
-- Run in M1 (first real payment), on EKS in M6 (over `kubectl port-forward`, WBS 6.5.2) and on the v1.0 release
-  candidate. Never part of CI: it needs secrets, faucet funds
+- Run in M1 (first real payment), on EKS in M6 (over `kubectl port-forward`, WBS 6.5.2) and locally on the v1.0
+  release candidate (M7, D-51). Never part of CI: it needs secrets, faucet funds
   and a third-party service (risks in the roadmap §4).
 - The daily reconciliation report (D-18) run against Base Sepolia after a smoke test must show 0 mismatches.
 
@@ -403,11 +412,10 @@ pass or fail.
 | `make helm-check` | `helm lint` + `helm template \| kubeconform` for both charts and each values file + render-check script (§5.4) + `kubeconform` and the gitops check on `deploy/gitops/` (§5.6) |
 | `make kind-up` / `kind-down` | Create kind, load images, install both charts with plain Helm, run `TestKindSmoke` / delete the cluster |
 | `make kind-argocd` | Create kind, install Argo CD (same pinned chart and minimal values as Terraform), `make k8s-secrets`, apply the kind root Application (`REVISION=` to track a rehearsal branch), run `TestArgoWaveOrder` and `TestArgoDriftSelfHeal` (§5.6) |
-| `make pod-kill` | `TestPodKillKind` against the current kube context (§5.5) |
 | `make k8s-secrets` | Create `agentpay-secrets` from `.env` on kind (D-48; on EKS Terraform creates it from SSM) |
 | `make eks-up` / `eks-down` | `terraform apply` in `deploy/terraform/eks` (cluster, Argo CD, root Application) / the verified teardown order: delete the root Application with cascade, delete leftover PVCs and wait for their EBS volumes, then `terraform destroy` (manual, costs money while up) |
 | `make audit` | `agentpayd audit` (INV-1..INV-6) |
-| `make load` | seed + k6 profile (§10) |
+| `make demo` | Reset and run the four demo scenarios against a running stack; non-zero exit on any failed check (§10) |
 | `make testnet-smoke` | §11 (manual) |
 | `make all` | `fmt-check lint test build` |
 
@@ -422,9 +430,9 @@ is the deploy** (D-50): Argo CD in the cluster pulls it. CI never holds AWS or c
 | Integration (Postgres, Redis, NATS services) | yes | yes | yes | |
 | Concurrency | yes (`-count=1`) | yes (`-count=20`) | | |
 | Redis/NATS single-outage tests (§5.3) | yes | yes | | |
-| Outage-under-load tests (§5.3) | | yes | | |
 | Fault scenarios (§5.1) | short subset (`verify_5xx`, `settle_lost_response`) | all | | |
 | Process-kill suite (§5.2) | | yes | | |
+| Demo smoke: `make up` (`DEMO_MODE=true`) + `make demo` + `make audit` (§10) | yes | | | yes (kind, EKS on demo day) |
 | `make audit` after suites | yes | yes | | |
 | Planted-failure checks (§7) | yes (each plant build expected to fail) | | | |
 | Python (ruff, pytest unit) | yes | integration marker | | |
@@ -436,13 +444,11 @@ is the deploy** (D-50): Argo CD in the cluster pulls it. CI never holds AWS or c
 | Open the version-bump PR in `deploy/gitops/{kind,eks}` (D-37, D-50) | | | yes (`GITHUB_TOKEN` only) | |
 | Merge the bump PR → Argo CD syncs (release) | | | | yes (a human merges; the bump PR's own `pr.yml` run must be green) |
 | kind smoke test, `helm test` (§5.4) | | yes | | |
-| Pod-kill on kind (§5.5) | | yes | | |
 | Argo CD on kind: `TestArgoWaveOrder`, `TestArgoDriftSelfHeal`, PostSync smoke (§5.6) | | yes | | |
 | `argocd app diff`, `TestArgoRollbackByRevert` on kind (§5.6) | | | | yes (rehearsal branch) |
-| k6 load against kind (§10) | | weekly or on demand (M7) | | yes |
 | Testnet smoke (§11) | | | | yes, evidence = tx hash |
 | Terraform `fmt -check`, `validate` (D-46) | yes (no AWS credentials needed) | | | |
-| Terraform `plan` / `apply` / `destroy`, Argo CD sync on EKS, drift and rollback on EKS, pod-kill on EKS | | | | yes (costs money; `make eks-down` after) |
+| Terraform `plan` / `apply` / `destroy`, Argo CD sync on EKS, drift and rollback on EKS, demo and live failures on EKS (§5.5) | | | | yes (costs money; `make eks-down` after) |
 
 ## 13. What "passing" means
 

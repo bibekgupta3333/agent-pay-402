@@ -22,11 +22,12 @@
 | G4 | **At most one transfer per payment**, across retries, crashes and duplicate requests | D-15, D-16 |
 | G5 | Every crash leaves each payment in a known state that is resumed or safely abandoned; nothing is released on a guess | D-13, D-14, D-17, D-18 |
 | G6 | A double-entry ledger that always balances and always matches the budget counters | D-09, D-10, D-11 |
-| G7 | Spending rules are data, evaluated by pure functions, with a human approval step | D-22, D-23 |
-| G8 | Reliable domain events and webhooks: outbox → NATS JetStream, each event seen once per `event_id` by consumers, webhooks at least once | D-25, D-26, D-43 |
+| G7 | Spending rules are data, evaluated by pure functions: agent status, per-purchase max, daily limit | D-22 |
+| G8 | Reliable domain events: outbox → NATS JetStream, each event's effect observed once per `event_id` by the two consumers (`reconcile-trigger`, `stats`) | D-25, D-43 |
 | G9 | One image, three modes (`api`, `gateway`, `worker`), one database; `docker compose up` locally, two Helm charts (platform + app) on kind and EKS, deployed to EKS by Argo CD | D-01, D-36, D-44, D-50 |
 | G10 | **Redis and NATS are never on the money-correctness path.** Either can be down and purchases still reserve, settle and balance correctly | D-12, D-42, D-43 |
 | G11 | Minimal footprint: one replica per mode, one small Spot node, the whole stack destroyed after a demo | D-46 |
+| G12 | A built-in demo (sandbox only) that drives the real purchase API through four scripted scenarios and checks each guarantee live | D-51 |
 
 ### 1.2 Non-goals
 
@@ -40,6 +41,8 @@
 | Multi-tenant auth, SSO | D-07, D-20. Single admin token, localhost sandbox |
 | Non-custodial agent wallets | D-21. Custody is what puts policy in the signing path |
 | Worker scale-out or HA for Postgres | One worker replica guarded by an advisory lock (§6); single-pod Postgres (D-47) |
+| Webhooks, MCP server, human approvals, marketplace admin | D-07, D-23, D-24, D-26, D-27. Removed from v1; the catalog is seeded by a migration and read-only |
+| OpenTelemetry tracing, Grafana/Tempo, k6 load tests | D-07, D-34. Logs + Prometheus `/metrics` only; load is driven by Go tests and the demo |
 
 ### 1.3 Fault model
 
@@ -48,7 +51,7 @@
 | `agentpayd` crash or `kill -9` at any line (any mode) | Yes | Persist before acting (D-14); the worker's restart sweep resumes, `abandon`s (D-13) or marks `UNKNOWN` (D-17) |
 | Pod eviction, rolling update, Spot node reclaim (2-min notice) | Yes | SIGTERM → graceful shutdown (§6.1); anything cut off past the grace period is the crash row above. A reclaimed single node stops every pod, Postgres included; on restart all state comes back from Postgres and the sweep resumes |
 | Redis outage | Yes | Rate limiting fails **open** (log + `ratelimit_fail_open_total`); catalog and stats caches fall through to Postgres. Budget still caps spend (D-12, D-42) |
-| NATS outage | Yes | Payments unaffected (the payment path never touches NATS, D-43). Outbox rows stay unpublished and drain in order when NATS returns; webhooks are delayed; `UNKNOWN` resolution falls back to polling (D-18) |
+| NATS outage | Yes | Payments unaffected (the payment path never touches NATS, D-43). Outbox rows stay unpublished and drain in order when NATS returns; dashboard stats lag up to the 30 s cache TTL; `UNKNOWN` resolution falls back to polling (D-18) |
 | JetStream volume lost (PV deleted) | Partly | Events already marked published but not yet consumed are lost to consumers; an operator republishes from the outbox (`published_at` reset). Payment state is unaffected |
 | Facilitator timeout or 5xx | Yes | Before settle ⇒ no charge; at or after settle ⇒ `UNKNOWN` (D-17) |
 | Upstream (seller API) failure | Yes | Gateway does not settle (D-05); buyer releases the reservation |
@@ -67,13 +70,12 @@
 ```mermaid
 flowchart LR
     AG["Python agent<br/>agent/ (httpx)"]
-    MCP["MCP client<br/>(Claude Desktop, etc.)"]
-    MCPS["agentpay-mcp<br/>stdio JSON-RPC (D-27)"]
 
     subgraph AP["agentpayd: one image, three modes (D-01)"]
         subgraph MAPI["mode api"]
             BUY["Buyer broker<br/>:8080 /v1"]
             ADM["Admin API<br/>:8080 /v1/admin"]
+            DEMO["Demo runner<br/>internal/demo<br/>(DEMO_MODE only, D-51)"]
         end
         subgraph MGW["mode gateway"]
             GW["Seller gateway<br/>:8081"]
@@ -84,16 +86,17 @@ flowchart LR
     end
 
     DM["demo-merchant :9001<br/>paid upstream APIs"]
-    FAC["Facilitator<br/>public testnet or mockfacilitator :9002"]
+    FAC["Facilitator<br/>public testnet or mockfacilitator :9002<br/>(mock also serves a fake chain view, D-04)"]
     CHAIN[("Base Sepolia<br/>USDC (EIP-3009)")]
     PG[("PostgreSQL 16<br/>source of truth")]
     RD[("Redis 7<br/>rate limit + caches only")]
     NATS[("NATS JetStream<br/>AGENTPAY_EVENTS")]
     WEB["Dashboard (Next.js) :3000"]
-    HOOK["Webhook consumers"]
 
     AG -->|"POST /v1/purchases<br/>Bearer key"| BUY
-    MCP --> MCPS -->|HTTP| BUY
+    ADM -->|"POST /v1/admin/demo/*"| DEMO
+    DEMO -->|"POST /v1/purchases<br/>demo agent key"| BUY
+    DEMO -. "POST /_faults<br/>(settlement-timeout)" .-> FAC
     BUY -->|"x402 over HTTP<br/>PAYMENT-SIGNATURE"| GW
     GW -->|forward| DM
     GW -->|"/verify, /settle"| FAC
@@ -104,7 +107,6 @@ flowchart LR
     WK -->|"publish (Nats-Msg-Id)<br/>+ durable consumers"| NATS
     WK -. "stats refresh" .-> RD
     WEB -->|"admin token"| ADM
-    WK -->|"HMAC POST"| HOOK
 ```
 
 The broker calls the gateway **over HTTP**, even when both run in the same process (`agentpayd all`). The two roles
@@ -114,6 +116,11 @@ x402 V2 buyer.
 Solid lines to Postgres are the money path. Dotted lines to Redis are optional: every call has a Postgres fallback or
 fails open. Only the worker talks to NATS; the api and gateway never connect to it, so a NATS outage cannot block or
 fail a purchase (D-43).
+
+The demo runner lives in **api** mode and exists only when `DEMO_MODE=true` (sandbox config; D-51). It is a client of
+the agent API, like the Python agent: it calls `POST /v1/purchases` over HTTP with a dedicated demo agent's key, so
+every demo step runs through auth, rate limiting, idempotency, policy, the D-12 reservation and the gateway exactly as a
+real purchase does. Its only private hook is scripting `mockfacilitator` faults for the settlement-timeout scenario.
 
 ---
 
@@ -134,10 +141,11 @@ flowchart TB
     CAT["internal/catalog"]
     LED["internal/ledger"]
     REC["internal/reconcile"]
-    OBX["internal/outbox<br/>relay + webhook consumer"]
+    OBX["internal/outbox<br/>writer + relay"]
     EVT["internal/events<br/>JetStream wrapper"]
     RL["internal/ratelimit"]
     CCH["internal/cache"]
+    DMO["internal/demo<br/>Runner (DEMO_MODE only)"]
 
     SIG["internal/signer"]
     FACC["internal/facilitator"]
@@ -148,7 +156,9 @@ flowchart TB
     CLK["internal/clock"]
 
     H1 --> RL & PAY & IDEM & CAT & AGT
-    H2 --> AGT & CAT & PAY & OBX & REC
+    H2 --> AGT & CAT & PAY & REC & DMO
+    DMO -->|"HTTP /v1/purchases"| H1
+    DMO --> AGT
     H1 & H2 -.-> CCH
     PAY --> POL & AGT & LED & IDEM & SIG & X4 & OBX
     GWP --> CAT & FACC & X4 & LED
@@ -160,7 +170,8 @@ flowchart TB
     POL & LED & X4 & AGT --> MON
 ```
 
-Modes pick which of these are started (D-01): **api** = `httpapi` `/v1` + `/v1/admin` and everything they call;
+Modes pick which of these are started (D-01): **api** = `httpapi` `/v1` + `/v1/admin` and everything they call
+(plus `demo` when `DEMO_MODE=true`; otherwise its routes are not registered and return `404`);
 **gateway** = `gateway` only; **worker** = `outbox` relay and consumers, `reconcile`. `ratelimit` and `cache` (Redis)
 are used by `api` (`httpapi` caches `GET /v1/services` and stats responses; `catalog` itself always reads Postgres, so
 the broker's price check and the gateway never see a stale price) and by the worker's stats consumer; `events` (NATS)
@@ -176,21 +187,22 @@ only by the worker. `payment` writes outbox rows through `store`, never through 
 | `facilitator` | Talk to `/verify`, `/settle`, `/supported` (D-04) | `Facilitator` interface; `HTTPClient` struct | `ClassifySettle(resp) Outcome` |
 | `signer` | Hold agent keys, sign authorizations (D-21) | `Signer` interface; `EncryptedKeySigner` struct (AES-GCM) | `Seal(key, plaintext, nonce)`, `Open(...)` |
 | `agent` | Agents, API keys, budgets, atomic reservation (D-11, D-12, D-20) | `Service`, `Repo` (struct over pgx) | `HashAPIKey(key) [32]byte`, `Available(b Budget) Amount` |
-| `catalog` | Marketplace services (D-24) | `Service`, `Repo` | `Requirements(svc) x402.PaymentRequirements` |
+| `catalog` | Seeded, read-only service catalog (D-24); rows come from a migration, no write API | `Service`, `Repo` (reads only) | `Requirements(svc) x402.PaymentRequirements` |
 | `policy` | Spending rules (D-22) | `Engine` (loads policy + usage, calls `Evaluate`) | `Evaluate(policy, req, usage) Decision` |
 | `payment` | Buyer orchestrator and lifecycle (D-13..D-17) | `Orchestrator`, `Repo`, `SellerClient`; consumer-side interfaces `Reserver`, `Ledger`, `Events` | `Next(state, event) (State, error)`, `ClassifySellerResponse(resp) Outcome`, `BuildAuthorization(p, now)` |
 | `gateway` | Seller-side x402 proxy (D-02, D-05) | `Gateway` (`http.Handler`), `Upstream` (reverse proxy) | `BuildPaymentRequired(svc)`; reuses `x402` |
 | `ledger` | Double-entry journal (D-09, D-10) | `Ledger` (posts entries in a tx), `Repo` | `FundEntry`, `ReserveEntry`, `SettleEntry`, `ReleaseEntry`, `RevenueEntry`, `Balanced(entry) error` |
 | `idempotency` | Key store with leases (D-15) | `Store` | `HashRequest(body) [32]byte`, `Decide(row, hash, now) Outcome` |
 | `reconcile` | Resolve `UNKNOWN`, restart sweep, daily report (D-18); `reconcile-trigger` consumer (D-43) | `Reconciler`, `Sweeper`, `Reporter` (goroutine loops), `TriggerConsumer` (calls `Reconciler.ResolveOne`), `Leader` (Postgres advisory lock) | `Resolve(state, used bool, blockTime, validBefore) Event`, `DiffDay(payments, transfers) Report` |
-| `outbox` | Outbox rows, relay to JetStream, webhook consumer (D-25, D-26) | `Writer`, `Relay` (claims rows, publishes via `events.Publisher`, marks published), `WebhookConsumer`, `WebhookClient` | `Sign(secret, ts, body) string`, `NextAttempt(n, now, jitter) time.Time`, `Due(endpoints, event) []Endpoint` |
+| `outbox` | Outbox rows and relay to JetStream (D-25) | `Writer` (inserts in the caller's tx), `Relay` (claims rows, publishes via `events.Publisher`, marks published) | `NewEvent(type, payment, now) Event` (frozen payload) |
 | `events` | Thin NATS JetStream wrapper (D-43): stream/consumer setup, publish with dedupe, durable pull loop | `Publisher` (struct over `jetstream.JetStream`), `Consumer` (durable, explicit ack, max 8 deliveries), `Handler` interface | `EventSubject(type) string` (`payment.settled` → `agentpay.events.payment.settled`), `MsgID(eventID) string`, `Disposition(err, numDelivered, max) Ack\|Nak\|Term` |
 | `ratelimit` | Per-agent token bucket (D-42) | `Limiter` interface; `RedisLimiter` (one Lua script), `FailOpen` decorator (Redis error ⇒ allow + metric), `Memory` fake | `TokenBucket(state, now, rate, burst) (next, allowed, retryAfter)`: same math as the Lua script, table-tested against it |
 | `cache` | Catalog and stats caches (D-42) | `Cache` interface; `RedisCache`, `Memory` fake; `ReadThrough` helper (miss or error ⇒ Postgres); `StatsRefresher` (the `stats` consumer: recomputes dashboard aggregates from Postgres into the cache) | `Key(parts...) string`, `TTLFor(kind) time.Duration` (catalog 60 s, stats 30 s) |
+| `demo` | Sandbox demo runner (D-51); api mode, `DEMO_MODE=true` only | `Runner` (resets the demo agent through `agent.Service`, drives `POST /v1/purchases` over HTTP with the demo key, scripts `mockfacilitator` faults, reads actual outcomes from Postgres, waits for the reconciler with a deadline) | `Scenario` step lists (`Scenarios() []Scenario`: `research-agent`, `duplicate-retry`, `concurrent-burst`, `settlement-timeout`), `Check(expected, actual) []CheckResult` |
 | `httpapi` | Routing, auth, problem+json (D-33) | `Server`, middleware structs | `Problem(code, detail)`, request validators |
 | `store` | pgx pool, `WithTx`, embedded migrations (D-31) | `DB`, `Tx`, `Migrator` | — |
 | `clock` | Injectable time (D-32) | `Clock` interface, `Real`, `Fake` | — |
-| `config` | Env parsing, run mode (`api\|gateway\|worker\|all`), `FACILITATOR=public\|mock`, Redis and NATS URLs | `Config` | `Validate(cfg) error` (rejects any non-testnet chain ID, D-06) |
+| `config` | Env parsing, run mode (`api\|gateway\|worker\|all`), `FACILITATOR=public\|mock`, Redis and NATS URLs, `DEMO_MODE` (D-51) | `Config` | `Validate(cfg) error` (rejects any non-testnet chain ID, D-06) |
 
 The pure column is the ~30 %: no I/O, no clock, table-driven tests. Everything with I/O is a struct built by a constructor
 that takes its dependencies as small interfaces (D-30). There is no DI container: `cmd/agentpayd/main.go` wires it by hand.
@@ -209,19 +221,20 @@ flowchart BT
         POLR["policy rules<br/>Evaluate"]
         FSM["payment state machine<br/>Next"]
         LB["ledger posting builders"]
+        DSC["demo scenarios<br/>Scenario, Check"]
     end
     subgraph App["Application services (structs, own the interfaces)"]
         ORCH["payment.Orchestrator"]
         GWS["gateway.Gateway"]
         RECS["reconcile.Reconciler"]
-        OBXS["outbox.Relay,<br/>WebhookConsumer"]
+        OBXS["outbox.Relay"]
+        DRUN["demo.Runner"]
     end
     subgraph Adapters["Adapters (I/O)"]
         STA["store / *Repo (pgx)"]
         FACA["facilitator.HTTPClient"]
         EVMA["evm.USDCClient"]
         SIGA["signer.EncryptedKeySigner"]
-        WHA["outbox.WebhookClient"]
         RDA["ratelimit.RedisLimiter,<br/>cache.RedisCache"]
         NTA["events.Publisher / Consumer"]
     end
@@ -242,6 +255,7 @@ flowchart BT
 | Exception (D-30): `facilitator.Facilitator` and `signer.Signer` live with their implementations because several packages consume them | Their concrete types are only constructed in `main` |
 | Time is a parameter in pure code, a `clock.Clock` in services (D-32) | Lint: forbid `time.Now` outside `clock` |
 | Money packages (`payment`, `agent`, `ledger`, `idempotency`, `gateway`) never import `ratelimit`, `cache`, `events`, `go-redis` or `nats.go` (G10, D-42) | Import-allowlist test (`TestMoneyPathImportsNoRedisOrNATS`) |
+| Nothing imports `demo` except `main`, which constructs it only when `DEMO_MODE=true` (D-51); `demo` reaches money only through the public agent API and `agent.Service` | Import-allowlist test; `TestDemoRoutesAbsentWithoutDemoMode` |
 
 ---
 
@@ -262,7 +276,6 @@ flowchart LR
         RDC[("redis :6379")]
         NTC[("nats :4222<br/>JetStream")]
         WEBC["web :3000"]
-        GRA["grafana :3001 + tempo (M7)"]
     end
     PUB["public testnet facilitator"]
     RPC["Base Sepolia RPC"]
@@ -273,21 +286,21 @@ flowchart LR
     APD -->|gateway upstream| DMC
     APD -->|"FACILITATOR=mock"| MF
     APD -. "FACILITATOR=public" .-> PUB
-    APD -. reconciler .-> RPC
+    APD -. "reconciler (public)" .-> RPC
+    APD -. "reconciler (mock): fake chain RPC" .-> MF
     WEBC --> APD
-    GRA -. scrape / traces .-> APD
+    APD -. "demo: POST /_faults" .-> MF
 ```
 
 | Service | Port | Image | Notes |
 |---------|------|-------|-------|
-| `agentpayd` | 8080, 8081 | built from `cmd/agentpayd`, command `all` | Every mode in one process (D-01); migrations via `agentpayd migrate` before start; `/livez`, `/readyz` |
+| `agentpayd` | 8080, 8081 | built from `cmd/agentpayd`, command `all` | Every mode in one process (D-01); migrations via `agentpayd migrate` before start; `/livez`, `/readyz`; `DEMO_MODE=true` (D-51) |
 | `demo-merchant` | 9001 | `cmd/demo-merchant` | Upstream only; never exposed to agents directly |
-| `mockfacilitator` | 9002 | `cmd/mockfacilitator` | Fault script via `POST /_faults` (D-04, D-35) |
+| `mockfacilitator` | 9002 | `cmd/mockfacilitator` | Fault script via `POST /_faults` (D-04, D-35); fake chain view (JSON-RPC: USDC `authorizationState` via `eth_call`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`) so the reconciler runs unchanged in mock mode (D-04); used by `make demo` (D-51) |
 | `postgres` | 5432 | `postgres:16` | Named volume; the only source of truth |
 | `redis` | 6379 | `redis:7` | No persistence (D-42); stopping it is the Redis-outage test |
 | `nats` | 4222 | `nats` with `-js` | JetStream file storage on a named volume (D-43); stopping it is the NATS-outage test |
 | `web` | 3000 | `web/` | Calls `:8080/v1/admin` with the admin token (D-28) |
-| `grafana` (+ Tempo, Prometheus) | 3001 | upstream images | M7 only (D-34) |
 
 ### 5.2 Kubernetes: kind and minimal EKS (D-44..D-50, M6)
 
@@ -333,6 +346,8 @@ flowchart LR
   Postgres advisory lock (§6), not by the replica count.
 - On EKS, **Argo CD** (installed by Terraform) syncs both charts from GHCR at a pinned version with values from git;
   a release is a merged version-bump PR, a rollback is `git revert` (D-37, D-50). CI never touches AWS or the cluster.
+- The sandbox values (`values-kind.yaml`, `values-eks.yaml`) set `DEMO_MODE=true` on the `api` Deployment and enable
+  `mockfacilitator`, so the Demo screen works on kind and EKS against the mock facilitator (D-51).
 - No load balancer by default: `kubectl port-forward` for the app and the Argo CD UI (D-46). No ECS, no NAT gateway,
   no Secrets Manager: secret values live in SSM Parameter Store and reach the cluster only through Terraform (D-48).
 
@@ -346,12 +361,13 @@ so a second instance can only lose races, not corrupt state.
 | Mode | Goroutine | Count | What it does | Coordinates via |
 |------|-----------|-------|--------------|-----------------|
 | api | HTTP handler (:8080) | 1 per request | Rate limit (Redis, fail-open) → idempotency → purchase orchestration **inline** in the request | Idempotency lease, conditional state updates |
+| api (`DEMO_MODE`) | Demo run | 1 per `POST /v1/admin/demo/scenarios/{name}`, plus up to 50 client goroutines in `concurrent-burst` | Runs one scenario inside the admin request; its purchases are ordinary agent requests handled by the row above | `pg_try_advisory_lock(<agentpay-demo>)`: one run at a time, else `409 demo_in_progress` |
 | gateway | HTTP handler (:8081) | 1 per request | verify → upstream → settle | `gateway_sales (payer, nonce)` unique row |
 | worker | Leader | 1 | Holds `pg_try_advisory_lock(<agentpay-worker>)` on a dedicated connection; starts the three loops below only while held | Postgres session lock (released when the pod or connection dies) |
 | worker (leader) | Reconciler | 1 | Every 10 s: resolve `UNKNOWN` payments; every 30 s and at start: restart sweep of orphaned payments | Advisory lock + lease on the idempotency row |
 | worker (leader) | Daily reporter | 1 (part of reconciler loop) | Once per UTC day: chain vs ledger report; purge expired idempotency keys | Advisory lock |
-| worker | Outbox relay | 1 | Every 1 s: claim unpublished rows `FOR UPDATE SKIP LOCKED`, publish to JetStream with `Nats-Msg-Id = event_id`, mark published (D-25) | `SKIP LOCKED` (safe with two pods during a rollout) |
-| worker | Consumers `webhooks`, `reconcile-trigger`, `stats` | 1 each | Durable pull consumers, explicit ack, max 8 deliveries (D-43) | JetStream (one delivery in flight per message across pods) + idempotency on `event_id` |
+| worker | Outbox relay | 1 | Every 1 s: claim unpublished rows (`FOR UPDATE SKIP LOCKED`, set a 30 s lease, commit), publish to JetStream with `Nats-Msg-Id = event_id` outside any tx, mark published in a second short tx (D-25) | Claim lease + `SKIP LOCKED` (safe with two pods during a rollout) |
+| worker | Consumers `reconcile-trigger`, `stats` | 1 each | Durable pull consumers, explicit ack, max 8 deliveries (D-43) | JetStream (one delivery in flight per message across pods) + idempotency on `event_id` |
 | all | Health/metrics | shares :8080 (worker: same port, health + `/metrics` only) | `/livez`, `/readyz`, `/metrics` | — |
 
 `agentpayd all` starts every row in one process. Why one worker replica plus a lock: the sweep and reconciler are
@@ -365,10 +381,9 @@ Rules:
 - **Redis and NATS are never on the money-correctness path.** No budget, idempotency, payment-state or ledger decision
   reads Redis or waits on NATS (D-12, D-42, D-43); the import test in §4 enforces it.
 - **Bounded everything.** pgx pool (default 20 conns per pod), outbound `http.Client` timeouts (seller call 20 s,
-  facilitator 10 s, webhook 5 s, RPC 5 s), Redis 50 ms per call, NATS publish ack 2 s, max request body 64 KiB.
-- **Long calls never hold a DB transaction.** The seller call, facilitator call, RPC call and webhook POST all happen
-  between transactions (D-14). The one bounded exception is the relay's JetStream publish (in-cluster, 2 s ack
-  timeout), which runs inside the claim transaction so the row lock covers publish + mark (D-25).
+  facilitator 10 s, RPC 5 s), Redis 50 ms per call, NATS publish ack 2 s, max request body 64 KiB.
+- **Long calls never hold a DB transaction.** The seller call, facilitator call, RPC call and the relay's JetStream
+  publish all happen between transactions (D-14, D-25); no network I/O runs while row locks are held.
 
 ### 6.1 Graceful shutdown order (SIGTERM)
 
@@ -381,9 +396,9 @@ compose's `stop_grace_period` plays the same role.
 |------|---------------|--------|----------|
 | 1 | `/readyz` returns 503; keep serving while the Endpoints update propagates | (no traffic) | 5 s |
 | 2 | `http.Server.Shutdown`: stop accepting, drain in-flight requests (longer than the 20 s seller timeout) | Stop consumers: stop fetching, finish the current message, ack or nak it; unacked messages are redelivered after AckWait | 25 s |
-| 3 | Purchases still waiting at the deadline: request ctx cancels; a payment already `SUBMITTED` is written `UNKNOWN` with a detached context (`context.WithoutCancel`) | Flush relay: finish the current batch (publish + mark in one tx) or roll it back; never start a new one | within step 2 |
+| 3 | Purchases still waiting at the deadline: request ctx cancels; a payment already `SUBMITTED` is written `UNKNOWN` with a detached context (`context.WithoutCancel`) | Flush relay: finish publishing and marking the current claimed batch, or leave it (the claim lease expires and it is retried); never claim a new one | within step 2 |
 | 4 | — | Reconciler/sweep finish the current item; release the advisory lock | 5 s |
-| 5 | Close the pgx pool, Redis and NATS clients, flush OpenTelemetry, exit 0 | same | 2 s |
+| 5 | Close the pgx pool, Redis and NATS clients, exit 0 | same | 2 s |
 
 Anything cut off harder than this (SIGKILL at the grace deadline, OOM kill, node loss) is the crash case, covered by
 [`system-design.md` §5](system-design.md#5-crash-and-failure-matrix).
@@ -398,11 +413,11 @@ Anything cut off harder than this (SIGKILL at the grace deadline, OOM kill, node
 | Operator authentication | One admin token from env, required on `/v1/admin/*`; dashboard proxies it server-side, never ships it to the browser | D-20, D-28 |
 | Agent private keys | AES-256-GCM with a random 12-byte nonce per key, master key from env (`AGENTPAY_MASTER_KEY`), never logged, never returned by any API | D-21 |
 | Policy cannot be bypassed | Agents never hold keys, so every signature passes `policy.Evaluate` and the budget reservation first | D-21, D-22 |
-| Webhooks | `HMAC-SHA256(secret, timestamp + "." + body)` header; consumers check the 5-minute timestamp window and dedupe on event ID | D-26 |
 | Replay of a payment | Stored nonce (D-16) on the buyer side; unique `(payer, nonce)` on the seller side | D-16 |
 | Money parsing | Decimal strings only, no floats; reject negative, zero and > `int64` | D-08 |
 | Network | `config.Validate` rejects any chain other than `eip155:84532` | D-06 |
-| Logs | `slog` JSON with IDs only; signatures, keys and webhook secrets are redacted types | D-34 |
+| Logs | `slog` JSON with IDs only; signatures and keys are redacted types | D-34 |
+| Demo runner | Exists only with `DEMO_MODE=true` (sandbox config); routes sit under `/v1/admin` (admin token) and are not registered otherwise. It acts through a dedicated demo agent with its own budget (policy: $0.50 per purchase, $5.00 daily; rate-limit burst raised to 100), so it can never spend another agent's money | D-51 |
 | Redis, NATS, Postgres | Reachable only inside the compose network / as ClusterIP Services; never exposed; secrets come from `agentpay-secrets` | D-46, D-48 |
 | Secrets on EKS | Values in SSM Parameter Store SecureString (`/agentpay/<env>/*`); Terraform creates `agentpay-secrets`; nothing secret in git, so Argo CD never sees one. Values are in Terraform state, so the S3 state bucket is private, SSE-KMS, versioned and policy-restricted. Details: [`deployment.md`](deployment.md) | D-46, D-48 |
 | Deploy path | GitOps pull: Argo CD (ClusterIP, port-forward only, no SSO, admin password rotated once) pulls public GHCR charts and git; CI holds no AWS or cluster credentials | D-37, D-50 |
@@ -411,14 +426,15 @@ Anything cut off harder than this (SIGKILL at the grace deadline, OOM kill, node
 
 ## 8. Scaling notes
 
-The roadmap's numbers are **test targets** for M7, not achieved results:
+The roadmap's numbers are **test targets**, not achieved results. There is no k6 in v1 (D-07); load comes from Go
+tests against `mockfacilitator` and from the demo scenarios (D-51):
 
 | Target | How it is tested | What makes it plausible |
 |--------|------------------|------------------------|
-| 1,000 concurrent agents, zero overspend | `TestConcurrentReservationsNeverOverspend` + k6 | One conditional `UPDATE` per reservation (D-12); row lock held for microseconds |
-| 100k simulated payments, ledger balanced | k6 against `mockfacilitator`, then `make audit` | Append-only inserts; indexes on `(agent_id, created_at)` |
-| p95 gateway overhead < 50 ms (excluding upstream and chain) | k6 with a zero-latency upstream and mock facilitator | No locks across I/O; 1-2 short transactions per request |
-| Zero overspend and no lost/duplicate event with Redis or NATS stopped mid-run | k6 + `docker compose stop redis` / `nats` (D-35) | Neither is on the money path; outbox drains on recovery |
+| 1,000 concurrent agents, zero overspend | `TestConcurrentReservationsNeverOverspend`; live: the `concurrent-burst` demo | One conditional `UPDATE` per reservation (D-12); row lock held for microseconds |
+| 100k simulated payments, ledger balanced | Go load test (goroutines) against `mockfacilitator`, then `make audit` | Append-only inserts; indexes on `(agent_id, created_at)` |
+| p95 gateway overhead < 50 ms (excluding upstream and chain) | Go benchmark with a zero-latency upstream and mock facilitator | No locks across I/O; 1-2 short transactions per request |
+| Zero overspend and no lost/duplicate event with Redis or NATS stopped mid-run | Integration tests + `docker compose stop redis` / `nats` (D-35) | Neither is on the money path; outbox drains on recovery |
 
 What scales today without code changes (defaults stay at 1, D-46):
 

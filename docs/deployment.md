@@ -22,9 +22,9 @@ cent (D-42, D-43).
 | Redis 7 | container | platform chart Deployment, no volume | same as kind |
 | NATS JetStream | container, file store | official `nats` chart (platform dependency), 1 GiB PVC | same, gp3 1 GiB |
 | `web`, `demo-merchant` | containers | Deployments | Deployments |
-| `mockfacilitator` | on (`FACILITATOR=mock`) | on | off by default (`FACILITATOR=public`) |
+| `mockfacilitator` | on (`FACILITATOR=mock`); `FACILITATOR=public` for a real Base Sepolia payment | on | on (`FACILITATOR=mock`): real testnet is **local only** (D-51) |
+| Demo runner (`DEMO_MODE`, D-51) | `true` | `true` | `true` (sandbox) |
 | Argo CD | no | only under `make kind-argocd` | yes, installed by Terraform (D-50) |
-| Grafana / Tempo / Prometheus | yes (M7, D-34) | from compose, scraping via port-forward | **no** (D-34) |
 | Images | built locally | built locally, `kind load` | `ghcr.io/bibekgupta3333/agentpay-*:X.Y.Z` |
 | Secrets | `.env` | `make k8s-secrets` from `.env` (D-48) | SSM Parameter Store → Terraform → `agentpay-secrets` (D-48) |
 | Access | `localhost` ports | `kubectl port-forward` | `kubectl port-forward` (app and Argo CD UI); optional ALB (`ingress.enabled`) |
@@ -55,11 +55,11 @@ flowchart LR
             WK["Deployment worker<br/>replicas 1 + advisory lock"]
             WEB["Deployment web :3000"]
             DM["Deployment demo-merchant :9001"]
-            MF["Deployment mockfacilitator :9002<br/>optional"]
+            MF["Deployment mockfacilitator :9002<br/>on in kind + EKS (D-51)"]
         end
         SEC["Secret agentpay-secrets<br/>(Terraform from SSM, D-48)"]
     end
-    EXT["Public facilitator,<br/>Base Sepolia RPC"]
+    EXT["Public facilitator,<br/>Base Sepolia RPC<br/>(local real-testnet runs only)"]
 
     AC -. "sync from GHCR charts + git values" .-> PLAT & APPC
     ING -.-> API & GW & WEB
@@ -70,7 +70,7 @@ flowchart LR
     GW -->|verify / settle| MF
     GW -.-> EXT
     WK --> PG & NATS & RD
-    WK -. reconciler, webhooks .-> EXT
+    WK -. reconciler .-> EXT
     MIG --> PG
     DUMP --> PG
     SEC -.-> API & GW & WK & MIG & PG
@@ -127,8 +127,8 @@ pods and never restarts Postgres or NATS.
 deploy/helm/agentpay/
 ├── Chart.yaml              # name agentpay; version = appVersion = git tag (D-45); no dependencies
 ├── values.yaml             # minimal defaults (§3.3)
-├── values-kind.yaml        # local images, pullPolicy Never, mockfacilitator on
-├── values-eks.yaml         # GHCR images, FACILITATOR=public, ingress off
+├── values-kind.yaml        # local images, pullPolicy Never, mockfacilitator on, FACILITATOR=mock, DEMO_MODE=true
+├── values-eks.yaml         # GHCR images, mockfacilitator on, FACILITATOR=mock, DEMO_MODE=true (sandbox, D-51), ingress off
 ├── values.schema.json      # rejects missing requests/limits, empty image tags, worker.replicas != 1, unknown keys
 └── templates/
     ├── _helpers.tpl        # names, labels, image ref, podSecurityContext, envFrom secret + configmap
@@ -168,7 +168,9 @@ worker:
   resources: { requests: { cpu: 50m,  memory: 96Mi },  limits: { cpu: 250m, memory: 192Mi } }
 web:             { resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { cpu: 500m, memory: 384Mi } } }
 demoMerchant:    { resources: { requests: { cpu: 25m,  memory: 32Mi },  limits: { cpu: 100m, memory: 64Mi } } }
-mockfacilitator: { enabled: false, resources: { requests: { cpu: 25m, memory: 32Mi }, limits: { cpu: 100m, memory: 64Mi } } }
+mockfacilitator: { enabled: false, resources: { requests: { cpu: 25m, memory: 32Mi }, limits: { cpu: 100m, memory: 64Mi } } }   # true in values-kind/-eks
+facilitator: mock                         # mock | public; public only in a local compose run (D-51)
+demo: { enabled: false }                  # DEMO_MODE; true in values-kind/-eks (sandbox only, D-51)
 migrate:         { resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { cpu: 250m, memory: 128Mi } } }
 ingress: { enabled: false, className: alb }
 secrets: { name: agentpay-secrets }       # created by Terraform (EKS) or `make k8s-secrets` (kind), only referenced
@@ -193,7 +195,7 @@ nats:                                     # official chart values (D-43)
 ### 3.4 Resource budget on one `t4g.medium` (D-46)
 
 Requests are what the scheduler counts. System-pod requests are the EKS add-on defaults and are **approximate**;
-confirm with `kubectl describe node` after `make eks-up`. EKS values (mockfacilitator off).
+confirm with `kubectl describe node` after `make eks-up`. EKS values (mockfacilitator on, D-51).
 
 | Group | Pod | CPU request | Memory request | Pods |
 |-------|-----|------------:|---------------:|-----:|
@@ -216,22 +218,23 @@ confirm with `kubectl describe node` after `make eks-up`. EKS values (mockfacili
 | App | `worker` | 50m | 96 Mi | 1 |
 | App | `web` | 100m | 192 Mi | 1 |
 | App | `demo-merchant` | 25m | 32 Mi | 1 |
-| | **App subtotal** | **375m** | **576 Mi** | **5** |
-| | **Steady state, all groups** | **≈ 1290m** | **≈ 2068 Mi (≈ 2.0 GiB)** | **18** |
+| App | `mockfacilitator` (D-51) | 25m | 32 Mi | 1 |
+| | **App subtotal** | **400m** | **608 Mi** | **6** |
+| | **Steady state, all groups** | **≈ 1315m** | **≈ 2100 Mi (≈ 2.1 GiB)** | **19** |
 | Transient | `migrate` Job (PreSync) + one rolling-update surge pod (`web`, the largest) | + 150m | + 256 Mi | + 2 |
 | Transient | `pg-dump` CronJob (nightly, not during a release) | + 50m | + 64 Mi | + 1 |
-| | **Peak (release + surge + nightly dump overlapping)** | **≈ 1490m** | **≈ 2388 Mi (≈ 2.3 GiB)** | **21** |
+| | **Peak (release + surge + nightly dump overlapping)** | **≈ 1515m** | **≈ 2420 Mi (≈ 2.4 GiB)** | **22** |
 | | `t4g.medium` allocatable | ≈ 1930m | ≈ 3.3 GiB (≈ 3380 Mi) | 110 with prefix delegation |
-| | **Headroom at peak** | **≈ 440m (77 % used)** | **≈ 990 Mi (71 % used)** | |
+| | **Headroom at peak** | **≈ 415m (78 % used)** | **≈ 960 Mi (72 % used)** | |
 
 **Verdict: everything fits on one node.** Argo CD adds 200m / 480 Mi; our own pods (platform + app) request
-675m / 1088 Mi, so app + platform + Argo CD = 875m / 1568 Mi, against ≈ 1515m / ≈ 2.8 GiB left after system pods.
+700m / 1120 Mi, so app + platform + Argo CD = 900m / 1600 Mi, against ≈ 1515m / ≈ 2.8 GiB left after system pods.
 The node group stays **desired 1**; `max 2` is only for Spot replacement and the occasional surge, not a steady
-second node. Turning `mockfacilitator` on adds 25m / 32 Mi and one pod, which still fits. Limits are
+second node. Limits are
 overcommitted (normal for a sandbox); a pod that bursts past its memory limit is OOM-killed and restarted, it does
 not starve Postgres, which has the largest request.
 
-**Pod count.** Steady state is 18 pods and peak 21 (22 with `mockfacilitator`). The default VPC CNI limit for a
+**Pod count.** Steady state is 19 pods and peak 22. The default VPC CNI limit for a
 `t4g.medium` is **17 pods**, so without prefix delegation the cluster would not even reach steady state. Prefix
 delegation (set on the `vpc-cni` add-on before the node group is created, §6) raises the limit to 110 at no cost;
 it is required, not optional. Check after `make eks-up`:
@@ -244,7 +247,7 @@ token (`automountServiceAccountToken: false`); only Argo CD's own pods and the E
 **Worker is a singleton.** `replicas: 1` + `strategy: Recreate` keeps one pod. As a second guard the worker takes
 `pg_try_advisory_lock(hashtext('agentpay-worker'))` on a dedicated connection at start; without the lock it
 idles and `/readyz` reports `standby`. The lock dies with the connection, so a killed pod frees it at once. The
-relay and webhook consumer are safe with two instances anyway (`SKIP LOCKED`, dedupe on `event_id`); the lock
+relay and NATS consumers are safe with two instances anyway (`SKIP LOCKED`, dedupe on `event_id`); the lock
 protects the reconciler and restart sweep, which assume one owner (D-17, D-18, D-49).
 
 **Probes and dependencies.** `/readyz` checks Postgres and applied migrations only. Redis is not in readiness
@@ -674,7 +677,7 @@ minutes). Rotate the admin password once (`argocd account update-password`), the
 | **Pause syncing** (debugging) | Disabling auto-sync on a child app is itself drift: the root app self-heals it back. Commit the change to `deploy/gitops/eks/apps/*.yaml`, or pause the root first: `argocd app set root --sync-policy none`, then the child. Re-enable afterwards. |
 | **Inspect / force sync** | `make argocd-ui`, then `argocd login localhost:8443 --insecure --username admin`, `argocd app get agentpay`, `argocd app diff agentpay`, `argocd app sync agentpay`. |
 | **Failed migrate** | The PreSync Job fails, the sync stops before any pod is replaced, the old pods keep serving. Fix forward with a new tag. `kubectl -n agentpay logs job/agentpay-migrate`. |
-| **Testnet payment check** (WBS 6.5.2) | `FACILITATOR=public` in `values-eks.yaml`; `make testnet-smoke` against the api over `kubectl port-forward`; record the tx hash. |
+| **Testnet payment check** (WBS 6.5.2) | **Local only (D-51):** EKS stays on the mock facilitator. Run `FACILITATOR=public make up` + `make testnet-smoke` on the laptop and record the tx hash. |
 | **Secret rotation** | Update SSM, `terraform apply`, `kubectl -n agentpay rollout restart deploy` (rollouts are not drift: Argo CD ignores the restart annotation change). |
 
 ### 6.3 Teardown (`make eks-down`, D-50, WBS 6.5.5)
@@ -702,7 +705,7 @@ alarm (`bootstrap/`) stay.
 ### 6.4 Destroy after the demo
 
 The control plane bills by the hour whether or not anything runs. Bring the cluster up for a demo or the M7 run,
-capture evidence (`make audit`, k6 summary, the testnet tx hash from WBS 6.5.2, screenshots), then `make eks-down`
+capture evidence (`make audit`, `make demo` output, screenshots; the testnet tx hash comes from the local run), then `make eks-down`
 the same day.
 
 ### 6.5 Cost (estimate)
@@ -767,8 +770,7 @@ kubectl -n agentpay create secret generic agentpay-secrets --from-env-file=.env.
 
 The charts read the Secret through `envFrom`/`secretKeyRef` and never render secret values; `values*.yaml` and
 `deploy/gitops/` contain no secrets. `POSTGRES_PASSWORD` is the in-cluster Postgres superuser password (the same
-one embedded in `DATABASE_URL`). Per-endpoint webhook secrets are not here: they live in Postgres, encrypted with
-the master key (D-48).
+one embedded in `DATABASE_URL`).
 
 **Migrations.** `templates/migrate/job.yaml` in the app chart runs `agentpayd migrate` with
 `helm.sh/hook: pre-install,pre-upgrade` (D-44), `hook-weight: "-5"`,
@@ -782,13 +784,13 @@ skipped hook cannot serve a stale schema. With plain Helm on kind the same annot
 **Smoke test (D-50).** Argo CD does not run `helm test` hooks, so each chart ships a **PostSync smoke Job**
 (`argocd.argoproj.io/hook: PostSync`, `hook-delete-policy: HookSucceeded`): the platform's checks `pg_isready`,
 Redis `PING` and NATS JetStream health; the app's checks `/readyz` on `api` and `gateway` and, when
-`mockfacilitator.enabled` (kind), makes one purchase through the mock facilitator. A failing Job marks the sync
+`mockfacilitator.enabled` (kind and EKS), makes one purchase through the mock facilitator. A failing Job marks the sync
 failed. With plain Helm on kind, `make deploy-kind` runs the same Job after install.
 
 **Upgrade order** (one sync of the root app): wave 0 `agentpay-platform` (no-op unless its version or values
 changed; a `nats` bump rolls its StatefulSet; PostSync platform smoke) → wave 1 `agentpay`: PreSync `migrate` → `api`, `gateway`, `web`,
 `demo-merchant` roll (`maxUnavailable: 0`, `maxSurge: 1`) → `worker` recreated (a few seconds without
-relay/webhooks; the outbox absorbs it) → PostSync smoke. Postgres and Redis images change only on a deliberate
+relay/consumers; the outbox absorbs it) → PostSync smoke. Postgres and Redis images change only on a deliberate
 values change; a Postgres major upgrade is dump/restore, never an in-place sync.
 
 **Python agent against the cluster.** The broker reaches the gateway by cluster DNS (`http://agentpay-gateway:8081`),
@@ -805,12 +807,11 @@ kubectl -n agentpay port-forward svc/agentpay-gateway 8081:8081   # only for dir
 | Signal | kind | EKS |
 |--------|------|-----|
 | Logs (`slog` JSON) | `kubectl logs -l app.kubernetes.io/part-of=agentpay` | same; no log shipping |
-| Metrics `/metrics` | compose Prometheus scrapes port-forwarded `api`/`gateway`/`worker` | on demand: `kubectl port-forward` + local Prometheus |
-| Traces (M7) | OTLP → local Tempo (compose) | off by default (`otel.endpoint: ""`); M7 points it at the local Tempo for the tracing run |
-| Dashboards | local Grafana | local Grafana (same dashboards, port-forwarded targets) |
+| Metrics `/metrics` | `kubectl port-forward` + `curl` | same |
 | Deploy state | Argo CD UI (under `kind-argocd`) | Argo CD UI via `make argocd-ui`: sync status, health, last synced revision |
 
-No Prometheus, Grafana or Tempo pods run in the cluster: that keeps the node at one `t4g.medium`.
+No monitoring pods run in the cluster: that keeps the node at one `t4g.medium`. Grafana, Tempo and OpenTelemetry
+tracing are post-1.0 (D-34).
 
 ## 10. Make targets
 
