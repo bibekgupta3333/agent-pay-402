@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/x402"
@@ -52,6 +53,42 @@ func (f *Facilitator) Verify(req Request) VerifyResponse {
 		return VerifyResponse{InvalidReason: ReasonNonceUsed, InvalidMessage: "authorization is used or canceled", Payer: payer}
 	}
 	return VerifyResponse{IsValid: true, Payer: payer}
+}
+
+// Settle re-runs every check, then records (payer, nonce) as used in the same critical section that
+// checks it, so two concurrent settles of one authorization cannot both succeed: the second gets
+// invalid_exact_evm_nonce_already_used, exactly like the USDC contract (D-16, x402-protocol.md §6 "Replay").
+// The transaction hash is fake but deterministic (TxHash).
+func (f *Facilitator) Settle(req Request) x402.SettlementResponse {
+	payer := payerOf(req)
+	fail := func(reason, msg string) x402.SettlementResponse {
+		return x402.SettlementResponse{ErrorReason: reason, ErrorMessage: msg, Payer: payer, Network: x402.NetworkBaseSepolia}
+	}
+	c, rej := Check(req, f.clock.Now())
+	if rej != nil {
+		return fail(rej.Reason, rej.Message)
+	}
+	tx := TxHash(c.Payer, c.Nonce)
+	f.mu.Lock()
+	k := authKey{c.Payer, c.Nonce}
+	_, dup := f.used[k]
+	if !dup {
+		f.used[k] = tx
+	}
+	f.mu.Unlock()
+	if dup {
+		return fail(ReasonNonceUsed, "authorization is used or canceled")
+	}
+	amount := c.Value
+	return x402.SettlementResponse{
+		Success: true, Payer: payer, Transaction: tx.Hex(), Network: x402.NetworkBaseSepolia, Amount: &amount,
+	}
+}
+
+// TxHash is the mock's fake transaction hash for an authorization: keccak256(payer ‖ nonce). Deterministic,
+// so a test can predict it and the fake chain view can find the record by it. Pure.
+func TxHash(payer common.Address, nonce [32]byte) common.Hash {
+	return crypto.Keccak256Hash(payer.Bytes(), nonce[:])
 }
 
 // AuthorizationState mirrors USDC authorizationState(authorizer, nonce): true once the nonce is used.

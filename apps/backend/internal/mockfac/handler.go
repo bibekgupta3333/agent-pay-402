@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/x402"
 )
 
 // MaxBodyBytes caps a request body, like the 64 KiB header cap of x402-protocol.md §10.
@@ -38,6 +39,7 @@ func NewRouter(deps Deps) *gin.Engine {
 	r.GET("/readyz", h.readyz)
 	r.GET("/supported", func(c *gin.Context) { c.JSON(http.StatusOK, Supported()) })
 	r.POST("/verify", h.verify)
+	r.POST("/settle", h.settle)
 	return r
 }
 
@@ -64,6 +66,19 @@ func (h *handler) verify(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, h.fac.Verify(req))
+}
+
+// settle answers 400 for a body that is not JSON and 200 with success true or false otherwise; the body is
+// a SettlementResponse either way, with transaction "" when nothing was recorded.
+func (h *handler) settle(c *gin.Context) {
+	req, err := decodeRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, x402.SettlementResponse{
+			ErrorReason: ReasonInvalidPayload, ErrorMessage: err.Error(), Network: x402.NetworkBaseSepolia,
+		})
+		return
+	}
+	c.JSON(http.StatusOK, h.fac.Settle(req))
 }
 
 // decodeRequest reads a /verify or /settle body, bounded by MaxBodyBytes.
