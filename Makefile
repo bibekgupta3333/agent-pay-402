@@ -19,6 +19,12 @@ COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 VERSION_PKG := github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/version
 LDFLAGS := -s -w -X $(VERSION_PKG).Version=$(VERSION) -X $(VERSION_PKG).Commit=$(COMMIT)
 
+# Python agent (apps/agent). Its targets are separate from `all` so Go-only machines need no Python.
+AGENT_DIR  := apps/agent
+AGENT_VENV := $(AGENT_DIR)/.venv
+AGENT_PY   := $(CURDIR)/$(AGENT_VENV)/bin/python
+PYTHON     ?= python3.12
+
 COMPOSE := docker compose -f infra/compose/docker-compose.yml
 
 # Local dependency endpoints (infra/compose). CI maps its containers to the same host ports, all below
@@ -31,7 +37,8 @@ INFRA_ENV := DATABASE_URL='$(DATABASE_URL)' REDIS_URL='$(REDIS_URL)' NATS_URL='$
 DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' \
 	AGENTPAY_ADMIN_TOKEN='dev-admin-token'
 
-.PHONY: help all fmt fmt-check lint vet test test-integration race build up down migrate audit clean
+.PHONY: help all fmt fmt-check lint vet test test-integration race build up down migrate audit clean \
+	agent-venv agent-fmt agent-lint agent-test
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -80,6 +87,23 @@ migrate: ## Apply database migrations (agentpayd migrate)
 
 audit: ## Run ledger/budget invariant queries INV-1..INV-6 (stub)
 	@echo "audit: not yet implemented"
+
+agent-venv: $(AGENT_VENV)/.installed ## Create apps/agent/.venv (Python 3.12) with the dev extras
+
+$(AGENT_VENV)/.installed: $(AGENT_DIR)/pyproject.toml
+	$(PYTHON) -m venv $(AGENT_VENV)
+	$(AGENT_PY) -m pip install -q --upgrade pip
+	$(AGENT_PY) -m pip install -q -e '$(AGENT_DIR)[dev]'
+	@touch $@
+
+agent-fmt: agent-venv ## Format the Python agent (ruff format + import sort)
+	cd $(AGENT_DIR) && $(AGENT_PY) -m ruff check --select I --fix . && $(AGENT_PY) -m ruff format .
+
+agent-lint: agent-venv ## Lint the Python agent (ruff check + ruff format --check)
+	cd $(AGENT_DIR) && $(AGENT_PY) -m ruff check . && $(AGENT_PY) -m ruff format --check .
+
+agent-test: agent-venv ## Run the Python agent's unit tests (pytest, no integration)
+	cd $(AGENT_DIR) && $(AGENT_PY) -m pytest -m "not integration"
 
 clean: ## Remove build output
 	rm -rf $(BIN_DIR)

@@ -1,0 +1,52 @@
+# Python agent SDK and research agent (D-29: stdlib + httpx only; ruff and pytest for dev).
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentpay"
+version = "0.1.0"
+description = "Python client for the AgentPay agent API (x402 payments on testnet)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.28,<1"]
+
+[project.optional-dependencies]
+# Exact pins so local `make agent-lint` and CI lint and format identically.
+dev = ["pytest==9.2.0", "ruff==0.17.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentpay"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "N",   # pep8-naming
+    "UP",  # pyupgrade
+    "B",   # bugbear
+    "ANN", # type annotations everywhere (coding-standards §3)
+    "C4",  # comprehensions
+    "SIM", # simplify
+    "PT",  # pytest style
+    "RET", # return statements
+    "RUF", # ruff-specific
+    "S",   # bandit subset (hard-coded secrets, asserts)
+    "T20", # no print() in the library
+]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest uses bare asserts; tests hold fake keys.
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "-ra"]
+markers = ["integration: needs the local compose stack (make up)"]
