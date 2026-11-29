@@ -9,10 +9,7 @@ minimal AWS EKS cluster. Correctness of money handling matters more than feature
 
 ## Current phase
 
-**M0 (skeleton) on `main`.** Built so far: the monorepo skeleton, `internal/money`, `internal/store` (pgx pool,
-`WithTx`, migration runner), `internal/clock`, `internal/config`, and the `agentpayd` modes with `/livez` and `/readyz`
-(`internal/app`, `internal/httpapi`); the other `internal/*` packages are `doc.go` stubs. Milestones M0–M7 are listed
-in `docs/design-decisions.md`; tasks in `WBS.md`.
+**M0 done (`v0.0.1`), M1 next.** Milestones M0–M7 are listed in `docs/design-decisions.md`; tasks in `WBS.md`.
 
 ## Layout (D-52)
 

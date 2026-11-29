@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [0.0.1] - 2026-11-29
+
+First milestone (M0): the planning docs, the monorepo, tooling and CI, the local stack (Postgres, Redis, NATS), the
+money type, storage and migrations, config, and the `agentpayd` run modes. Everything listed below shipped in this tag.
+
 ### Added
 
 - `agentpayd` run modes (D-01): `api`, `gateway`, `worker`, `all`, `migrate`, `--version`, `--help`; Gin servers

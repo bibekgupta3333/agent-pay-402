@@ -160,11 +160,18 @@ runner (D-29), `clock`, `config` (testnet only, D-06) and the `money` package (D
 4. A throwaway PR adding `time.Now()` to `internal/policy` fails `make lint` (CI run linked, PR closed unmerged).
 5. `agentpayd --version` prints version and git SHA; `TestConfigRejectsMainnet` and `TestModeDispatch` are green.
 
-**Exit evidence** (filled in at the exit review)
+**Exit evidence** (exit review 2026-11-29, tag `v0.0.1`)
 
 | # | Evidence |
 |---|---|
-| 1–5 | |
+| 1 | Clean clone of `main` at `cb00e3c`: `make all` exit 0. `pr.yml` green on `main` (run 46310774438). |
+| 2 | Same clone: `make up` → postgres, redis, nats healthy; `make migrate` applied 1 then 0; `make test-integration` exit 0 (`TestMigrateFresh`, `TestMigrateIdempotent`, `TestMigrateRefusesEditedFile`). |
+| 3 | `TestAmountArithmetic`, `TestParseFormatRoundTrip`, `FuzzParse` seed corpus PASS (plus `FuzzUnmarshalJSON`, math/big oracle). |
+| 4 | Throwaway PR #8 planted `time.Now()` in `internal/policy/planted.go`; CI lint failed with forbidigo (run 46310810530); closed unmerged. |
+| 5 | `bin/agentpayd --version` → `agentpayd cb00e3c (cb00e3c)`; `TestConfigRejectsMainnet`, `TestModeDispatch` PASS. |
+
+PRs: #1 skeleton, #3 tooling/CI, #2 money, #4 store/config, #5 run modes, #7 CI ports + DB connect bound, #9 docs sync.
+Every PR had an independent review before merge; reviews found real bugs in #2, #3, #4 and #5 (see memory.md).
 
 ### M1 — Vertical slice (1 week)
 

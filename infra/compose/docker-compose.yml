@@ -4,8 +4,8 @@
 #   make up         # start and wait until every service is healthy
 #   make down V=1   # stop and delete the named volumes
 #
-# Host ports sit in the 5xxxx range to avoid clashing with anything already on the
-# default ports. Redis and NATS are never on the money path (D-42, D-43).
+# Host ports sit in the 1xxxx range: off the default ports, and below Linux's ephemeral range (32768+),
+# where CI runners hand out outgoing ports and binds can collide. Redis and NATS are never on the money path (D-42, D-43).
 name: agentpay
 
 services:

@@ -49,7 +49,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 | Milestone | Theme | Done / Leaves | Est. weeks | Status | Tag |
 |-----------|-------|---------------|------------|--------|-----|
-| M0 | Repo setup, tooling, skeleton, local stack | 16/17 | 0.5 | In progress | `v0.0.1` |
+| M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 0/26 | 1 | Not started | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 0/28 | 1 | Not started | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
@@ -57,7 +57,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **16/173** | **6.5** | | |
+| **Total** | | **17/173** | **6.5** | | |
 
 ---
 
@@ -84,7 +84,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 - [ ] **0.5 CI and exit review**
   - [x] 0.5.1 `.github/workflows/pr.yml` (D-37), with path filters so `apps/backend`, `apps/agent`, `apps/web` and `infra/` jobs run only when touched: Go `fmt-check vet lint test race` plus `test-integration` against Postgres, Redis and NATS (JetStream) service containers; Python and web jobs skip cleanly while `apps/agent/` and `apps/web/` are empty → green on `main` (#3)
   - [x] 0.5.2 Docs sync: repo tree vs the layout in design-decisions.md, Makefile targets vs testing.md §12, compose services vs D-36 → diff reviewed (#9)
-  - [ ] 0.5.3 M0 exit review: link evidence for each roadmap M0 exit criterion, update CHANGELOG.md and memory.md, tag `v0.0.1` → all criteria linked, tag exists
+  - [x] 0.5.3 M0 exit review: link evidence for each roadmap M0 exit criterion, update CHANGELOG.md and memory.md, tag `v0.0.1` → all criteria linked, tag exists (#10, tag `v0.0.1`)
 
 ---
 
@@ -108,7 +108,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 1.4.3 Gateway: request without `PAYMENT-SIGNATURE` → `402` with `PAYMENT-REQUIRED` built from the catalog → `TestGateway402Golden`
   - [ ] 1.4.4 Gateway paid path in D-05 order: decode → `verify` → forward → `settle` only on upstream 2xx → `PAYMENT-RESPONSE` → `TestGatewaySettlesAfterUpstream`, `TestGatewayNoSettleOnUpstreamFailure`
 - [ ] **1.5 Buyer side: agents and minimal purchase path**
-  - [ ] 1.5.1 `internal/httpapi` skeleton: Gin router, bearer auth (agent key) and admin-token middleware (D-20), problem+json errors (D-33), slog JSON with request ID, `/livez`, `/readyz` (schema version ≥ embedded migrations, D-44), `/metrics` (D-34) → handler tests incl. `TestProblemJSONShape`, `TestSchemaBehindNotReady`
+  - [ ] 1.5.1 `internal/httpapi` skeleton: Gin router, bearer auth (agent key) and admin-token middleware (D-20), problem+json errors (D-33), slog JSON with request ID, `/livez`, `/readyz` (schema version ≥ embedded migrations, D-44), `/metrics` (D-34) → handler tests incl. `TestProblemJSONShape`, `TestSchemaBehindNotReady` (exists since M0; extend it for the M1 router)
   - [ ] 1.5.2 `agents`, `api_keys` (SHA-256), `wallets` (address, encrypted key) migrations; `POST /v1/admin/agents` creates agent + EOA and returns the key once (D-20, D-21) → `TestCreateAgentShowsKeyOnce` (integration)
   - [ ] 1.5.3 Minimal `POST /v1/purchases {service_id}`: call gateway → 402 → match → sign → retry with `PAYMENT-SIGNATURE` → return upstream body and settlement; payment row written at the end (no ledger or state machine yet, that is M2) → `TestMinimalPurchaseMock` (integration, mockfacilitator)
   - [ ] 1.5.4 `FACILITATOR=mock|public` switch on the compose stack from 1.5.6 (D-36) → `make up`, then one `curl` purchase returns 200 with a `PAYMENT-RESPONSE`
