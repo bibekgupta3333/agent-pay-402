@@ -49,7 +49,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 | Milestone | Theme | Done / Leaves | Est. weeks | Status | Tag |
 |-----------|-------|---------------|------------|--------|-----|
-| M0 | Repo setup, tooling, skeleton, local stack | 11/17 | 0.5 | In progress | `v0.0.1` |
+| M0 | Repo setup, tooling, skeleton, local stack | 14/17 | 0.5 | In progress | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 0/24 | 1 | Not started | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 0/28 | 1 | Not started | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
@@ -57,7 +57,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **11/171** | **6.5** | | |
+| **Total** | | **14/171** | **6.5** | | |
 
 ---
 

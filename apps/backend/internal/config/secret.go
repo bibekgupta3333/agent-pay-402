@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"slices"
+	"strings"
 )
 
 const redacted = "[redacted]"
@@ -41,12 +42,36 @@ func RedactURL(raw string) string {
 		return ""
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" {
-		return redacted
+	if err != nil || u.Scheme == "" || u.Opaque != "" {
+		return redacted // unparseable or opaque (nats:TOKEN@host): print nothing of it
+	}
+	if u.User == nil && strings.Contains(raw, "@") {
+		return redacted // a credential the parser put somewhere else, e.g. nats://to/ken@host
 	}
 	// Hide the whole userinfo, not just the password: NATS and Redis also accept a bare token as the user.
 	if u.User != nil {
 		u.User = url.User("xxxxx")
 	}
+	if u.RawQuery != "" {
+		q := u.Query()
+		for k := range q {
+			if isSecretKey(k) {
+				q.Set(k, "xxxxx")
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	u.Fragment, u.RawFragment = "", ""
 	return u.String()
+}
+
+// isSecretKey reports whether a query key names a credential (libpq accepts password and sslpassword).
+func isSecretKey(k string) bool {
+	k = strings.ToLower(k)
+	for _, s := range []string{"pass", "token", "secret", "key"} {
+		if strings.Contains(k, s) {
+			return true
+		}
+	}
+	return false
 }
