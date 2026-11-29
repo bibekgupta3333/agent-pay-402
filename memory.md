@@ -15,6 +15,22 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   `int` lets `True` through as one atomic unit. `money.py` rejects `bool` explicitly, and `parse_units` takes only
   `str` so a JSON number (`int` or `float`) can never become money. Also use `[0-9]` and `re.fullmatch`, not `\d`
   and `$`: `\d` matches non-ASCII digits that `int()` accepts, and `$` matches before a trailing newline.
+## 2026-11-29 — HTTP auth, problems and metrics (M1)
+
+- **Sibling route groups.** `/v1` (agent key) and `/v1/admin` (admin token) are both built from the engine, not
+  nested: a `/v1/admin` group under `/v1` would run agent auth first and the admin token would get 403 there.
+- **Admin auth never hits the database.** An earlier version looked up a non-admin bearer as an agent key to answer
+  403 for "agent key on admin route". That cost one DB query per guessed admin token (cheap brute-force
+  amplification) and turned a DB outage into a 500 on the admin login path. Now anything but the admin token is 401,
+  with a test asserting zero lookups. The reverse (admin token on agent routes) stays 403: it is a constant-time
+  compare in memory.
+- **One registry per process.** `app.New` creates one `httpapi.Metrics` on one non-global registry; in `all` mode the
+  api and gateway routers share it and differ by the `server` label. Calling `NewMetrics` twice on a registry fails
+  (duplicate registration), which is why it is not built per server.
+- **`RejectAllKeys` is a placeholder.** Until the agents/api_keys migration lands, every agent key is 401. Replace it
+  with the Postgres `LookupByKeyHash` (return `httpapi.ErrUnknownAgentKey` for unknown/revoked keys).
+- **Route label = `c.FullPath()`.** It is empty for NoRoute and NoMethod, so those collapse to `unmatched`; raw paths
+  would let a scanner create unbounded series.
 
 ## 2026-11-29 — Commit granularity and merge strategy
 
