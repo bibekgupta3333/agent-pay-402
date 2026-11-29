@@ -51,8 +51,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   `TransportFailure` is now `retryable` in the client.
 - `internal/facilitator` (D-04, D-17): the `Facilitator` interface (`Verify`, `Settle`, `Supported`) and `HTTPClient`
   with per-call deadlines (verify 10 s, settle 20 s, supported 5 s), a 64 KiB response cap, no redirects and strict
-  JSON (new `x402.DecodeJSON` / `x402.ParseSettlement`). Facilitator answers are values, and
-  `SettlementResponse.Definite()` says whether a failure is final (no tx hash, not `settlement_pending` /
+  JSON (new `x402.DecodeJSON`, now also used for the mock facilitator's request bodies, and `x402.ParseSettlement`).
+  Facilitator answers are values, and `SettlementResponse.Definite()` says whether a failure is final (no tx hash, not `settlement_pending` /
   `unexpected_settle_error`). A `/settle` error is either `NotSent(err)` (with `ErrUnavailable`: caller context already
   done, or a dial/DNS/TLS-handshake failure before any connection) or `ErrOutcomeUnknown` (never also
   `ErrUnavailable`; keeps `ErrTimeout`/`ErrCanceled`), so only `NotSent` may release money (D-17). A success with

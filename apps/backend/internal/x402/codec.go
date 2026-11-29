@@ -138,14 +138,16 @@ func decode(header string, v any) error {
 
 // DecodeJSON parses one JSON document into v (a pointer) with the rules the header decoders use:
 // repeated keys, keys that differ from a declared field only by case, and trailing data are
-// ErrMalformed. Facilitator response bodies go through it too (internal/facilitator).
+// ErrMalformed (trailing data also matches ErrTrailingData; encoding/json errors stay reachable
+// with errors.As). It is the one strict JSON path: facilitator responses (internal/facilitator)
+// and the mock facilitator's request bodies (internal/mockfac) go through it too.
 func DecodeJSON(raw []byte, v any) error {
 	// Reject repeated and case-variant keys before encoding/json resolves them its own way.
 	if err := checkKeys(raw, reflect.TypeOf(v).Elem()); err != nil {
 		return err
 	}
 	if err := json.Unmarshal(raw, v); err != nil {
-		return fmt.Errorf("%w: json: %v", ErrMalformed, err)
+		return fmt.Errorf("%w: json: %w", ErrMalformed, err)
 	}
 	return nil
 }

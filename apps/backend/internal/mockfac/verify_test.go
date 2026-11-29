@@ -134,6 +134,10 @@ func TestVerifyMalformedBodyIs400(t *testing.T) {
 	r, _, _ := newTestRouter(t)
 	for _, body := range [][]byte{[]byte("{"), []byte(`{"paymentPayload":{"payload":{"authorization":{"value":"1.5"}}}}`),
 		[]byte(`{"x402Version":2}{"x402Version":2}`),
+		// x402.DecodeJSON (shared with the facilitator client): ambiguous keys are a parser differential.
+		[]byte(`{"x402Version":2,"x402Version":2}`),
+		[]byte(`{"x402Version":2,"X402Version":2}`),
+		[]byte(`{"x402Version":2,"paymentPayload":{"payload":{"authorization":{"value":"1","VALUE":"10000"}}}}`),
 	} {
 		var got mockfac.VerifyResponse
 		if code := do(t, r, http.MethodPost, "/verify", body, &got); code != http.StatusBadRequest {

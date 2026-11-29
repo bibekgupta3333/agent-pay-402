@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/evm"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/x402"
 )
 
 // JSON-RPC 2.0 error codes.
@@ -115,7 +116,7 @@ func (h *handler) rpc(c *gin.Context) {
 func isParseError(err error) bool {
 	var syn *json.SyntaxError
 	return errors.As(err, &syn) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, errTrailingData)
+		errors.Is(err, x402.ErrTrailingData)
 }
 
 func (h *handler) dispatch(req rpcRequest) (any, *rpcError) {

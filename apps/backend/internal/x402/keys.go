@@ -15,6 +15,10 @@ import (
 // reads 1: a parser differential on the money path. We refuse such documents outright.
 var ErrAmbiguousKey = errors.New("x402: ambiguous JSON key")
 
+// ErrTrailingData is returned (with ErrMalformed) for a document with anything but whitespace after
+// the top-level value.
+var ErrTrailingData = errors.New("x402: data after the top-level value")
+
 var rawMessageType = reflect.TypeFor[json.RawMessage]()
 
 // checkKeys walks the JSON document raw, typed as t, and rejects ambiguous keys at any depth.
@@ -27,7 +31,7 @@ func checkKeys(raw []byte, t reflect.Type) error {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("%w: data after the top-level value", ErrMalformed)
+		return fmt.Errorf("%w: %w", ErrMalformed, ErrTrailingData)
 	}
 	return nil
 }
@@ -36,7 +40,7 @@ func checkKeys(raw []byte, t reflect.Type) error {
 func walkValue(dec *json.Decoder, t reflect.Type) error {
 	tok, err := dec.Token()
 	if err != nil {
-		return fmt.Errorf("%w: json: %v", ErrMalformed, err)
+		return fmt.Errorf("%w: json: %w", ErrMalformed, err)
 	}
 	d, ok := tok.(json.Delim)
 	if !ok {
@@ -74,7 +78,7 @@ func walkObject(dec *json.Decoder, t reflect.Type) error {
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
-			return fmt.Errorf("%w: json: %v", ErrMalformed, err)
+			return fmt.Errorf("%w: json: %w", ErrMalformed, err)
 		}
 		k, _ := tok.(string) // the decoder guarantees object keys are strings
 		if seen[k] {

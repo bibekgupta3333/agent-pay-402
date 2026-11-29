@@ -1,8 +1,8 @@
 package mockfac
 
 import (
+	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -98,21 +98,23 @@ func decodeRequest(c *gin.Context) (Request, error) {
 	return req, nil
 }
 
-// errTrailingData is returned by decodeJSON for a body with anything but whitespace after the JSON value.
-var errTrailingData = errors.New("unexpected data after the JSON body")
-
-// decodeJSON reads the request body as exactly one JSON value into v, bounded by MaxBodyBytes. strict also
-// refuses unknown keys.
+// decodeJSON reads the request body, bounded by MaxBodyBytes, as exactly one JSON value into v through
+// x402.DecodeJSON, the same strict path the facilitator client uses (no repeated or case-variant keys, no
+// trailing data). strict also refuses unknown keys.
 func decodeJSON(c *gin.Context, v any, strict bool) error {
-	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, MaxBodyBytes))
-	if strict {
-		dec.DisallowUnknownFields()
-	}
-	if err := dec.Decode(v); err != nil {
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, MaxBodyBytes))
+	if err != nil {
 		return err
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errTrailingData
+	if err := x402.DecodeJSON(raw, v); err != nil {
+		return err
+	}
+	if strict {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(v); err != nil {
+			return err
+		}
 	}
 	return nil
 }
