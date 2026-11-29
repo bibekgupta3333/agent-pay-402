@@ -123,7 +123,7 @@ cross-cutting at the top level. Go paths in the docs (`cmd/…`, `internal/…`,
 `apps/backend`, which holds the Go module.
 
 ```text
-agentpay/
+agent-pay-402/
 ├── apps/
 │   ├── backend/                # Go module …/agent-pay-402/apps/backend (D-39)
 │   │   ├── cmd/
@@ -155,7 +155,7 @@ agentpay/
 │   └── terraform/
 │       ├── bootstrap/          # state bucket, Budgets alarm (kept, D-46)
 │       └── eks/                # EKS, node group, Argo CD bootstrap, secrets (D-46, D-48)
-├── test/                       # Go module …/agentpay/test: black-box tests against a running stack
+├── test/                       # Go module …/agent-pay-402/test: black-box tests against a running stack
 │   ├── e2e/                    # demo scenarios + purchase flows over HTTP
 │   ├── concurrency/            # D-12 / D-15 races over HTTP, checked with SQL
 │   ├── outage/                 # Redis / NATS stopped mid-test
