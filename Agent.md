@@ -79,8 +79,8 @@ Targets that exist today (`make help`):
 - `make fmt` / `make fmt-check` / `make vet` / `make lint`: format, check formatting, `go vet`, golangci-lint
 - `make test` / `make race` / `make test-integration` (needs `make up`: Postgres, Redis, NATS)
 - `make build`: `agentpayd`, `demo-merchant`, `mockfacilitator` into `bin/`
-- `make up` / `make down` (`V=1` also deletes volumes): docker compose stack (Postgres, Redis, NATS today;
-  `agentpayd`, `demo-merchant`, `mockfacilitator` added in M1, `web` in M5)
+- `make up` / `make down` (`V=1` also deletes volumes): docker compose stack (Postgres, Redis, NATS, `agentpayd`,
+  `demo-merchant`, `mockfacilitator`; `web` in M5)
 - `make migrate`: apply migrations (`agentpayd migrate`)
 - `make audit`: run the ledger/budget invariant queries (INV-1..INV-6); a stub until M2
 - `make clean`: remove `bin/`

@@ -1,5 +1,6 @@
 # Local stack for the inner loop (D-36): Postgres, Redis, NATS, then the app services built from
-# apps/backend/Dockerfile (a one-shot migrate, agentpayd all, demo-merchant). The dashboard joins in M5.
+# apps/backend/Dockerfile (a one-shot migrate, agentpayd all, demo-merchant, mockfacilitator).
+# The dashboard joins in M5.
 #
 #   make up         # build the app images, start everything and wait until every service is healthy
 #   make down V=1   # stop and delete the named volumes
@@ -8,7 +9,7 @@
 # where CI runners hand out outgoing ports and binds can collide. Redis and NATS are never on the money path (D-42, D-43).
 #
 #   15432 postgres   16379 redis   14222/18222 nats
-#   18080 api        18081 gateway 19001 demo-merchant
+#   18080 api        18081 gateway 19001 demo-merchant 19002 mockfacilitator
 name: agentpay
 
 # Dummy dev-only values (master key = base64 of 32 zero bytes), the same as the Makefile; never used
@@ -135,8 +136,28 @@ services:
     # D-49: the same 32 s grace as a pod; the merchant drains in-flight requests for up to 28 s.
     stop_grace_period: 32s
 
-  # TODO(M1): add mockfacilitator (host port 19002) once it serves HTTP. Today it is a stub that
-  # prints its version and exits, so it has nothing to health-check and would fail `up --wait`.
+  # Mock x402 facilitator and fake chain view (D-04). MOCKFAC_SCENARIOS binds POST /_scenario: compose is a
+  # test stack, so fault tests may switch it; deployed mocks leave it off.
+  mockfacilitator:
+    image: agentpay-mockfacilitator:dev
+    build:
+      context: ../../apps/backend
+      args:
+        CMD: mockfacilitator
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
+    environment:
+      MOCKFAC_ADDR: ":9002"
+      MOCKFAC_SCENARIOS: "true"
+      LOG_LEVEL: info
+    ports:
+      - "19002:9002"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9002/readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 32s
 
 volumes:
   pgdata:
