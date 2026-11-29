@@ -2,6 +2,7 @@ package evm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -11,9 +12,13 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
-// DomainReader reads a token's EIP-712 domain from the chain.
+// ErrDomainMismatch is returned when the domain read from the chain differs from the one we expect.
+var ErrDomainMismatch = errors.New("on-chain EIP-712 domain mismatch")
+
+// DomainReader reads a token's EIP-712 domain from the chain and confirms it equals want. The token is
+// want.VerifyingContract. On mismatch it returns ErrDomainMismatch and nothing is cached.
 type DomainReader interface {
-	ReadDomain(ctx context.Context, token common.Address) (Domain, error)
+	ReadDomain(ctx context.Context, want Domain) (Domain, error)
 }
 
 // RPCCaller is the JSON-RPC call we need; *rpc.Client from go-ethereum satisfies it. Keeping it this narrow means
@@ -53,8 +58,13 @@ func (r *RPCDomainReader) call(ctx context.Context, result any, method string, a
 	return r.rpc.CallContext(ctx, result, method, args...)
 }
 
-// ReadDomain calls name() and version() on token and eth_chainId on the node.
-func (r *RPCDomainReader) ReadDomain(ctx context.Context, token common.Address) (Domain, error) {
+// ReadDomain calls eth_chainId on the node and name()/version() on want.VerifyingContract, and checks that
+// all three equal want (D-21: e.g. "USDC", not mainnet's "USD Coin"; chain 84532, not 8453).
+func (r *RPCDomainReader) ReadDomain(ctx context.Context, want Domain) (Domain, error) {
+	if err := want.Validate(); err != nil {
+		return Domain{}, err
+	}
+	token := want.VerifyingContract
 	var chainID hexutil.Uint64
 	if err := r.call(ctx, &chainID, "eth_chainId"); err != nil {
 		return Domain{}, fmt.Errorf("read chain id: %w", err)
@@ -67,11 +77,12 @@ func (r *RPCDomainReader) ReadDomain(ctx context.Context, token common.Address) 
 	if err != nil {
 		return Domain{}, err
 	}
-	d := Domain{Name: name, Version: version, ChainID: uint64(chainID), VerifyingContract: token}
-	if err := d.Validate(); err != nil {
-		return Domain{}, err
+	got := Domain{Name: name, Version: version, ChainID: uint64(chainID), VerifyingContract: token}
+	if got != want {
+		return Domain{}, fmt.Errorf("%w: chain has name %q version %q chain id %d, want %q %q %d", ErrDomainMismatch,
+			clip(got.Name), clip(got.Version), got.ChainID, want.Name, want.Version, want.ChainID)
 	}
-	return d, nil
+	return got, nil
 }
 
 // callString calls a no-argument view function that returns a single string.
@@ -88,40 +99,51 @@ func (r *RPCDomainReader) callString(ctx context.Context, token common.Address, 
 	return s, nil
 }
 
-// CachedDomainReader reads each token's domain once and caches it. Failed reads are not cached.
+// CachedDomainReader confirms each expected domain once and caches it. Failed or mismatched reads are not cached.
 type CachedDomainReader struct {
 	next  DomainReader
 	mu    sync.Mutex
-	cache map[common.Address]Domain
+	cache map[Domain]Domain
 }
 
-// NewCachedDomainReader wraps next with a per-token cache.
+// NewCachedDomainReader wraps next with a cache keyed by the expected domain.
 func NewCachedDomainReader(next DomainReader) *CachedDomainReader {
-	return &CachedDomainReader{next: next, cache: make(map[common.Address]Domain)}
+	return &CachedDomainReader{next: next, cache: make(map[Domain]Domain)}
 }
 
-// ReadDomain returns the cached domain for token, reading it through next on first use. The lock is never held
-// across the RPC: concurrent first reads may both hit the node, and the first result stored wins.
-func (c *CachedDomainReader) ReadDomain(ctx context.Context, token common.Address) (Domain, error) {
-	if d, ok := c.cached(token); ok {
+// ReadDomain returns the cached confirmation of want, reading it through next on first use. The lock is never
+// held across the RPC: concurrent first reads may both hit the node, and the first result stored wins.
+func (c *CachedDomainReader) ReadDomain(ctx context.Context, want Domain) (Domain, error) {
+	if d, ok := c.cached(want); ok {
 		return d, nil
 	}
-	d, err := c.next.ReadDomain(ctx, token)
+	d, err := c.next.ReadDomain(ctx, want)
 	if err != nil {
 		return Domain{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if prev, ok := c.cache[token]; ok {
+	if prev, ok := c.cache[want]; ok {
 		return prev, nil
 	}
-	c.cache[token] = d
+	c.cache[want] = d
 	return d, nil
 }
 
-func (c *CachedDomainReader) cached(token common.Address) (Domain, bool) {
+func (c *CachedDomainReader) cached(want Domain) (Domain, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	d, ok := c.cache[token]
+	d, ok := c.cache[want]
 	return d, ok
+}
+
+// maxLoggedString caps untrusted strings (from a node or a seller) in errors and logs.
+const maxLoggedString = 64
+
+// clip shortens an untrusted string for an error message.
+func clip(s string) string {
+	if len(s) <= maxLoggedString {
+		return s
+	}
+	return s[:maxLoggedString] + "…"
 }

@@ -21,7 +21,7 @@ func (h *hangingRPC) CallContext(ctx context.Context, _ any, _ string, _ ...any)
 func TestRPCDomainReaderTimesOut(t *testing.T) {
 	h := &hangingRPC{}
 	// t.Context has no deadline, so only the reader's per-call timeout can end the call.
-	_, err := NewRPCDomainReader(h, 10*time.Millisecond).ReadDomain(t.Context(), common.HexToAddress(BaseSepoliaUSDC))
+	_, err := NewRPCDomainReader(h, 10*time.Millisecond).ReadDomain(t.Context(), BaseSepoliaUSDCDomain())
 	if !errors.Is(err, context.DeadlineExceeded) || !h.hadDeadline {
 		t.Fatalf("err = %v, deadline %v; want DeadlineExceeded from the per-call timeout", err, h.hadDeadline)
 	}
@@ -37,10 +37,8 @@ type gatedReader struct {
 	release chan struct{}
 }
 
-func (g *gatedReader) ReadDomain(ctx context.Context, token common.Address) (Domain, error) {
-	d := BaseSepoliaUSDCDomain()
-	d.VerifyingContract = token
-	if token == g.slow {
+func (g *gatedReader) ReadDomain(ctx context.Context, want Domain) (Domain, error) {
+	if want.VerifyingContract == g.slow {
 		close(g.entered)
 		select {
 		case <-g.release:
@@ -48,12 +46,13 @@ func (g *gatedReader) ReadDomain(ctx context.Context, token common.Address) (Dom
 			return Domain{}, ctx.Err()
 		}
 	}
-	return d, nil
+	return want, nil
 }
 
 func TestCachedDomainReaderDoesNotHoldLockDuringRPC(t *testing.T) {
-	slow, fast := common.HexToAddress("0x01"), common.HexToAddress("0x02")
-	g := &gatedReader{slow: slow, entered: make(chan struct{}), release: make(chan struct{})}
+	slow, fast := BaseSepoliaUSDCDomain(), BaseSepoliaUSDCDomain()
+	slow.VerifyingContract, fast.VerifyingContract = common.HexToAddress("0x01"), common.HexToAddress("0x02")
+	g := &gatedReader{slow: slow.VerifyingContract, entered: make(chan struct{}), release: make(chan struct{})}
 	c := NewCachedDomainReader(g)
 
 	slowDone := make(chan error, 1)

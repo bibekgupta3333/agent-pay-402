@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
 )
@@ -61,41 +61,74 @@ func usdcRPC(name string) *fakeRPC {
 }
 
 func TestRPCDomainReaderReadsBaseSepoliaUSDC(t *testing.T) {
-	token := common.HexToAddress(BaseSepoliaUSDC)
-	d, err := NewRPCDomainReader(usdcRPC("USDC"), 0).ReadDomain(t.Context(), token)
+	want := BaseSepoliaUSDCDomain()
+	d, err := NewRPCDomainReader(usdcRPC("USDC"), 0).ReadDomain(t.Context(), want)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d != BaseSepoliaUSDCDomain() {
-		t.Fatalf("domain = %+v, want %+v", d, BaseSepoliaUSDCDomain())
+	if d != want {
+		t.Fatalf("domain = %+v, want %+v", d, want)
 	}
 }
 
 func TestRPCDomainReaderErrors(t *testing.T) {
-	token := common.HexToAddress(BaseSepoliaUSDC)
-	empty := usdcRPC("")
 	garbage := usdcRPC("USDC")
 	garbage.returns["0x54fd4d50"] = []byte{1, 2, 3}
 	failing := usdcRPC("USDC")
 	failing.err = errors.New("rpc down")
-	for name, c := range map[string]*fakeRPC{"empty name": empty, "garbage version": garbage, "rpc error": failing} {
-		if _, err := NewRPCDomainReader(c, 0).ReadDomain(t.Context(), token); err == nil {
+	for name, c := range map[string]*fakeRPC{"garbage version": garbage, "rpc error": failing} {
+		if _, err := NewRPCDomainReader(c, 0).ReadDomain(t.Context(), BaseSepoliaUSDCDomain()); err == nil {
 			t.Errorf("%s: want error", name)
 		}
+	}
+	bad := BaseSepoliaUSDCDomain()
+	bad.Name = ""
+	if _, err := NewRPCDomainReader(usdcRPC("USDC"), 0).ReadDomain(t.Context(), bad); !errors.Is(err, ErrInvalidDomain) {
+		t.Errorf("invalid expected domain: err = %v", err)
+	}
+}
+
+func TestRPCDomainReaderRejectsMismatch(t *testing.T) {
+	mainnetName := usdcRPC("USD Coin")
+	otherVersion := usdcRPC("USDC")
+	otherVersion.returns["0x54fd4d50"] = encodeString("1")
+	mainnetChain := usdcRPC("USDC")
+	mainnetChain.chainID = 8453
+	longName := usdcRPC(strings.Repeat("A", 10_000))
+	cases := map[string]*fakeRPC{
+		"name USD Coin": mainnetName, "version 1": otherVersion, "chain 8453": mainnetChain,
+		"empty name": usdcRPC(""), "huge name": longName,
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := NewCachedDomainReader(NewRPCDomainReader(c, 0))
+			for range 2 { // a mismatch is never cached: the second read hits the node again
+				_, err := r.ReadDomain(t.Context(), BaseSepoliaUSDCDomain())
+				if !errors.Is(err, ErrDomainMismatch) {
+					t.Fatalf("err = %v, want ErrDomainMismatch", err)
+				}
+				if len(err.Error()) > 400 {
+					t.Fatalf("error message not capped: %d bytes", len(err.Error()))
+				}
+			}
+			if c.calls != 6 {
+				t.Fatalf("RPC calls = %d, want 6 (mismatch must not be cached)", c.calls)
+			}
+		})
 	}
 }
 
 func TestCachedDomainReaderReadsOnce(t *testing.T) {
-	token := common.HexToAddress(BaseSepoliaUSDC)
+	want := BaseSepoliaUSDCDomain()
 	c := usdcRPC("USDC")
 	c.err = errors.New("rpc down")
 	r := NewCachedDomainReader(NewRPCDomainReader(c, 0))
-	if _, err := r.ReadDomain(t.Context(), token); err == nil {
+	if _, err := r.ReadDomain(t.Context(), want); err == nil {
 		t.Fatal("want error while rpc is down")
 	}
 	c.err = nil
 	for range 3 {
-		if _, err := r.ReadDomain(t.Context(), token); err != nil {
+		if _, err := r.ReadDomain(t.Context(), want); err != nil {
 			t.Fatal(err)
 		}
 	}
