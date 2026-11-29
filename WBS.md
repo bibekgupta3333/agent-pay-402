@@ -55,9 +55,9 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
-| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/33 | 1.5 | Not started | `v0.6.0` |
+| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/34 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **0/169** | **6.5** | | |
+| **Total** | | **0/170** | **6.5** | | |
 
 ---
 
@@ -273,6 +273,7 @@ nothing is debugged on a cluster that bills by the hour.
   - [ ] 6.2.3 `release.yml` on a `v*` tag: push images to `ghcr.io/bibekgupta3333/agentpay-*` and `helm package` + `helm push` **both** charts to `oci://ghcr.io/bibekgupta3333/charts`, chart version and `appVersion` from the tag; packages set to public → `helm show chart oci://ghcr.io/bibekgupta3333/charts/{agentpay-platform,agentpay} --version X.Y.Z` works from a clean machine without `helm registry login`
   - [ ] 6.2.4 `release.yml` bump step: after the push, open a PR that bumps `targetRevision` and image tags in `infra/gitops/{kind,eks}/` to the new version, using only `GITHUB_TOKEN` (no AWS or cluster credentials, D-37, D-46) → a test tag (`v0.6.0-rc.1`) opens a PR whose diff touches only version fields
   - [ ] 6.2.5 kind smoke test (plain Helm path): `make kind-up` creates a kind cluster, loads the images, `make k8s-secrets`, installs `agentpay-platform` then `agentpay` with `values-kind.yaml`, runs `helm test`, one mock purchase over `kubectl port-forward`, then `make audit`; added to `nightly.yml` → first nightly run green
+  - [ ] 6.2.6 Artifact Hub listing (D-45): `artifacthub.io/*` annotations in both `Chart.yaml`s, `artifacthub-repo.yml` pushed with `oras` under the `artifacthub.io` tag, both charts added on artifacthub.io as OCI Helm repos → both charts visible on Artifact Hub with the Verified Publisher badge and the current version
 - [ ] **6.3 GitOps layout and kind rehearsal (infra/gitops, D-48, D-50)**
   - [ ] 6.3.1 `make k8s-secrets` (kind only): builds `agentpay-secrets` (`POSTGRES_PASSWORD`, `DATABASE_URL`, admin token, wallet master key) from local `.env` with `kubectl create secret … --dry-run=client -o yaml | kubectl apply -f -`; never echoes values → re-run is a no-op; `kubectl describe secret` lists the keys
   - [ ] 6.3.2 `infra/gitops/{kind,eks}/`: a root Application (app-of-apps) and two multi-source Applications, `agentpay-platform` (sync-wave 0) and `agentpay` (sync-wave 1), each with the chart from GHCR OCI at a pinned version plus its `values-<env>.yaml` from git; sync policy automated, `prune: true`, `selfHeal: true`, `ServerSideApply=true`; `Prune=false` on the platform PVCs → `kubeconform` (Argo CD CRD schemas) passes; `git grep` finds no Secret and no floating version under `infra/gitops/`

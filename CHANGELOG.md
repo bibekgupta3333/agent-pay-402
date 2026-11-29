@@ -7,6 +7,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Changed
 
+- Charts are listed on Artifact Hub (discovery) while GHCR stays the OCI store (D-45); WBS 6.2.6.
+
 - Repository layout (D-52): monorepo with `apps/{backend,agent,web}` and top-level `infra/` (was `deploy/`),
   `test/` (black-box Go module joined by `go.work`) and `docs/`; one root `Makefile`; CI path filters per app.
 
