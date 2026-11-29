@@ -11,8 +11,10 @@ import (
 )
 
 // NewV7 returns a RFC 9562 version 7 UUID for now: 48 bits of Unix milliseconds, then 74 random
-// bits read from rnd. IDs made later sort after earlier ones, so (created_at, id) cursors are
-// cheap. now comes from clock.Clock (D-32); rnd is crypto/rand.Reader outside tests.
+// bits read from rnd. IDs from a later millisecond sort after earlier ones; within one
+// millisecond their order is random (no monotonic counter). Cursors therefore order by
+// created_at first and use the id only as a tie-breaker, which needs uniqueness, not order.
+// now comes from clock.Clock (D-32); rnd is crypto/rand.Reader outside tests.
 func NewV7(now time.Time, rnd io.Reader) (string, error) {
 	var u [16]byte
 	if _, err := io.ReadFull(rnd, u[6:]); err != nil {
