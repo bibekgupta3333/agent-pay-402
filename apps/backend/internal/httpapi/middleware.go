@@ -3,7 +3,10 @@ package httpapi
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log/slog"
+	"net/http"
+	"runtime/debug"
 
 	"github.com/gin-gonic/gin"
 )
@@ -55,6 +58,7 @@ func newRequestID() string {
 }
 
 // RequestLogger replaces Gin's default logger with one slog line per request (D-29, D-34).
+// It sits outside Recovery, so a recovered panic is logged here with status 500.
 func RequestLogger(log *slog.Logger, clk Clock) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := clk.Now()
@@ -63,8 +67,38 @@ func RequestLogger(log *slog.Logger, clk Clock) gin.HandlerFunc {
 			slog.String("method", c.Request.Method),
 			slog.String("path", c.Request.URL.Path),
 			slog.Int("status", c.Writer.Status()),
-			slog.Duration("latency", clk.Now().Sub(start)),
+			slog.Float64("latency_ms", float64(clk.Now().Sub(start).Microseconds())/1000),
 			slog.String("request_id", RequestIDFrom(c)),
 		)
+	}
+}
+
+// Recovery replaces gin.Recovery: it logs the panic and stack with request_id through
+// slog and answers with a problem+json 500 (D-33). http.ErrAbortHandler is re-panicked
+// so net/http aborts the response as intended.
+func Recovery(log *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			rec := recover()
+			if rec == nil {
+				return
+			}
+			if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+				panic(rec)
+			}
+			log.LogAttrs(c.Request.Context(), slog.LevelError, "http panic",
+				slog.Any("panic", rec),
+				slog.String("method", c.Request.Method),
+				slog.String("path", c.Request.URL.Path),
+				slog.String("request_id", RequestIDFrom(c)),
+				slog.String("stack", string(debug.Stack())),
+			)
+			if c.Writer.Written() {
+				c.Abort()
+				return
+			}
+			WriteProblem(c, http.StatusInternalServerError, "internal", "internal server error")
+		}()
+		c.Next()
 	}
 }

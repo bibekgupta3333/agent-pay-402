@@ -97,6 +97,47 @@ func TestRequestIDEcho(t *testing.T) {
 	}
 }
 
+func TestRecoveryReturnsProblemAndLogs(t *testing.T) {
+	var logs bytes.Buffer
+	r := newRouter(t, httpapi.NewReadiness(), &logs)
+	r.GET("/panic", func(*gin.Context) { panic("kaboom") })
+
+	rec := get(r, "/panic", map[string]string{httpapi.RequestIDHeader: "req-panic"})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != httpapi.ProblemContentType {
+		t.Fatalf("content type %q, want %q", ct, httpapi.ProblemContentType)
+	}
+	var p httpapi.Problem
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatalf("decode problem %q: %v", rec.Body.String(), err)
+	}
+	if p.Status != 500 || p.Code != "internal" || p.RequestID != "req-panic" {
+		t.Fatalf("problem = %+v", p)
+	}
+	if got := rec.Header().Get(httpapi.RequestIDHeader); got != "req-panic" {
+		t.Fatalf("X-Request-ID on 500: %q", got)
+	}
+
+	var panicLine, requestLine bool
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		switch entry["msg"] {
+		case "http panic":
+			panicLine = entry["panic"] == "kaboom" && entry["request_id"] == "req-panic"
+		case "http request":
+			requestLine = entry["status"] == float64(500) && entry["request_id"] == "req-panic"
+		}
+	}
+	if !panicLine || !requestLine {
+		t.Fatalf("want panic and 500 request log lines with request_id, got:\n%s", logs.String())
+	}
+}
+
 func TestValidRequestID(t *testing.T) {
 	long := strings.Repeat("a", 129)
 	tests := []struct {

@@ -20,6 +20,7 @@ type Server struct {
 	ready           *httpapi.Readiness
 	log             *slog.Logger
 	drainDelay      time.Duration
+	after           func(time.Duration) <-chan time.Time
 	shutdownTimeout time.Duration
 	onListen        func(name, addr string)
 }
@@ -32,13 +33,17 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%s: listen %s: %w", s.name, s.addr, err)
 	}
-	srv := &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Handler:           s.handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 
 	s.ready.Set(true)
-	s.log.Info("server listening", "server", s.name, "addr", ln.Addr().String())
+	s.log.Info("server listening", "addr", ln.Addr().String())
 	if s.onListen != nil {
 		s.onListen(s.name, ln.Addr().String())
 	}
@@ -52,10 +57,9 @@ func (s *Server) Run(ctx context.Context) error {
 
 	// D-49 step 1: fail readiness, keep serving while the change propagates.
 	s.ready.Set(false)
-	s.log.Info("server draining", "server", s.name, "drain_delay", s.drainDelay)
+	s.log.Info("server draining", "drain_delay", s.drainDelay)
 	if s.drainDelay > 0 {
-		t := time.NewTimer(s.drainDelay)
-		<-t.C
+		<-s.after(s.drainDelay)
 	}
 
 	// D-49 step 2: stop accepting and drain in-flight requests within the budget.
@@ -68,6 +72,6 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("%s: serve: %w", s.name, err)
 	}
-	s.log.Info("server stopped", "server", s.name)
+	s.log.Info("server stopped")
 	return nil
 }

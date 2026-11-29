@@ -29,6 +29,9 @@ func TestModeDispatch(t *testing.T) {
 		{"migrate", []string{"migrate"}, app.Command{Mode: app.ModeMigrate}, false},
 		{"--version", []string{"--version"}, app.Command{Version: true}, false},
 		{"-version", []string{"-version"}, app.Command{Version: true}, false},
+		{"-h", []string{"-h"}, app.Command{Help: true}, false},
+		{"--help", []string{"--help"}, app.Command{Help: true}, false},
+		{"help plus mode", []string{"--help", "api"}, app.Command{}, true},
 		{"unknown", []string{"serve"}, app.Command{}, true},
 		{"missing", nil, app.Command{}, true},
 		{"empty string", []string{""}, app.Command{}, true},
@@ -96,6 +99,7 @@ func newApp(t *testing.T, ticker *manualTicker, onListen func(name, addr string)
 		Log:             slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Clock:           fakeClock{},
 		NewTicker:       func(time.Duration) app.Ticker { return ticker },
+		After:           time.After,
 		Migrator:        m,
 		NoDrainDelay:    true,
 		ShutdownTimeout: 2 * time.Second,
@@ -168,15 +172,19 @@ func TestAllGracefulShutdown(t *testing.T) {
 }
 
 // TestReadinessFailsFirst proves D-49 step 1: after cancel, /readyz is 503 while the
-// server still serves (/livez 200) during the drain delay.
+// server still serves (/livez 200). The injected After blocks the drain until the test
+// releases it, so the check does not depend on timing.
 func TestReadinessFailsFirst(t *testing.T) {
 	addrc := make(chan string, 1)
+	release := make(chan time.Time)
+	waited := make(chan time.Duration, 1)
 	a, err := app.New(app.Deps{
 		Config:     app.Config{APIAddr: "127.0.0.1:0"},
 		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Clock:      fakeClock{},
 		NewTicker:  func(time.Duration) app.Ticker { return &manualTicker{ch: make(chan time.Time)} },
-		DrainDelay: 500 * time.Millisecond,
+		After:      func(d time.Duration) <-chan time.Time { waited <- d; return release },
+		DrainDelay: app.DefaultDrainDelay,
 		OnListen:   func(_, addr string) { addrc <- addr },
 	})
 	if err != nil {
@@ -199,19 +207,34 @@ func TestReadinessFailsFirst(t *testing.T) {
 		t.Fatalf("readyz before cancel: %d", got)
 	}
 	cancel()
-	timeout := time.After(400 * time.Millisecond)
-	for code("/readyz") != http.StatusServiceUnavailable {
-		select {
-		case <-timeout:
-			t.Fatal("readyz did not turn 503 after cancel")
-		case <-time.After(10 * time.Millisecond):
+	select {
+	case d := <-waited:
+		if d != app.DefaultDrainDelay {
+			t.Fatalf("drain delay %v, want %v", d, app.DefaultDrainDelay)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not start draining after cancel")
+	}
+	// The drain is blocked on release, so these see the draining state.
+	if got := code("/readyz"); got != http.StatusServiceUnavailable {
+		t.Fatalf("readyz during drain: %d, want 503", got)
 	}
 	if got := code("/livez"); got != http.StatusOK {
 		t.Fatalf("livez during drain: %d, want 200", got)
 	}
-	if err := <-done; err != nil {
-		t.Fatalf("Run: %v", err)
+	select {
+	case err := <-done:
+		t.Fatalf("Run returned before the drain delay ended: %v", err)
+	default:
+	}
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after the drain delay")
 	}
 }
 
@@ -220,15 +243,27 @@ func TestRunFailsWhenPortTaken(t *testing.T) {
 	addrc := make(chan string, 1)
 	a := newApp(t, &manualTicker{ch: make(chan time.Time)}, func(_, addr string) { addrc <- addr }, nil)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() { _ = a.Run(ctx, app.ModeAPI) }()
+	first := make(chan error, 1)
+	go func() { first <- a.Run(ctx, app.ModeAPI) }()
 	taken := <-addrc
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-first:
+			if err != nil {
+				t.Errorf("first server: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("first server did not exit")
+		}
+	})
 
 	b, err := app.New(app.Deps{
 		Config:       app.Config{APIAddr: taken, GatewayAddr: "127.0.0.1:0"},
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Clock:        fakeClock{},
 		NewTicker:    func(time.Duration) app.Ticker { return &manualTicker{ch: make(chan time.Time)} },
+		After:        time.After,
 		NoDrainDelay: true,
 	})
 	if err != nil {

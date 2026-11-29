@@ -18,7 +18,7 @@ const (
 )
 
 // Usage is printed to stderr when the command line is wrong.
-const Usage = `usage: agentpayd [--version] <mode>
+const Usage = `usage: agentpayd [-h | --help] [--version] <mode>
 
 modes:
   api       buyer broker and admin API (API_ADDR, default :8080)
@@ -33,14 +33,20 @@ var ErrUsage = errors.New("usage")
 
 // Command is the parsed command line.
 type Command struct {
+	Help    bool // print usage to stdout and exit 0
 	Version bool // print the version and exit
 	Mode    Mode
 }
 
 // ParseArgs parses the arguments after the program name. It is pure: no I/O, no globals.
 func ParseArgs(args []string) (Command, error) {
-	if len(args) == 1 && (args[0] == "--version" || args[0] == "-version") {
-		return Command{Version: true}, nil
+	if len(args) == 1 {
+		switch args[0] {
+		case "-h", "-help", "--help":
+			return Command{Help: true}, nil
+		case "--version", "-version":
+			return Command{Version: true}, nil
+		}
 	}
 	if len(args) != 1 {
 		return Command{}, fmt.Errorf("%w: want exactly one mode, got %d arguments", ErrUsage, len(args))

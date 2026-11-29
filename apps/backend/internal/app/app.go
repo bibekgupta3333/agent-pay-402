@@ -30,13 +30,15 @@ type Migrator interface {
 	Migrate(ctx context.Context) error
 }
 
-// Deps are everything App needs. Config, Log, Clock and NewTicker are required.
+// Deps are everything App needs. Config, Log, Clock, NewTicker and After are required.
 type Deps struct {
 	Config    Config
 	Log       *slog.Logger
 	Clock     Clock
 	NewTicker TickerFactory
-	Migrator  Migrator // only used by ModeMigrate
+	// After waits for the D-49 drain delay; main passes time.After, tests a channel they control.
+	After    func(time.Duration) <-chan time.Time
+	Migrator Migrator // only used by ModeMigrate
 
 	// Optional; zero means the default above.
 	DrainDelay      time.Duration
@@ -62,6 +64,8 @@ func New(deps Deps) (*App, error) {
 		return nil, errors.New("app: nil Clock")
 	case deps.NewTicker == nil:
 		return nil, errors.New("app: nil NewTicker")
+	case deps.After == nil:
+		return nil, errors.New("app: nil After")
 	}
 	if deps.NoDrainDelay {
 		deps.DrainDelay = 0
@@ -136,8 +140,9 @@ func (a *App) server(name, addr string) *Server {
 			Ready: ready,
 		}),
 		ready:           ready,
-		log:             a.deps.Log,
+		log:             log,
 		drainDelay:      a.deps.DrainDelay,
+		after:           a.deps.After,
 		shutdownTimeout: a.deps.ShutdownTimeout,
 		onListen:        a.deps.OnListen,
 	}

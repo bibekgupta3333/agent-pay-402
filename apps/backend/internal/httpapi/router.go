@@ -25,8 +25,8 @@ type Deps struct {
 	Ready ReadyChecker
 }
 
-// NewRouter builds the Gin engine shared by the api and gateway modes: recovery,
-// request IDs, slog request logging (D-29, D-34) and the health endpoints.
+// NewRouter builds the Gin engine shared by the api and gateway modes: request IDs,
+// slog request logging, slog recovery (D-29, D-33, D-34) and the health endpoints.
 // Missing dependencies are a wiring bug, so NewRouter panics on them.
 func NewRouter(deps Deps) *gin.Engine {
 	if deps.Log == nil || deps.Clock == nil || deps.Ready == nil {
@@ -35,7 +35,9 @@ func NewRouter(deps Deps) *gin.Engine {
 	h := &HealthHandler{ready: deps.Ready}
 
 	r := gin.New()
-	r.Use(gin.Recovery(), RequestID(), RequestLogger(deps.Log, deps.Clock))
+	// Order matters: the ID exists before anything logs, and the logger wraps
+	// Recovery so a recovered panic is still logged as a 500 request.
+	r.Use(RequestID(), RequestLogger(deps.Log, deps.Clock), Recovery(deps.Log))
 	r.GET("/livez", h.Livez)
 	r.GET("/readyz", h.Readyz)
 	return r

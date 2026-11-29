@@ -27,6 +27,10 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "agentpayd: %v\n\n%s", err, app.Usage)
 		return 2
 	}
+	if cmd.Help {
+		fmt.Print(app.Usage)
+		return 0
+	}
 	if cmd.Version {
 		fmt.Println("agentpayd", version.String())
 		return 0
@@ -43,6 +47,7 @@ func run() int {
 		Log:       log.With("mode", string(cmd.Mode)),
 		Clock:     realClock{}, // TODO: replace with clock.Real once internal/clock lands.
 		NewTicker: newTicker,
+		After:     time.After,
 		Migrator:  notWiredMigrator{}, // TODO: replace with internal/store's migrator.
 	})
 	if err != nil {
