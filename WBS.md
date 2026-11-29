@@ -50,14 +50,14 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | Milestone | Theme | Done / Leaves | Est. weeks | Status | Tag |
 |-----------|-------|---------------|------------|--------|-----|
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
-| M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 10/26 | 1 | In progress | `v0.1.0` |
+| M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 11/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 0/28 | 1 | Not started | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **27/173** | **6.5** | | |
+| **Total** | | **28/173** | **6.5** | | |
 
 ---
 
@@ -104,7 +104,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 1.3.3 Find and validate the public testnet facilitator URL: `/supported` lists `exact` on `eip155:84532` → response saved in memory.md, URL recorded in x402-protocol.md and config default
 - [ ] **1.4 Seller side: demo merchant and gateway (D-02, D-05)**
   - [x] 1.4.1 `cmd/demo-merchant`: market data, fundamentals, news, sentiment, premium report with canned JSON; `?delay_ms=` and `?fail=1` test knobs → handler tests (#14)
-  - [ ] 1.4.2 `services` migration and seed (D-24): market data $0.05, fundamentals $0.10, news $0.02, sentiment $0.15, premium report $0.80; read-only `GET /v1/services` (agent auth), no write endpoint → `TestSeedPrices` reads `50000`, `100000`, `20000`, `150000`, `800000` units
+  - [x] 1.4.2 `services` migration and seed (D-24): market data $0.05, fundamentals $0.10, news $0.02, sentiment $0.15, premium report $0.80; read-only `GET /v1/services` (agent auth), no write endpoint → `TestSeedPrices` reads `50000`, `100000`, `20000`, `150000`, `800000` units (#17)
   - [ ] 1.4.3 Gateway: request without `PAYMENT-SIGNATURE` → `402` with `PAYMENT-REQUIRED` built from the catalog → `TestGateway402Golden`
   - [ ] 1.4.4 Gateway paid path in D-05 order: decode → `verify` → forward → `settle` only on upstream 2xx → `PAYMENT-RESPONSE` → `TestGatewaySettlesAfterUpstream`, `TestGatewayNoSettleOnUpstreamFailure`
 - [ ] **1.5 Buyer side: agents and minimal purchase path**
