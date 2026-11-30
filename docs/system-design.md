@@ -128,13 +128,13 @@ instead (D-13). The nonce, `validAfter` and `validBefore` are stored in that sam
 | Seller response | Meaning | Outcome |
 |-----------------|---------|---------|
 | `2xx` + `PAYMENT-RESPONSE` success with `transaction` | Settled | `settle_ok` → `SETTLED` |
-| `402` + `PAYMENT-REQUIRED`, no `PAYMENT-RESPONSE` | Verify rejected; settle never called (G-1) | `settle_rejected` → `FAILED` |
-| `502 upstream_failed` / `503 facilitator_unavailable`, no `PAYMENT-RESPONSE` | Gateway stopped before settle (D-05, G-1) | `settle_rejected` → `FAILED` |
+| `402`, `413`, `502`, or `503` with `X-AgentPay-Settlement-Skipped` matching the signed nonce and no `PAYMENT-RESPONSE` | The internal gateway stopped before settlement and retained the nonce | `settle_rejected` → `FAILED` |
+| Bare `402` or a nonce replay rejection | An earlier attempt could already have reached settlement | `outcome_unknown` → `UNKNOWN` |
 | `402` + `PAYMENT-RESPONSE` success=false | Settle attempted; the tx may still land (D-17) | `outcome_unknown` → `UNKNOWN` |
 | Timeout, connection reset, any other status | Cannot know | `outcome_unknown` → `UNKNOWN` |
 
-`ClassifySellerResponse` is pure and table-tested. When in doubt it returns `UNKNOWN`: a short `validBefore` (D-19) means
-the reconciler settles the question within about two minutes, and the reservation is never released on a guess (D-17).
+The broker preserves the hold whenever settlement is unclear. The short authorization window bounds the time before
+chain evidence can establish expiry (D-17, D-19).
 
 ---
 
@@ -279,7 +279,11 @@ without a stored response). There are no refunds (D-07); the timeline shows the 
 The sweep, the `UNKNOWN` resolver and the daily report run in **worker** mode only, and only while that pod holds the
 worker advisory lock ([`architecture.md` §6](architecture.md#6-concurrency-model)).
 
-### 6.1 Restart sweep (every 30 s, and once when the worker takes the lock)
+### 6.1 Restart sweep (at worker startup and every 15 seconds)
+
+Workers list a bounded batch of expired processing leases. Acquiring each key fences other workers and API
+requests. The submission transaction extends the winning lease before changing the state to `SUBMITTED`, so a
+live request has time to persist its settlement response.
 
 ```text
 for p in payments where state in (CREATED, RESERVED, SIGNED, SUBMITTED)

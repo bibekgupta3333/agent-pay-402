@@ -7,6 +7,24 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 - The operator UI uses Next.js and local components. Amount formatting and SVG chart scaling use BigInt.
 - The API client accepts the admin token from the caller and maps problem responses to an error with request ID.
   The shell routes are navigation entry points while the live screens are built.
+## Purchase runtime and recovery
+
+- M1 purchase claims stay readable during the upgrade. The financial runtime resolves an existing M1 key before
+  claiming it in the new table. Payment identity stays unique even after the seven-day reply retention window.
+- Prepare and persist the EIP-3009 nonce, payer, and validity before signing. A recovery owner reuses the durable
+  preparation or the exact signed header. The validity window is capped at 120 seconds and must have at least
+  30 seconds left before submission.
+- The worker only recovers expired leases. A durable `SUBMITTED` row becomes `UNKNOWN` without resubmission,
+  because a missing response cannot prove that nothing settled.
+- Submission verifies and extends the current lease in the same transaction as `SUBMITTED`. The cutover migration
+  prevents legacy binaries from starting new purchases, and existing legacy rows remain readable. Drain legacy API
+  replicas before applying the migration.
+- The gateway keeps each claimed nonce even after a definitive failure. Its nonce-bound settlement-skip marker
+  allows the buyer to release the reservation. A replay or used nonce never carries that marker.
+- The tagged mock run stopped the API immediately after the `SUBMITTED` commit. The account held 50,000 units
+  and had spent zero. After expiring the fixture's processing lease, the worker moved the payment to `UNKNOWN`
+  with the same hold. `make audit` passed.
+
 ## Durable key retention
 
 - The key repository stores completed JSON replies verbatim and uses lease tokens to prevent a stale owner from

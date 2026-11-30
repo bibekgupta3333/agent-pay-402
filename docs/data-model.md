@@ -48,7 +48,8 @@ embedded versions are applied.
 | `0008_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings`, deferred balance check and agent account creation trigger |
 | `0009_budgets.sql` | M2 | Per-agent budget counters with a backfill and a trigger for new agents |
 | `0010_payments.sql` | M2 | Buyer payments and append-only payment events |
-| `NNNN_idempotency.sql` | M2 | Planned generic idempotency keys |
+| `0011_idempotency.sql` | M2 | Agent-scoped claims, request hash, processing lease, stored JSON response and expiry |
+| `0012_payment_runtime.sql` | M2 | Stored authorization preparation and upstream response independent of key retention |
 | `NNNN_policy_recon.sql` | M3 | `policies`, reconciler columns on `payments`, `reconciliation_runs`, `reconciliation_results` |
 | `NNNN_outbox.sql` | M4 | `outbox_events` |
 

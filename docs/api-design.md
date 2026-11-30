@@ -68,24 +68,22 @@ Catalog addresses and admin agent wallet addresses are lowercase hex. The purcha
 | Endpoint | `Idempotency-Key` |
 |----------|-------------------|
 | `POST /v1/purchases` | **Required** (missing ⇒ `400 idempotency_key_required`) |
-| `POST /v1/admin/agents/{id}/fund` (planned) | **Required** |
+| `POST /v1/admin/agents/{id}/fund` | **Required** |
 | Everything else | Ignored |
 
 - Key: 1–128 printable ASCII chars, scoped per agent. The purchase hash is SHA-256 of the literal `POST/v1/purchases` followed by the canonical request JSON.
 - Same key + same body, settled request ⇒ the stored status and body are replayed, plus
   `Idempotent-Replayed: true`.
-- While the original request is processing, its durable row is `PENDING`; a retry gets `409 request_in_progress`
-  and `Retry-After: 1`. It never calls the processor.
+- While the original request holds the processing lease, a retry gets `409 request_in_progress` and
+  `Retry-After: 1`. Only a claim with an expired lease is eligible for recovery.
 - When processing returns without proof of settlement, the row moves to `UNKNOWN`; the original response and retries
   get `202` with that payment, plus `Idempotent-Replayed: true` on retries. No retry calls the processor again (D-17).
-- On a processor error before signed submission, the API removes the `PENDING` claim so the same key can retry.
-  A `402` received after signed submission can follow a transport replay, so the purchase remains `UNKNOWN`.
-  The API records the payer and transaction hash when available.
+- A failure before payment creation releases the unattached claim. A definite failure before submission after
+  reserving funds releases the hold and records `FAILED`. An ambiguous response after signed submission leaves the
+  purchase `UNKNOWN` and keeps the hold. The API records the payer and transaction hash when available.
 - Same key + different body ⇒ `409 idempotency_conflict`.
-- M1 implements the minimal buyer vertical slice: the agent requests a purchase, the gateway returns 402, the
-  buyer matches the catalog requirements, signs, retries with `PAYMENT-SIGNATURE`, then receives the upstream
-  response and settlement result. The API's durable idempotency record protects that flow. M2 adds lease/resume and
-  seven-day key-retention behavior from system-design.md §4.
+- Completed keys retain their responses for seven days. The historic payment identity still prevents a second
+  payment with an expired key. M1 purchases retain their existing lookup and replay behavior.
 
 ### 1.5 Rate limits and caching (D-42)
 
@@ -166,12 +164,12 @@ field list. Later payment and policy problems can include `payment_id` and `reas
 | `demo_in_progress` (planned API use) | 409 | Another demo scenario is running (one at a time, D-51) |
 | `payload_too_large` | 413 | Body over 1 MiB |
 | `rate_limited` (planned API use) | 429 | Agent's token bucket is empty (D-42); `Retry-After` + `RateLimit-*` set (§1.5) |
-| `insufficient_budget` (planned API use) | 422 | D-12 reservation updated zero rows |
+| `insufficient_budget` | 422 | D-12 reservation updated zero rows |
 | `policy_denied` (planned API use) | 422 | Policy said deny; `reason` ∈ `agent_paused`, `per_tx_max`, `daily_limit` (D-22) |
 | `price_exceeds_max` | 422 | Catalog price above the requested `max_amount` |
 | `internal` | 500 | Internal failure or processor error before payment can proceed. Details stay in logs |
 | `upstream_failed` (planned API use) | 502 | Seller's upstream returned non-2xx or was unreachable; nothing settled (D-05); `response` member holds the upstream reply |
-| `payment_failed` (planned API use) | 502 | Facilitator rejected verify/settle; payment `FAILED`, reservation released |
+| `payment_failed` | 502 | The buyer or internal gateway established that settlement did not start and released the reservation |
 | `not_ready` (planned API use) | 503 | Shutting down or DB unavailable |
 
 ---
@@ -185,7 +183,7 @@ field list. Later payment and policy problems can include `payment_id` and `reas
 | `POST /v1/purchases` | Buy one call to a service (the broker flow, D-02) |
 | `GET /v1/purchases/{id}` | Payment status + stored result (poll after `202`) |
 | `GET /v1/purchases` (planned) | The calling agent’s payments, paginated, `?state=` |
-| `GET /v1/budget` (planned) | The calling agent's budget and today's usage |
+| `GET /v1/budget` | The calling agent's budget |
 
 ### 2.1 `GET /v1/services`
 
@@ -233,10 +231,10 @@ maps strings to strings. A non-null JSON `body` is sent as `application/json`. O
 positive atomic-unit string. The broker requires the exact catalog price, and `max_amount` can impose a lower
 ceiling.
 
-The API writes a durable `PENDING` purchase and idempotency claim before contacting the gateway. The broker
-fetches the challenge over `GATEWAY_INTERNAL_URL`, checks it against the catalog, then makes one signed
-request. A confirmed settlement produces `SETTLED`. An ambiguous outcome produces `UNKNOWN` (§1.4).
-Budget reservations, policy decisions and reconciliation belong to later milestones.
+The broker claims the key, fetches the challenge over `GATEWAY_INTERNAL_URL` and checks it against the catalog.
+It creates the payment and reserves the budget atomically with its approvals and postings. The nonce and validity
+are persisted before signing. The signed authorization is stored before `SUBMITTED` is committed and the request is
+sent. Settlement moves the hold to spent. An ambiguous outcome preserves the hold in `UNKNOWN` (§1.4).
 
 **200 — settled** (illustrative response)
 
@@ -270,16 +268,18 @@ it exceeds 1 MiB, `body` is omitted and the payment remains `SETTLED` once settl
 | HTTP | When |
 |------|------|
 | `200` | `SETTLED` purchase envelope, including on replay or GET |
-| `202` | `UNKNOWN` purchase envelope, including on replay or GET. GET also returns `202` for `PENDING` |
-| `409` | `request_in_progress` with `Retry-After: 1` for a same-key POST while `PENDING`, or `idempotency_conflict` for a changed request |
-| `422` | `price_exceeds_max` before creating a purchase |
+| `202` | `UNKNOWN` purchase envelope, including on replay or GET. GET also returns `202` while processing |
+| `409` | `request_in_progress` with `Retry-After: 1` while a claim is active, or `idempotency_conflict` for a changed request |
+| `422` | `price_exceeds_max` before creating a purchase, or `insufficient_budget` for a denied reservation |
+| `502` | `payment_failed` when the broker knows settlement did not start and releases the budget |
 | `500` | `internal` for processor errors eligible for retry under §1.4 or an internal failure |
 
 `GET /v1/purchases/{id}` returns `404 not_found` for an invalid or unknown ID or a purchase owned by
 another agent. When settlement details are unavailable, `payer`, `tx_hash` and `settled_at` can be `null`.
-`UNKNOWN` replays without starting another payment. Lease recovery, claim expiry and reconciliation are planned.
+`UNKNOWN` replays without starting another payment. The worker recovers expired leases, and chain reconciliation
+is tracked in M3.
 
-### 2.3 `GET /v1/budget` (planned)
+### 2.3 `GET /v1/budget`
 
 ```json
 {
@@ -507,8 +507,8 @@ plus a successful `PAYMENT-RESPONSE` header and `Cache-Control: no-store`.
 
 The upstream receives the request query and body, plus `Accept`, `Content-Type` and `X-Request-Id` when present.
 The upstream call has a 20 s timeout and a 1 MiB response cap. The gateway stores the lowercase
-`(payer, nonce)` claim in Postgres before verification and attempts to release it if forwarding never starts.
-Once the gateway attempts the upstream call, the claim remains even if the upstream or settlement fails.
+`(payer, nonce)` claim in Postgres before verification and retains it for every admitted request. The internal
+broker can release a budget hold when the response carries the matching `X-AgentPay-Settlement-Skipped` value.
 M1 uses `gateway_nonce_claims` for replay protection. The `gateway_sales` ledger is planned.
 
 ---

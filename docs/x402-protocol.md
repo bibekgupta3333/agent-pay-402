@@ -253,8 +253,8 @@ selects `https://x402.org/facilitator` by default and requires an HTTPS URL. `FA
 
 The upstream x402 `authorization` flow runs verify → handler → settle → respond (SPEC §6.1, EXACT).
 AgentPay supports this flow with EIP-3009. Its gateway claims the lowercase payer and nonce in Postgres
-before verification. It attempts to release the claim if forwarding never starts and retains it once the
-upstream call is attempted, including timeouts, unreadable responses and non-2xx results. A duplicate claim
+before verification and retains it for every admitted request, including timeouts, unreadable responses and
+non-2xx results. Only a newly claimed nonce can receive a settlement-skip response. A duplicate claim
 gets a fresh `PAYMENT-REQUIRED` with `error: "payment_already_used"`.
 
 A non-2xx or unreadable upstream response skips settlement. The gateway buffers a successful upstream

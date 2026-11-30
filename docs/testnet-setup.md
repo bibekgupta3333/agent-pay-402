@@ -28,6 +28,19 @@ agent_json=$(curl --fail --silent --show-error \
 
 The API returns HTTP 201 and creates the agent's EOA with an encrypted signing key. The response includes the agent ID at `.agent.id` and the one-time `.api_key`. Disable shell tracing before running these commands. If a later smoke run needs the API key, save it in a local secret store before running `unset agent_json`. Keep the Compose Postgres volume so the same agent can sign for this address.
 
+Fund the agent's internal spending budget as well. This puts $0.05 in the sandbox ledger. Faucet USDC is issued
+to the wallet in the next step.
+
+```sh
+agent_id=$(printf '%s\n' "$agent_json" | jq -er '.agent.id')
+curl --fail --silent --show-error \
+  -H 'Authorization: Bearer dev-admin-token' \
+  -H 'Idempotency-Key: testnet-smoke-budget' \
+  -H 'Content-Type: application/json' \
+  --data '{"amount":"50000"}' \
+  "http://localhost:18080/v1/admin/agents/$agent_id/fund"
+```
+
 ## Request testnet USDC
 
 1. Open the [Circle Testnet Faucet](https://faucet.circle.com/), choose **USDC** and **Base Sepolia**, then paste the payer's public `wallet_address` into the destination field. The faucet needs only the public address. Keep private keys, seed phrases, API keys and admin tokens out of the faucet and any evidence you share.
