@@ -1,0 +1,9 @@
+postgres:
+  storage:
+    storageClassName: standard
+nats:
+  config:
+    jetstream:
+      fileStore:
+        pvc:
+          storageClassName: standard

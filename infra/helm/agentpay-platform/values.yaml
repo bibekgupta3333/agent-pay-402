@@ -1,0 +1,111 @@
+secrets:
+  name: agentpay-secrets
+
+postgres:
+  external:
+    enabled: false
+  replicas: 1
+  image:
+    repository: postgres
+    tag: 16-alpine
+    pullPolicy: IfNotPresent
+  database: agentpay
+  user: agentpay
+  storage:
+    size: 5Gi
+    storageClassName: ""
+  resources:
+    requests: {cpu: 200m, memory: 384Mi}
+    limits: {cpu: "1", memory: 768Mi}
+  backup:
+    schedule: "15 0 * * *"
+    keep: 7
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 250m, memory: 128Mi}
+
+redis:
+  replicas: 1
+  image:
+    repository: redis
+    tag: 7-alpine
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 128Mi}
+
+smoke:
+  enabled: true
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {cpu: 100m, memory: 64Mi}
+
+nats:
+  fullnameOverride: agentpay-nats
+  global:
+    labels:
+      app.kubernetes.io/part-of: agentpay
+  config:
+    cluster:
+      enabled: false
+    jetstream:
+      enabled: true
+      fileStore:
+        enabled: true
+        pvc:
+          enabled: true
+          size: 1Gi
+          storageClassName: ""
+          merge:
+            metadata:
+              annotations:
+                argocd.argoproj.io/sync-options: Prune=false
+    monitor:
+      enabled: true
+    # Leave time to shut down within the 32-second pod grace period.
+    merge:
+      lame_duck_grace_period: 1s
+  container:
+    image:
+      repository: nats
+      tag: 2.15.3-alpine
+      pullPolicy: IfNotPresent
+    merge:
+      readinessProbe:
+        httpGet:
+          path: /healthz?js-enabled-only=true&js-server-only=true
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: 250m, memory: 256Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+  podTemplate:
+    merge:
+      spec:
+        automountServiceAccountToken: false
+        terminationGracePeriodSeconds: 32
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+    patch:
+      - op: remove
+        path: /metadata/labels/helm.sh~1chart
+      - op: remove
+        path: /metadata/labels/app.kubernetes.io~1version
+  service:
+    ports:
+      monitor:
+        enabled: true
+  podDisruptionBudget:
+    enabled: false
+  reloader:
+    enabled: false
+  natsBox:
+    enabled: false

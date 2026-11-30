@@ -55,9 +55,9 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 4/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 5/25 | 1 | In progress | `v0.5.0` |
-| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
+| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 3/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **76/173** | **6.5** | | |
+| **Total** | | **79/173** | **6.5** | | |
 
 ---
 
@@ -260,9 +260,9 @@ nothing is debugged on a cluster that bills by the hour.
 
 - [ ] **6.1 Two Helm charts (infra/helm/agentpay-platform, infra/helm/agentpay; D-44, D-47, D-49)**
   - [ ] 6.1.1 Skeletons for both charts: `Chart.yaml` (SemVer `version`, `appVersion`), `_helpers.tpl` (names, common labels, image refs) and the same shared pod-spec helper in each, which always sets requests/limits, liveness (`/livez`) and readiness (`/readyz`) probes, `runAsNonRoot`, a read-only root filesystem and `terminationGracePeriodSeconds: 32` (D-49) → `helm lint` passes on both charts
-  - [ ] 6.1.2 `agentpay-platform`: own templates for Postgres 16 (single-pod StatefulSet, 5 GiB gp3 PVC; `postgres.external.enabled=true` renders no Postgres, D-47) and Redis (single-pod Deployment, no PVC, D-42), with stable Service names the app chart takes from values → `helm template` with both switch values; no third-party images other than `postgres`, `redis` and NATS
-  - [ ] 6.1.3 `agentpay-platform`: official `nats` chart as its only dependency, version pinned in `Chart.yaml` and `Chart.lock`, one replica, JetStream file store on a 1 GiB PVC (D-43) → `helm dependency build` reproducible, `Chart.lock` committed
-  - [ ] 6.1.4 `agentpay-platform`: nightly `pg_dump` CronJob writing to `backups/` on the Postgres volume, keeping 7 dumps; disabled when `postgres.external.enabled` (D-47) → `kubectl create job --from=cronjob/agentpay-pgdump` on kind leaves a dump that restores into a scratch DB
+  - [x] 6.1.2 `agentpay-platform`: own templates for Postgres 16 (single-pod StatefulSet, 5 GiB gp3 PVC; `postgres.external.enabled=true` renders no Postgres, D-47) and Redis (single-pod Deployment, no PVC, D-42), with stable Service names the app chart takes from values → `helm template` with both switch values; no third-party images other than `postgres`, `redis` and NATS (#31)
+  - [x] 6.1.3 `agentpay-platform`: official `nats` chart as its only dependency, version pinned in `Chart.yaml` and `Chart.lock`, one replica, JetStream file store on a 1 GiB PVC (D-43) → `helm dependency build` reproducible, `Chart.lock` committed (#31)
+  - [x] 6.1.4 `agentpay-platform`: nightly `pg_dump` CronJob writing to `backups/` on the Postgres volume, keeping 7 dumps; disabled when `postgres.external.enabled` (D-47) → `kubectl create job --from=cronjob/agentpay-pgdump` on kind leaves a dump that restores into a scratch DB (#31)
   - [ ] 6.1.5 `agentpay`: own templates for `api`, `gateway`, `worker` (one Deployment each, same image, `args: [<mode>]`, D-01; worker `replicas: 1`, `strategy: Recreate`, D-49), `web`, `demo-merchant` and `mockfacilitator` (behind `mockfacilitator.enabled`), with Services and one ConfigMap; platform endpoints come from values; secrets only referenced from `agentpay-secrets` (D-48) → `helm template` renders six Deployments, each mode with the right `args`, and no Secret object
   - [ ] 6.1.6 Migrate hook Job running `agentpayd migrate` in the `agentpay` chart: `helm.sh/hook: pre-install,pre-upgrade` (Argo CD runs it as **PreSync**, D-44), delete policy `before-hook-creation,hook-succeeded`, backoff limit; app pods stay not-ready until `schema_migrations` reaches the version they were built for → on a **fresh** kind cluster (platform installed, then app) the Job completes before any app pod turns ready and `/readyz` is 200 only afterwards; repeated on an upgrade
   - [ ] 6.1.7 Values files per chart: `values.yaml` (minimal defaults), `values-kind.yaml` (`standard` storage class, mockfacilitator on), `values-eks.yaml` (GHCR images, `gp3`, `ingress.enabled=false`) → `helm template` for each; a script sums requests of both charts **plus** the Argo CD values (6.4.7) and compares them with one `t4g.medium`'s allocatable; the sum is printed in deployment.md (D-46)

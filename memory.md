@@ -2,6 +2,11 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Platform Helm chart
+
+- Verified the default, kind, and EKS profiles with Helm lint and template. External PostgreSQL removes the bundled database and its backup CronJob.
+- A disposable kind run checked PostgreSQL, Redis and JetStream readiness. The PostgreSQL backup Job retained seven dumps, and a dump restored a test row into a scratch database.
+
 ## Redis guardrails
 
 - The authenticated purchase route runs one Lua token bucket check before claiming an idempotency key. Redis

@@ -1,0 +1,11 @@
+postgres:
+  external:
+    enabled: false
+  storage:
+    storageClassName: gp3
+nats:
+  config:
+    jetstream:
+      fileStore:
+        pvc:
+          storageClassName: gp3

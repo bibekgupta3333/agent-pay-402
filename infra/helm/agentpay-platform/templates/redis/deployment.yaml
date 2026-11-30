@@ -1,0 +1,32 @@
+{{- $labels := dict "root" . "component" "redis" -}}
+{{- $probe := list "sh" "-ec" "redis-cli ping | grep -qx PONG" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agentpay-platform.name" "redis" }}
+  labels:
+    {{- include "agentpay-platform.labels" $labels | nindent 4 }}
+spec:
+  replicas: {{ .Values.redis.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "agentpay-platform.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agentpay-platform.labels" $labels | nindent 8 }}
+    spec:
+      {{- include "agentpay-platform.podSpec" 999 | nindent 6 }}
+      containers:
+        - name: redis
+          {{- include "agentpay-platform.containerSpec" .Values.redis | nindent 10 }}
+          args: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          readinessProbe:
+            {{- include "agentpay-platform.execProbe" (dict "command" $probe "period" 5 "failures" 2) | nindent 12 }}
+          livenessProbe:
+            {{- include "agentpay-platform.execProbe" (dict "command" $probe "period" 10 "failures" 3) | nindent 12 }}
