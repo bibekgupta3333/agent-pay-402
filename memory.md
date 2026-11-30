@@ -8,6 +8,10 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 - A custom HTTP transport can send a request without invoking `httptrace`, so its connection errors cannot prove
   that no request was sent. Local serialization errors occur before transport and can be classified immediately.
 - Require concrete `success` and `transaction` fields and reject a failure reason on a success response.
+## OpenTelemetry dependency update
+
+- Reapplied #20 under the project owner identity. The Go dependency graph brings in the matching OpenTelemetry API,
+  metric, and log modules with the trace bump.
 
 ## 2026-11-29 — Mock facilitator
 
