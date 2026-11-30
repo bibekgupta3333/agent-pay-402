@@ -1,0 +1,3 @@
+{{- if .Values.mockfacilitator.enabled -}}
+{{- include "agentpay.deployment" (dict "root" . "component" "mockfacilitator" "settings" .Values.mockfacilitator "port" 9002 "probes" (dict "live" "/livez" "ready" "/readyz") "env" (dict "LOG_LEVEL" .Values.logLevel "MOCKFAC_ADDR" ":9002" "MOCKFAC_SCENARIOS" "false")) -}}
+{{- end -}}

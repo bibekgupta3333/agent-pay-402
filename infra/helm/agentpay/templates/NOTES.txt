@@ -1,0 +1,13 @@
+Forward the Services to use AgentPay locally:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "agentpay.name" "api" }} 8080:8080
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "agentpay.name" "gateway" }} 8081:8081
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "agentpay.name" "web" }} 3000:3000
+
+Read the admin token from the existing Kubernetes Secret when needed:
+
+  kubectl -n {{ .Release.Namespace }} get secret {{ .Values.secrets.name }} -o jsonpath='{.data.AGENTPAY_ADMIN_TOKEN}' | base64 -d
+
+Verify API and gateway readiness with:
+
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}

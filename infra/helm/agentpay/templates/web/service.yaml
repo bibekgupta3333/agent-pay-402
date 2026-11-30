@@ -1,0 +1,1 @@
+{{- include "agentpay.service" (dict "root" . "component" "web" "port" 3000) -}}

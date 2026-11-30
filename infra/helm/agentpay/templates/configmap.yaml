@@ -1,0 +1,25 @@
+{{- $mockURL := printf "http://%s:9002" (include "agentpay.name" "mockfacilitator") -}}
+{{- if and .Values.mockfacilitator.enabled .Values.mockfacilitator.url -}}
+{{- fail "mockfacilitator.url is for an existing sandbox mock and requires mockfacilitator.enabled=false" -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "agentpay.name" "config" }}
+  labels:
+    {{- include "agentpay.labels" (dict "root" . "component" "config") | nindent 4 }}
+data:
+  API_ADDR: ":8080"
+  GATEWAY_ADDR: ":8081"
+  WORKER_ADDR: ":8082"
+  GATEWAY_INTERNAL_URL: {{ printf "http://%s:8081" (include "agentpay.name" "gateway") | quote }}
+  GATEWAY_PUBLIC_URL: {{ .Values.gatewayPublicURL | quote }}
+  REDIS_URL: {{ .Values.platform.redisURL | quote }}
+  NATS_URL: {{ .Values.platform.natsURL | quote }}
+  RATE_LIMIT_RATE: {{ .Values.rateLimit.rate | quote }}
+  RATE_LIMIT_BURST: {{ .Values.rateLimit.burst | quote }}
+  NETWORK: "eip155:84532"
+  FACILITATOR: {{ .Values.facilitator | quote }}
+  FACILITATOR_URL: {{ default $mockURL .Values.mockfacilitator.url | quote }}
+  DEMO_MODE: {{ .Values.demo.enabled | quote }}
+  LOG_LEVEL: {{ .Values.logLevel | quote }}

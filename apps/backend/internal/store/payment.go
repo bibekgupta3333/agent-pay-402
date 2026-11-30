@@ -18,10 +18,18 @@ var ErrStalePaymentState = errors.New("store: stale payment state")
 // ErrReservationTransition means the caller must use ApproveAndReserve.
 var ErrReservationTransition = errors.New("store: approval and reservation require a budget hold")
 
+// setPolicyApproval scopes the migration's compatibility marker to the transaction.
+const setPolicyApproval = "SELECT set_config('agentpay.policy_approval_payment', $1, true)"
+
 // ApproveAndReserve records both transitions and the budget hold in one transaction.
+// The purchase caller must evaluate spending policy in tx before calling this function.
 // If reserving fails, the savepoint restores CREATED so the caller can record a denial.
 func ApproveAndReserve(ctx context.Context, tx pgx.Tx, budgets *budget.Repository, id string, version int) error {
 	return pgx.BeginFunc(ctx, tx, func(reservationTx pgx.Tx) error {
+		// Migration 0014 uses this payment-scoped marker to fence older writers.
+		if _, err := reservationTx.Exec(ctx, setPolicyApproval, id); err != nil {
+			return fmt.Errorf("mark policy-aware reservation: %w", err)
+		}
 		if _, err := transition(ctx, reservationTx, id, payment.StateCreated, version, payment.EventPolicyAllow); err != nil {
 			return err
 		}
@@ -33,8 +41,13 @@ func ApproveAndReserve(ctx context.Context, tx pgx.Tx, budgets *budget.Repositor
 		if err := budgets.Reserve(ctx, reservationTx, id, agentID, money.Amount(amount)); err != nil {
 			return err
 		}
-		_, err := transition(ctx, reservationTx, id, payment.StateApproved, version+1, payment.EventReserve)
-		return err
+		if _, err := transition(ctx, reservationTx, id, payment.StateApproved, version+1, payment.EventReserve); err != nil {
+			return err
+		}
+		if _, err := reservationTx.Exec(ctx, setPolicyApproval, ""); err != nil {
+			return fmt.Errorf("clear policy-aware reservation marker: %w", err)
+		}
+		return nil
 	})
 }
 

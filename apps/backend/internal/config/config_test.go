@@ -279,3 +279,31 @@ func TestConfigRateLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestChainRPCURL(t *testing.T) {
+	const override = "https://provider.example/private-rpc-token?key=private-query-key"
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"mock", nil, DefaultMockFacilitatorURL + "/rpc"},
+		{"mock override", map[string]string{"FACILITATOR_URL": "http://localhost:1234/facilitator/"}, "http://localhost:1234/facilitator/rpc"},
+		{"public", map[string]string{"FACILITATOR": "public"}, DefaultBaseSepoliaRPCURL},
+		{"explicit RPC", map[string]string{"CHAIN_RPC_URL": override}, override},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(env(tc.env))
+			if err != nil || cfg.ChainRPCURL != tc.want {
+				t.Fatalf("wrong chain RPC configuration: %v", err)
+			}
+			if view := fmt.Sprintf("%#v %v %v", cfg, cfg, cfg.LogValue()); strings.Contains(view, "private-") {
+				t.Fatal("chain RPC credentials leaked in config output")
+			}
+		})
+	}
+	_, err := Load(env(map[string]string{"CHAIN_RPC_URL": "wss://provider.example/private-rpc-token"}))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "CHAIN_RPC_URL") || strings.Contains(err.Error(), "private-") {
+		t.Fatalf("invalid chain RPC configuration: %v", err)
+	}
+}

@@ -2,6 +2,25 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Settlement reconciliation
+
+- Persist a confirmed-block lower bound before transmitting a signed authorization. The worker polls due unknown payments every ten seconds using `CHAIN_RPC_URL`.
+- An `AuthorizationUsed` event is required to settle. An unused authorization can only release its hold after the confirmed block time reaches expiry. The terminal outcome and same-key replay commit together.
+- A Compose run lost the response after settlement. The same payment advanced from `UNKNOWN` to `SETTLED`, with one chain event, one settlement journal entry and a clean audit.
+
+## Spending policy
+
+- Check agent status, per-purchase cap, and UTC daily cap in that order inside the reservation transaction.
+  A denial writes the payment event but leaves the budget and ledger unchanged.
+- Outstanding reservations, unresolved submissions, and settled purchases contribute to daily usage. The daily
+  policy is soft under concurrency. The lifetime budget's conditional update is the hard limit.
+- Policy denial is durable before the gateway probe. A transaction marker and database trigger fence older binaries from creating policy-free holds while allowing them to settle or release existing holds.
+- Planted checks confirmed the tests catch a disabled per-purchase rule and the wrong rule order.
+## App Helm chart
+
+- The worker serves probes and metrics on port 8082. Its readiness includes the same minimum schema version check as the API and gateway.
+- Fresh kind install and a subsequent upgrade brought all six app deployments to Ready. Each post-install or post-upgrade hook settled one mock purchase. Helm readiness tests and all six audit invariants passed.
+
 ## Platform Helm chart
 
 - Verified the default, kind, and EKS profiles with Helm lint and template. External PostgreSQL removes the bundled database and its backup CronJob.

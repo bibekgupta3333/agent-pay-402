@@ -52,12 +52,12 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
-| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 4/20 | 0.5 | In progress | `v0.3.0` |
+| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 14/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 5/25 | 1 | In progress | `v0.5.0` |
-| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 3/35 | 1.5 | In progress | `v0.6.0` |
+| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 5/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **79/173** | **6.5** | | |
+| **Total** | | **91/173** | **6.5** | | |
 
 ---
 
@@ -170,18 +170,18 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 ## 3. M3 — Guardrails: simple policy, Redis rate limit, reconciliation
 
-- [ ] **3.1 Policy engine (internal/policy, D-22)**
-  - [ ] 3.1.1 Policy JSON type with exactly two rules (`per_purchase_max`, `daily_limit`, both `money.Amount`) and validation; set when an agent is created and with `PUT /v1/admin/agents/{id}/policy` (admin) → `TestPolicyValidation`
-  - [ ] 3.1.2 Pure rules, each with a reason code: agent status (`active`/`paused`), per-purchase max, daily limit (UTC day, soft under concurrency) → `TestRuleStatus`, `TestRulePerPurchaseMax`, `TestRuleDailyLimit`, incl. boundaries (`= limit` allowed, `limit + 1 unit` denied)
-  - [ ] 3.1.3 `Evaluate(policy, request, usage) Decision` applies the rules in order, first failure wins → `TestEvaluateOrder`
-  - [ ] 3.1.4 Usage (today's spent + reserved, UTC day) read inside the purchase transaction; `CREATED → APPROVED | DENIED`; a denial writes no ledger rows → `TestPolicyDeniedWritesNoLedger` (integration)
-  - [ ] 3.1.5 Admin pause/resume and budget top-up endpoints (wireframes Agents screen); a paused agent is denied by the status rule; agents never touch each other's accounts → `TestPausedAgentDenied`, `TestAgentsIsolated` (3 agents in parallel)
-  - [ ] 3.1.6 Planted failure: drop the per-purchase rule or swap the two rules → `TestEvaluateOrder` and `TestRulePerPurchaseMax` fail; noted in testing.md §7
+- [x] **3.1 Policy engine (internal/policy, D-22)**
+  - [x] 3.1.1 Policy JSON type with exactly two rules (`per_purchase_max`, `daily_limit`, both `money.Amount`) and validation; set when an agent is created and with `PUT /v1/admin/agents/{id}/policy` (admin) → `TestPolicyValidation` (#30)
+  - [x] 3.1.2 Pure rules, each with a reason code: agent status (`active`/`paused`), per-purchase max, daily limit (UTC day, soft under concurrency) → `TestRuleStatus`, `TestRulePerPurchaseMax`, `TestRuleDailyLimit`, incl. boundaries (`= limit` allowed, `limit + 1 unit` denied) (#30)
+  - [x] 3.1.3 `Evaluate(policy, request, usage) Decision` applies the rules in order, first failure wins → `TestEvaluateOrder` (#30)
+  - [x] 3.1.4 Usage (today's spent + reserved, UTC day) read inside the purchase transaction; `CREATED → APPROVED | DENIED`; a denial writes no ledger rows → `TestPolicyDeniedWritesNoLedger` (integration) (#30)
+  - [x] 3.1.5 Admin pause/resume and budget top-up endpoints (wireframes Agents screen); a paused agent is denied by the status rule; agents never touch each other's accounts → `TestPausedAgentDenied`, `TestAgentsIsolated` (3 agents in parallel) (#30)
+  - [x] 3.1.6 Planted failure: drop the per-purchase rule or swap the two rules → `TestEvaluateOrder` and `TestRulePerPurchaseMax` fail; noted in testing.md §7 (#30)
 - [ ] **3.2 Reconciler (internal/reconcile, D-18)**
-  - [ ] 3.2.1 `AuthorizationReader` interface: real `authorizationState(payer, nonce)` via go-ethereum RPC, fake backed by mockfacilitator's used-nonce set → `TestAuthorizationStateRPC` (recorded response), fake unit tests
-  - [ ] 3.2.2 Reconciler goroutine (in the `worker` mode): used → `SETTLED`; unused and `validBefore` passed (block timestamp) → `FAILED` + release; unused and still valid → recheck later → `TestReconcileBranches` table with fake reader and fake clock
-  - [ ] 3.2.3 Best-effort tx hash from the `AuthorizationUsed` log or the stored settle response → `TestFindTxHashFromLog` with a recorded log fixture
-  - [ ] 3.2.4 `TestSettleLostResponseReconcilesToSettled`: `settle_lost_response` → `UNKNOWN` → reconciler → `SETTLED`, exactly one settlement, `make audit` clean
+  - [x] 3.2.1 `AuthorizationReader` interface: real `authorizationState(payer, nonce)` via go-ethereum RPC, fake backed by mockfacilitator's used-nonce set → `TestAuthorizationStateRPC` (recorded response), fake unit tests (#33)
+  - [x] 3.2.2 Reconciler goroutine (in the `worker` mode): used → `SETTLED`; unused and `validBefore` passed (block timestamp) → `FAILED` + release; unused and still valid → recheck later → `TestReconcileBranches` table with fake reader and fake clock (#33)
+  - [x] 3.2.3 Best-effort tx hash from the `AuthorizationUsed` log or the stored settle response → `TestFindTxHashFromLog` with a recorded log fixture (#33)
+  - [x] 3.2.4 `TestSettleLostResponseReconcilesToSettled`: `settle_lost_response` → `UNKNOWN` → reconciler → `SETTLED`, exactly one settlement, `make audit` clean (#33)
   - [ ] 3.2.5 Daily report (`agentpayd report`): settled payments vs on-chain USDC transfers to each `payTo` for the day; mismatches stored and printed → `TestDailyReportFlagsMismatch` with fixtures; one real report against Base Sepolia saved as evidence
 - [ ] **3.3 Fault and crash suite (test/faults, nightly)**
   - [ ] 3.3.1 Fault scenarios end to end: `verify_5xx`, `settle_timeout`, `settle_lost_response`, slow upstream (demo-merchant `delay_ms` past the gateway timeout), plus a retry storm (50 concurrent retries of one key with random disconnects) → `TestFaultVerify5xx`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse`, `TestFaultSlowUpstreamNoSettle`, `TestRetryStormNoDuplicateSettlement`; `make audit` clean after each
@@ -263,8 +263,8 @@ nothing is debugged on a cluster that bills by the hour.
   - [x] 6.1.2 `agentpay-platform`: own templates for Postgres 16 (single-pod StatefulSet, 5 GiB gp3 PVC; `postgres.external.enabled=true` renders no Postgres, D-47) and Redis (single-pod Deployment, no PVC, D-42), with stable Service names the app chart takes from values → `helm template` with both switch values; no third-party images other than `postgres`, `redis` and NATS (#31)
   - [x] 6.1.3 `agentpay-platform`: official `nats` chart as its only dependency, version pinned in `Chart.yaml` and `Chart.lock`, one replica, JetStream file store on a 1 GiB PVC (D-43) → `helm dependency build` reproducible, `Chart.lock` committed (#31)
   - [x] 6.1.4 `agentpay-platform`: nightly `pg_dump` CronJob writing to `backups/` on the Postgres volume, keeping 7 dumps; disabled when `postgres.external.enabled` (D-47) → `kubectl create job --from=cronjob/agentpay-pgdump` on kind leaves a dump that restores into a scratch DB (#31)
-  - [ ] 6.1.5 `agentpay`: own templates for `api`, `gateway`, `worker` (one Deployment each, same image, `args: [<mode>]`, D-01; worker `replicas: 1`, `strategy: Recreate`, D-49), `web`, `demo-merchant` and `mockfacilitator` (behind `mockfacilitator.enabled`), with Services and one ConfigMap; platform endpoints come from values; secrets only referenced from `agentpay-secrets` (D-48) → `helm template` renders six Deployments, each mode with the right `args`, and no Secret object
-  - [ ] 6.1.6 Migrate hook Job running `agentpayd migrate` in the `agentpay` chart: `helm.sh/hook: pre-install,pre-upgrade` (Argo CD runs it as **PreSync**, D-44), delete policy `before-hook-creation,hook-succeeded`, backoff limit; app pods stay not-ready until `schema_migrations` reaches the version they were built for → on a **fresh** kind cluster (platform installed, then app) the Job completes before any app pod turns ready and `/readyz` is 200 only afterwards; repeated on an upgrade
+  - [x] 6.1.5 `agentpay`: own templates for `api`, `gateway`, `worker` (one Deployment each, same image, `args: [<mode>]`, D-01; worker `replicas: 1`, `strategy: Recreate`, D-49), `web`, `demo-merchant` and `mockfacilitator` (behind `mockfacilitator.enabled`), with Services and one ConfigMap; platform endpoints come from values; secrets only referenced from `agentpay-secrets` (D-48) → `helm template` renders six Deployments, each mode with the right `args`, and no Secret object (#32)
+  - [x] 6.1.6 Migrate hook Job running `agentpayd migrate` in the `agentpay` chart: `helm.sh/hook: pre-install,pre-upgrade` (Argo CD runs it as **PreSync**, D-44), delete policy `before-hook-creation,hook-succeeded`, backoff limit; app pods stay not-ready until `schema_migrations` reaches the version they were built for → on a **fresh** kind cluster (platform installed, then app) the Job completes before any app pod turns ready and `/readyz` is 200 only afterwards; repeated on an upgrade (#32)
   - [ ] 6.1.7 Values files per chart: `values.yaml` (minimal defaults), `values-kind.yaml` (`standard` storage class, mockfacilitator on), `values-eks.yaml` (GHCR images, `gp3`, `ingress.enabled=false`) → `helm template` for each; a script sums requests of both charts **plus** the Argo CD values (6.4.7) and compares them with one `t4g.medium`'s allocatable; the sum is printed in deployment.md (D-46)
   - [ ] 6.1.8 `values.schema.json` for each chart (required keys, enums for facilitator mode, resource shapes, image tag pattern) → `helm lint` passes on every values file and rejects a planted bad value (`replicas: "two"`)
   - [ ] 6.1.9 Post-sync smoke in the `agentpay` chart: a `helm test` hook pod (`curlimages/curl`, non-root) that hits `/readyz` on the api and gateway, and a `smoke` Job annotated `argocd.argoproj.io/hook: PostSync` (`smoke.enabled`, on in `values-kind.yaml`) that checks `/readyz` and makes one purchase through `mockfacilitator` → `helm test agentpay` passes on kind; in the kind rehearsal (6.3.3) the PostSync Job succeeds and the Application stays Healthy

@@ -8,7 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"strings"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,6 +36,8 @@ const marketDataID = "0193a0b1-1111-7000-8000-000000000001"
 type fixtureGateway struct {
 	clock        *clock.Fake
 	nonce        atomic.Uint64
+	prepares     atomic.Int64
+	prepareErr   error
 	submits      atomic.Int64
 	signs        atomic.Int64
 	beforeSubmit func()
@@ -46,6 +48,10 @@ type fixtureGateway struct {
 }
 
 func (g *fixtureGateway) Prepare(_ context.Context, p Payment, _ json.RawMessage) (PreparedAuthorization, error) {
+	g.prepares.Add(1)
+	if g.prepareErr != nil {
+		return PreparedAuthorization{}, g.prepareErr
+	}
 	now := g.clock.Now().Unix()
 	return PreparedAuthorization{Authorization: evm.Authorization{
 		From: common.HexToAddress("0x0000000000000000000000000000000000000001"),
@@ -64,14 +70,14 @@ func (g *fixtureGateway) Sign(context.Context, Payment, PreparedAuthorization) (
 
 func (g *fixtureGateway) PrepareSubmission(_ context.Context, p Payment, _ json.RawMessage, _ string) (func() (Outcome, error), error) {
 	return func() (Outcome, error) {
-		g.submits.Add(1)
+		attempt := g.submits.Add(1)
 		if g.beforeSubmit != nil {
 			g.beforeSubmit()
 		}
 		if g.uncertain {
 			return Outcome{State: StateUnknown, Payer: p.Payer}, context.DeadlineExceeded
 		}
-		hash := "0x" + strings.Repeat("1", 64)
+		hash := fmt.Sprintf("0x%064x", attempt)
 		body := g.body
 		if body == nil {
 			body = json.RawMessage(`{"ticker":"ETH"}`)
@@ -111,7 +117,9 @@ func newFinancialFixture(t *testing.T, topUp bool) *financialFixture {
 			t.Fatal(err)
 		}
 	}
-	return &financialFixture{db, g, service, writer, keys, agent}
+	fixture := &financialFixture{db, g, service, writer, keys, agent}
+	enableFixturePolicy(fixture)
+	return fixture
 }
 
 func TestPurchaseEventOrder(t *testing.T) {
@@ -270,7 +278,7 @@ func TestStartupRecoverySweep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		row, prep, err := f.service.start(ctx, f.agent, key, claim.LeaseToken, req, canonical)
+		row, err := f.service.start(ctx, f.agent, key, claim.LeaseToken, req, canonical)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -278,7 +286,11 @@ func TestStartupRecoverySweep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		row, err = f.writer.SavePreparation(ctx, row, *prep)
+		prep, err := f.gateway.Prepare(ctx, row.Payment, row.Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err = f.writer.SavePreparation(ctx, row, prep)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,5 +322,36 @@ func TestStartupRecoverySweep(t *testing.T) {
 	}
 	if f.gateway.signs.Load() != 0 || f.gateway.submits.Load() != 1 {
 		t.Fatalf("recovery signs=%d submits=%d", f.gateway.signs.Load(), f.gateway.submits.Load())
+	}
+}
+
+func TestPurchaseRecoversReservedHoldAfterProbeTimeout(t *testing.T) {
+	f := newFinancialFixture(t, true)
+	ctx := t.Context()
+	f.gateway.prepareErr = context.DeadlineExceeded
+	req := Request{ServiceID: marketDataID}
+	if _, _, _, err := f.service.Create(ctx, f.agent, "probe-timeout", req); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first purchase = %v, want timeout", err)
+	}
+	row, err := store.GetPurchasePaymentByKey(ctx, f.pool, f.agent, "purchase/probe-timeout")
+	if err != nil || row.State != payment.StateReserved || row.Nonce != nil {
+		t.Fatalf("purchase after probe timeout = %+v, err %v", row, err)
+	}
+	if f.gateway.signs.Load() != 0 || f.gateway.submits.Load() != 0 {
+		t.Fatal("timed-out probe reached signing or submission")
+	}
+	f.gateway.prepareErr = nil
+	f.gateway.clock.Advance(time.Minute + time.Second)
+	p, _, replay, err := f.service.Create(ctx, f.agent, "probe-timeout", req)
+	if err != nil || !replay || p.State != StateSettled || p.ID != row.ID || f.gateway.submits.Load() != 1 {
+		t.Fatalf("recovered purchase = %+v, replay=%v, submits=%d, err=%v", p, replay, f.gateway.submits.Load(), err)
+	}
+	var reservations int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM journal_entries WHERE payment_id = $1 AND kind = 'reserve'", row.ID).
+		Scan(&reservations); err != nil || reservations != 1 {
+		t.Fatalf("reservation entries=%d, err=%v", reservations, err)
+	}
+	if violations, err := audit.Check(ctx, f.pool); err != nil || len(violations) != 0 {
+		t.Fatalf("audit=%v err=%v", violations, err)
 	}
 }

@@ -1,0 +1,3 @@
+{{- if .Values.mockfacilitator.enabled -}}
+{{- include "agentpay.service" (dict "root" . "component" "mockfacilitator" "port" 9002) -}}
+{{- end -}}

@@ -21,6 +21,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/policyapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ratelimit"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/statsapi"
@@ -53,7 +54,9 @@ type Deps struct {
 	PurgeExpiredKeys func(context.Context) (int64, error)
 	// RecoverPurchases advances abandoned purchase leases (D-14, D-17).
 	RecoverPurchases func(context.Context) error
-	// ReadinessCheck runs on each /readyz of the api and gateway servers; main passes
+	// Reconciler independently polls UNKNOWN payments in worker and all mode.
+	Reconciler runner
+	// ReadinessCheck runs on each /readyz. Main passes
 	// the D-44 schema check (SchemaCheck). nil means readiness only tracks draining.
 	ReadinessCheck httpapi.ReadinessCheck
 	// Registry holds every Prometheus metric of the process (D-34); nil means
@@ -78,6 +81,7 @@ type Deps struct {
 	// Purchases serves POST /v1/purchases and GET /v1/purchases/:id on the api server.
 	Purchases     purchase.API
 	Budgets       *budgetapi.Handler
+	Policies      *policyapi.Handler
 	AdminPayments *adminpayments.Handler
 	Stats         *statsapi.Handler
 	// PurchaseLimiter checks authenticated purchase POSTs. nil disables rate limiting.
@@ -173,16 +177,20 @@ func (a *App) Run(ctx context.Context, mode Mode) error {
 	case ModeGateway:
 		return runAll(ctx, a.gatewayServer())
 	case ModeWorker:
-		return runAll(ctx, a.worker())
+		return a.runWithWorker(ctx)
 	case ModeAll:
-		return runAll(ctx,
-			a.apiServer(),
-			a.gatewayServer(),
-			a.worker(),
-		)
+		return a.runWithWorker(ctx, a.apiServer(), a.gatewayServer())
 	default:
 		return fmt.Errorf("%w: unknown mode %q", ErrUsage, mode)
 	}
+}
+
+func (a *App) runWithWorker(ctx context.Context, runners ...runner) error {
+	runners = append(runners, a.worker(), a.workerServer())
+	if a.deps.Reconciler != nil {
+		runners = append(runners, a.deps.Reconciler)
+	}
+	return runAll(ctx, runners...)
 }
 
 func (a *App) migrate(ctx context.Context) error {
@@ -226,6 +234,9 @@ func (a *App) apiServer() *Server {
 		if a.deps.Stats != nil {
 			a.deps.Stats.Register(rt.Admin)
 		}
+		if a.deps.Policies != nil {
+			a.deps.Policies.Register(rt.Admin)
+		}
 		if a.deps.Agents != nil {
 			agent.NewHandler(a.deps.Agents).Register(rt.Admin)
 		}
@@ -246,6 +257,11 @@ func (a *App) gatewayServer() *Server {
 	})
 }
 
+// workerServer exposes probes and metrics alongside background processing.
+func (a *App) workerServer() *Server {
+	return a.server("worker", a.deps.Config.WorkerAddr, nil, nil)
+}
+
 // server builds one listener; mount adds the mode's handlers to the router.
 func (a *App) server(name, addr string, auth *httpapi.Authenticator, mount func(*httpapi.Router)) *Server {
 	ready := httpapi.NewReadiness()
@@ -259,7 +275,9 @@ func (a *App) server(name, addr string, auth *httpapi.Authenticator, mount func(
 		Metrics: a.metrics,
 		Auth:    auth,
 	})
-	mount(rt)
+	if mount != nil {
+		mount(rt)
+	}
 	return &Server{
 		name:            name,
 		addr:            addr,

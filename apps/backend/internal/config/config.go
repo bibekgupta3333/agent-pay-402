@@ -31,6 +31,7 @@ const (
 	DefaultNATSURL     = "nats://localhost:14222"
 	DefaultAPIAddr     = ":8080"
 	DefaultGatewayAddr = ":8081"
+	DefaultWorkerAddr  = ":8082"
 	// DefaultGatewayInternalURL is how agentpayd reaches its gateway process.
 	DefaultGatewayInternalURL = "http://localhost:8081"
 	// DefaultGatewayPublicURL is how agents reach the gateway locally; each service's
@@ -41,6 +42,7 @@ const (
 	// DefaultPublicFacilitatorURL is the public testnet facilitator; its /supported lists v2
 	// exact on eip155:84532 (validated live, docs/x402-protocol.md §5).
 	DefaultPublicFacilitatorURL = "https://x402.org/facilitator"
+	DefaultBaseSepoliaRPCURL    = "https://sepolia.base.org"
 )
 
 // Sentinel errors returned (wrapped) by Load and Validate.
@@ -73,6 +75,7 @@ type Config struct {
 	AdminToken     Secret
 	APIAddr        string
 	GatewayAddr    string
+	WorkerAddr     string
 	// GatewayInternalURL is the base URL used by the purchase processor inside the stack.
 	GatewayInternalURL string
 	// GatewayPublicURL is the gateway's base URL as agents reach it (GATEWAY_PUBLIC_URL).
@@ -82,8 +85,10 @@ type Config struct {
 	// FacilitatorURL is the facilitator base URL (FACILITATOR_URL). The default depends on
 	// Facilitator; public must be https, mock may be any http(s) URL.
 	FacilitatorURL string
-	DemoMode       bool
-	LogLevel       slog.Level
+	// ChainRPCURL is the read-only RPC endpoint. It may contain a provider credential.
+	ChainRPCURL string `json:"-"`
+	DemoMode    bool
+	LogLevel    slog.Level
 }
 
 // Load reads every variable through lookup, applies defaults and validates the result.
@@ -103,6 +108,7 @@ func Load(lookup LookupFunc) (Config, error) {
 		AdminToken:         NewSecret([]byte(get("AGENTPAY_ADMIN_TOKEN", ""))),
 		APIAddr:            get("API_ADDR", DefaultAPIAddr),
 		GatewayAddr:        get("GATEWAY_ADDR", DefaultGatewayAddr),
+		WorkerAddr:         get("WORKER_ADDR", DefaultWorkerAddr),
 		GatewayInternalURL: strings.TrimRight(get("GATEWAY_INTERNAL_URL", DefaultGatewayInternalURL), "/"),
 		GatewayPublicURL:   strings.TrimRight(get("GATEWAY_PUBLIC_URL", DefaultGatewayPublicURL), "/"),
 		Network:            get("NETWORK", NetworkBaseSepolia),
@@ -114,6 +120,11 @@ func Load(lookup LookupFunc) (Config, error) {
 		def = DefaultPublicFacilitatorURL
 	}
 	c.FacilitatorURL = get("FACILITATOR_URL", def)
+	rpcURL := strings.TrimRight(c.FacilitatorURL, "/") + "/rpc"
+	if c.Facilitator == FacilitatorPublic {
+		rpcURL = DefaultBaseSepoliaRPCURL
+	}
+	c.ChainRPCURL = get("CHAIN_RPC_URL", rpcURL)
 
 	var errs []error
 	readLimit := func(name string, fallback uint32) uint32 {
@@ -194,6 +205,12 @@ func (c Config) validate(skip map[string]bool) []error {
 	if err := checkFacilitatorURL(c.Facilitator, c.FacilitatorURL); err != nil {
 		errs = append(errs, err)
 	}
+	if c.ChainRPCURL != "" {
+		u, err := url.Parse(c.ChainRPCURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.Fragment != "" {
+			errs = append(errs, fmt.Errorf("CHAIN_RPC_URL: want an absolute http(s) URL without a fragment: %w", ErrInvalid))
+		}
+	}
 	return errs
 }
 
@@ -220,9 +237,9 @@ func checkFacilitatorURL(f Facilitator, raw string) error {
 // redactedView is what every printing path shows: secrets masked, URL passwords removed.
 func (c Config) redactedView() string {
 	return fmt.Sprintf("Config{DatabaseURL:%s RedisURL:%s NATSURL:%s MasterKey:%s AdminToken:%s "+
-		"APIAddr:%s GatewayAddr:%s GatewayPublicURL:%s GatewayInternalURL:%s Network:%s Facilitator:%s FacilitatorURL:%s DemoMode:%t LogLevel:%s}",
+		"APIAddr:%s GatewayAddr:%s WorkerAddr:%s GatewayPublicURL:%s GatewayInternalURL:%s Network:%s Facilitator:%s FacilitatorURL:%s DemoMode:%t LogLevel:%s}",
 		RedactURL(c.DatabaseURL), RedactURL(c.RedisURL), RedactURL(c.NATSURL), redacted, redacted,
-		c.APIAddr, c.GatewayAddr, c.GatewayPublicURL, c.GatewayInternalURL, c.Network, c.Facilitator, RedactURL(c.FacilitatorURL), c.DemoMode, c.LogLevel)
+		c.APIAddr, c.GatewayAddr, c.WorkerAddr, c.GatewayPublicURL, c.GatewayInternalURL, c.Network, c.Facilitator, RedactURL(c.FacilitatorURL), c.DemoMode, c.LogLevel)
 }
 
 // String returns the redacted view (used by %v and %+v).
@@ -241,6 +258,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("nats_url", RedactURL(c.NATSURL)),
 		slog.String("api_addr", c.APIAddr),
 		slog.String("gateway_addr", c.GatewayAddr),
+		slog.String("worker_addr", c.WorkerAddr),
 		slog.String("gateway_public_url", c.GatewayPublicURL),
 		slog.String("gateway_internal_url", c.GatewayInternalURL),
 		slog.String("network", c.Network),

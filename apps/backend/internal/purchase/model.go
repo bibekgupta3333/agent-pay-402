@@ -41,18 +41,19 @@ type Request struct {
 
 // Payment is the minimal payment view expected by the existing Python client.
 type Payment struct {
-	ID        string       `json:"id"`
-	AgentID   string       `json:"-"`
-	ServiceID string       `json:"service_id"`
-	State     State        `json:"state"`
-	Amount    money.Amount `json:"amount"`
-	Network   string       `json:"network"`
-	Asset     string       `json:"asset"`
-	PayTo     string       `json:"pay_to"`
-	Payer     *string      `json:"payer"`
-	TxHash    *string      `json:"tx_hash"`
-	CreatedAt time.Time    `json:"created_at"`
-	SettledAt *time.Time   `json:"settled_at"`
+	ID           string       `json:"id"`
+	AgentID      string       `json:"-"`
+	ServiceID    string       `json:"service_id"`
+	State        State        `json:"state"`
+	Amount       money.Amount `json:"amount"`
+	Network      string       `json:"network"`
+	Asset        string       `json:"asset"`
+	PayTo        string       `json:"pay_to"`
+	Payer        *string      `json:"payer"`
+	TxHash       *string      `json:"tx_hash"`
+	CreatedAt    time.Time    `json:"created_at"`
+	SettledAt    *time.Time   `json:"settled_at"`
+	DenialReason *string      `json:"denial_reason,omitempty"`
 }
 
 // UpstreamResponse is returned only when the fake processor confirms completion.
@@ -84,6 +85,7 @@ type Outcome struct {
 	Response *UpstreamResponse
 	Payer    *string
 	TxHash   *string
+	Reason   string
 }
 
 // Processor performs the payment work after the idempotency claim is durable.

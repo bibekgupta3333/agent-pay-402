@@ -1,0 +1,12 @@
+image:
+  registry: ghcr.io/bibekgupta3333
+  pullPolicy: IfNotPresent
+facilitator: mock
+demo:
+  enabled: true
+mockfacilitator:
+  enabled: true
+smoke:
+  enabled: true
+ingress:
+  enabled: false

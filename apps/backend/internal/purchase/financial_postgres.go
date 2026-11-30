@@ -16,21 +16,30 @@ import (
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budget"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/idempotency"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/payment"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/policy"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 )
 
 // FinancialPostgres commits purchase stages and uses the same transaction for
 // ledger movements, payment events, and terminal idempotency replies.
 type FinancialPostgres struct {
-	pool    *pgxpool.Pool
-	db      *store.Store
-	budgets *budget.Repository
-	keys    *idempotency.Repository
+	pool     *pgxpool.Pool
+	db       *store.Store
+	budgets  *budget.Repository
+	keys     *idempotency.Repository
+	evaluate func(context.Context, pgx.Tx, string, money.Amount) (policy.Decision, error)
 }
 
 func NewFinancialPostgres(pool *pgxpool.Pool, budgets *budget.Repository, keys *idempotency.Repository) *FinancialPostgres {
 	return &FinancialPostgres{pool: pool, db: store.New(pool), budgets: budgets, keys: keys}
+}
+
+// WithPolicy checks spending policy within the reservation transaction.
+func (r *FinancialPostgres) WithPolicy(evaluate func(context.Context, pgx.Tx, string, money.Amount) (policy.Decision, error)) *FinancialPostgres {
+	r.evaluate = evaluate
+	return r
 }
 
 func (r *FinancialPostgres) CreatePayment(ctx context.Context, input FinancialRecord, key, token string) (FinancialRecord, error) {
@@ -72,6 +81,16 @@ func (r *FinancialPostgres) LoadPayment(ctx context.Context, agentID, id string)
 
 func (r *FinancialPostgres) ReservePayment(ctx context.Context, row FinancialRecord) (FinancialRecord, error) {
 	return r.change(ctx, row.ID, func(tx pgx.Tx) error {
+		if r.evaluate == nil {
+			return errors.New("purchase reservation requires a spending policy evaluator")
+		}
+		decision, err := r.evaluate(ctx, tx, row.AgentID, row.Amount)
+		if err != nil {
+			return err
+		}
+		if !decision.Allowed {
+			return PolicyDeniedError{Reason: string(decision.Reason)}
+		}
 		return store.ApproveAndReserve(ctx, tx, r.budgets, row.ID, row.Version)
 	})
 }
@@ -104,8 +123,7 @@ func (r *FinancialPostgres) MarkSubmitted(ctx context.Context, row FinancialReco
 		if err := r.keys.HoldSubmission(ctx, tx, row.AgentID, key, token, row.ID); err != nil {
 			return err
 		}
-		_, err := store.Transition(ctx, tx, row.ID, payment.StateSigned, row.Version, payment.EventSubmit)
-		return err
+		return store.MarkPurchasePaymentSubmitted(ctx, tx, row.ID, row.Version, row.SubmissionBlock)
 	})
 }
 
@@ -127,8 +145,12 @@ func (r *FinancialPostgres) FinishPayment(ctx context.Context, row FinancialReco
 			}
 			response = data
 		}
+		reason := outcome.Reason
+		if reason == "" {
+			reason = string(event)
+		}
 		if err := store.CompletePurchasePayment(ctx, tx, r.budgets, row.ID, payment.State(row.State), row.Version, store.PurchasePaymentCompletion{
-			Event: event, Reason: string(event), TxHash: stringValue(outcome.TxHash), UpstreamResponse: response,
+			Event: event, Reason: reason, TxHash: stringValue(outcome.TxHash), UpstreamResponse: response,
 		}); err != nil {
 			return err
 		}
@@ -140,20 +162,41 @@ func (r *FinancialPostgres) FinishPayment(ctx context.Context, row FinancialReco
 		if err != nil {
 			return err
 		}
-		data, err := json.Marshal(Envelope{Payment: result.Payment, Response: result.Response})
+		reply, err := terminalReplay(result)
 		if err != nil {
 			return err
 		}
-		status := http.StatusOK
-		switch result.State {
-		case StateDenied:
-			status = http.StatusUnprocessableEntity
-		case StateFailed:
-			status = http.StatusBadGateway
-		}
-		return r.keys.Complete(ctx, tx, row.AgentID, key, token, idempotency.Response{StatusCode: status, Body: data})
+		return r.keys.Complete(ctx, tx, row.AgentID, key, token, reply)
 	})
 	return result, err
+}
+
+// TerminalReplay encodes a stored terminal payment in the purchase replay format.
+func TerminalReplay(p store.PurchasePayment) (idempotency.Response, error) {
+	record, err := fromStoredPayment(p)
+	if err != nil {
+		return idempotency.Response{}, err
+	}
+	return terminalReplay(record)
+}
+
+func terminalReplay(record FinancialRecord) (idempotency.Response, error) {
+	var status int
+	switch record.State {
+	case StateSettled:
+		status = http.StatusOK
+	case StateDenied:
+		status = http.StatusUnprocessableEntity
+	case StateFailed:
+		status = http.StatusBadGateway
+	default:
+		return idempotency.Response{}, fmt.Errorf("cannot encode terminal replay for payment in %s", record.State)
+	}
+	body, err := json.Marshal(Envelope{Payment: record.Payment, Response: record.Response})
+	if err != nil {
+		return idempotency.Response{}, err
+	}
+	return idempotency.Response{StatusCode: status, Body: body}, nil
 }
 
 func (r *FinancialPostgres) change(ctx context.Context, id string, write func(pgx.Tx) error) (FinancialRecord, error) {
@@ -184,7 +227,7 @@ func fromStoredPayment(p store.PurchasePayment) (FinancialRecord, error) {
 	row := FinancialRecord{Payment: Payment{
 		ID: p.ID, AgentID: p.AgentID, ServiceID: p.ServiceID, State: State(p.State), Amount: p.Amount,
 		Network: p.Network, Asset: p.Asset, PayTo: p.PayTo, TxHash: p.TxHash,
-		CreatedAt: p.CreatedAt.UTC(), SettledAt: p.SettledAt,
+		CreatedAt: p.CreatedAt.UTC(), SettledAt: p.SettledAt, DenialReason: p.DenialReason,
 	}, Version: p.Version, Request: p.Request, Signed: stringValue(p.SignedPayload)}
 	if p.Payer != "" {
 		row.Payer = &p.Payer

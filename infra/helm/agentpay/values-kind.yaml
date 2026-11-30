@@ -1,0 +1,11 @@
+image:
+  registry: ""
+  tag: dev
+  pullPolicy: Never
+facilitator: mock
+demo:
+  enabled: true
+mockfacilitator:
+  enabled: true
+smoke:
+  enabled: true

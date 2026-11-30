@@ -1,0 +1,27 @@
+{{- $labels := dict "root" . "component" "readiness-test" -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "agentpay.name" "readiness-test" }}
+  labels:
+    {{- include "agentpay.labels" $labels | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: Skip
+spec:
+  {{- include "agentpay.podSpec" . | nindent 2 }}
+  restartPolicy: Never
+  activeDeadlineSeconds: 60
+  containers:
+    - name: readiness
+      image: curlimages/curl:8.17.0
+      imagePullPolicy: IfNotPresent
+      {{- include "agentpay.containerSpec" .Values.smoke.resources | nindent 6 }}
+      command: ["/bin/sh", "-ec"]
+      args:
+        - |
+          curl --fail --silent --show-error --retry 4 --retry-connrefused --max-time 5 \
+            --output /dev/null http://{{ include "agentpay.name" "api" }}:8080/readyz
+          curl --fail --silent --show-error --retry 4 --retry-connrefused --max-time 5 \
+            --output /dev/null http://{{ include "agentpay.name" "gateway" }}:8081/readyz

@@ -1,0 +1,1 @@
+{{- include "agentpay.deployment" (dict "root" . "component" "gateway" "mode" "gateway" "settings" .Values.gateway "port" 8081 "probes" (dict "live" "/livez" "ready" "/readyz")) -}}

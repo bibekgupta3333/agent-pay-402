@@ -21,6 +21,11 @@ import (
 
 const minimumSubmissionWindow = 30 * time.Second
 
+// PolicyDeniedError carries the stable reason for a rejected policy check.
+type PolicyDeniedError struct{ Reason string }
+
+func (e PolicyDeniedError) Error() string { return "purchase denied by spending policy" }
+
 // FinancialRecord contains work that can be recovered after the lease owner exits.
 type FinancialRecord struct {
 	Payment
@@ -29,6 +34,8 @@ type FinancialRecord struct {
 	Prepared *PreparedAuthorization
 	Signed   string
 	Response *UpstreamResponse
+	// SubmissionBlock is the confirmed lower bound captured for the next send.
+	SubmissionBlock *uint64
 }
 
 // FinancialStore commits each change before returning so the service can safely
@@ -64,10 +71,18 @@ type FinancialService struct {
 	gateway stagedGateway
 	clock   clock.Clock
 	rand    io.Reader
+
+	submissionBlock func(context.Context) (uint64, error)
 }
 
 func NewFinancialService(store FinancialStore, keys keyStore, legacy Repository, services catalog.Repository, gateway stagedGateway, c clock.Clock, rnd io.Reader) *FinancialService {
 	return &FinancialService{store: store, keys: keys, legacy: legacy, catalog: services, gateway: gateway, clock: c, rand: rnd}
+}
+
+// SetSubmissionBlockReader supplies the chain lower bound used before each paid send.
+// Set it before serving purchases or recovering signed payments.
+func (s *FinancialService) SetSubmissionBlockReader(read func(context.Context) (uint64, error)) {
+	s.submissionBlock = read
 }
 
 // Create preserves the behavior of keys created by the M1 API before claiming a new key.
@@ -93,8 +108,10 @@ func (s *FinancialService) Create(ctx context.Context, agentID, key string, req 
 			if loadErr != nil {
 				return Payment{}, nil, false, loadErr
 			}
-			if record.State == StateUnknown {
-				return record.Payment, record.Response, true, nil
+			switch record.State {
+			case StateUnknown, StateSettled, StateFailed, StateDenied:
+				// Reconciliation may commit between checking the lease and loading the payment.
+				return financialReply(record.Payment, record.Response, true)
 			}
 		}
 		return Payment{}, nil, false, ErrRequestInProgress
@@ -110,9 +127,8 @@ func (s *FinancialService) Create(ctx context.Context, agentID, key string, req 
 	}
 
 	var record FinancialRecord
-	var prepared *PreparedAuthorization
 	if claim.PaymentID == "" {
-		record, prepared, err = s.start(ctx, agentID, key, claim.LeaseToken, req, canonical)
+		record, err = s.start(ctx, agentID, key, claim.LeaseToken, req, canonical)
 		if err != nil {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomePersistenceTimeout)
 			defer cancel()
@@ -127,54 +143,51 @@ func (s *FinancialService) Create(ctx context.Context, agentID, key string, req 
 			return Payment{}, nil, false, err
 		}
 	}
-	record, err = s.advance(ctx, record, prepared, key, claim.LeaseToken)
+	record, err = s.advance(ctx, record, key, claim.LeaseToken)
 	if err != nil {
 		return Payment{}, nil, false, err
 	}
 	return financialReply(record.Payment, record.Response, claim.PaymentID != "")
 }
 
-func (s *FinancialService) start(ctx context.Context, agentID, key, token string, req Request, canonical []byte) (FinancialRecord, *PreparedAuthorization, error) {
+func (s *FinancialService) start(ctx context.Context, agentID, key, token string, req Request, canonical []byte) (FinancialRecord, error) {
 	service, err := s.catalog.Get(ctx, req.ServiceID)
 	if errors.Is(err, catalog.ErrNotFound) {
-		return FinancialRecord{}, nil, ErrNotFound
+		return FinancialRecord{}, ErrNotFound
 	}
 	if err != nil {
-		return FinancialRecord{}, nil, err
+		return FinancialRecord{}, err
 	}
 	if req.MaxAmount != "" {
 		maximum, err := money.ParseUnitsPositive(req.MaxAmount)
 		if err != nil {
-			return FinancialRecord{}, nil, ErrInvalidRequest
+			return FinancialRecord{}, ErrInvalidRequest
 		}
 		if service.Price > maximum {
-			return FinancialRecord{}, nil, ErrPriceExceedsMax
+			return FinancialRecord{}, ErrPriceExceedsMax
 		}
 	}
 	now := s.clock.Now().UTC()
 	id, err := ids.NewV7(now, s.rand)
 	if err != nil {
-		return FinancialRecord{}, nil, err
+		return FinancialRecord{}, err
 	}
 	view := Payment{ID: id, AgentID: agentID, ServiceID: service.ID, Amount: service.Price,
 		Network: service.Network, Asset: service.Asset, PayTo: service.PayTo, CreatedAt: now}
-	prepared, err := s.gateway.Prepare(ctx, view, canonical)
-	if err != nil {
-		return FinancialRecord{}, nil, err
-	}
-	payer := prepared.Authorization.From.Hex()
-	view.Payer = &payer
-	record, err := s.store.CreatePayment(ctx, FinancialRecord{Payment: view, Request: canonical}, key, token)
-	return record, &prepared, err
+	return s.store.CreatePayment(ctx, FinancialRecord{Payment: view, Request: canonical}, key, token)
 }
 
-func (s *FinancialService) advance(ctx context.Context, record FinancialRecord, initial *PreparedAuthorization, key, token string) (FinancialRecord, error) {
+func (s *FinancialService) advance(ctx context.Context, record FinancialRecord, key, token string) (FinancialRecord, error) {
 	for {
 		var err error
 		switch payment.State(record.State) {
 		case payment.StateCreated:
 			previous := record
 			record, err = s.store.ReservePayment(ctx, record)
+			var denied PolicyDeniedError
+			if errors.As(err, &denied) {
+				return s.finish(ctx, previous, payment.EventPolicyDeny, Outcome{Reason: denied.Reason}, key, token)
+			}
 			if errors.Is(err, budget.ErrInsufficientBudget) {
 				return s.finish(ctx, previous, payment.EventInsufficientBudget, Outcome{}, key, token)
 			}
@@ -182,7 +195,7 @@ func (s *FinancialService) advance(ctx context.Context, record FinancialRecord, 
 				failpoint.Inject("purchase.after_reserve_commit")
 			}
 		case payment.StateReserved:
-			record, err = s.signReserved(ctx, record, initial, key, token)
+			record, err = s.signReserved(ctx, record, key, token)
 			if err == nil && payment.State(record.State) == payment.StateSigned {
 				failpoint.Inject("purchase.after_signed_commit")
 			}
@@ -203,17 +216,13 @@ func (s *FinancialService) advance(ctx context.Context, record FinancialRecord, 
 	}
 }
 
-func (s *FinancialService) signReserved(ctx context.Context, record FinancialRecord, initial *PreparedAuthorization, key, token string) (FinancialRecord, error) {
+func (s *FinancialService) signReserved(ctx context.Context, record FinancialRecord, key, token string) (FinancialRecord, error) {
 	if record.Prepared == nil {
-		if initial == nil {
-			prepared, err := s.gateway.Prepare(ctx, record.Payment, record.Request)
-			if err != nil {
-				return s.handlePreSubmissionError(ctx, record, err, key, token)
-			}
-			initial = &prepared
+		prepared, err := s.gateway.Prepare(ctx, record.Payment, record.Request)
+		if err != nil {
+			return s.handlePreSubmissionError(ctx, record, err, key, token)
 		}
-		var err error
-		record, err = s.store.SavePreparation(ctx, record, *initial)
+		record, err = s.store.SavePreparation(ctx, record, prepared)
 		if err != nil {
 			return FinancialRecord{}, err
 		}
@@ -251,6 +260,13 @@ func (s *FinancialService) submitSigned(ctx context.Context, record FinancialRec
 	if err != nil {
 		return s.handlePreSubmissionError(ctx, record, err, key, token)
 	}
+	if s.submissionBlock != nil {
+		block, err := s.submissionBlock(ctx)
+		if err != nil {
+			return s.handlePreSubmissionError(ctx, record, fmt.Errorf("capture submission block: %w", err), key, token)
+		}
+		record.SubmissionBlock = &block
+	}
 	if err := ctx.Err(); err != nil {
 		return FinancialRecord{}, err
 	}
@@ -281,6 +297,9 @@ func (s *FinancialService) finish(ctx context.Context, record FinancialRecord, e
 func financialReply(p Payment, response *UpstreamResponse, replayed bool) (Payment, *UpstreamResponse, bool, error) {
 	switch payment.State(p.State) {
 	case payment.StateDenied:
+		if p.DenialReason != nil && *p.DenialReason != string(payment.EventInsufficientBudget) {
+			return p, response, replayed, PolicyDeniedError{Reason: *p.DenialReason}
+		}
 		return p, response, replayed, budget.ErrInsufficientBudget
 	case payment.StateFailed:
 		return p, response, replayed, ErrPaymentFailed
@@ -325,7 +344,7 @@ func (s *FinancialService) Recover(ctx context.Context) error {
 		}
 		row, err := s.store.LoadPayment(ctx, key.AgentID, claim.PaymentID)
 		if err == nil {
-			_, err = s.advance(ctx, row, nil, key.Key, claim.LeaseToken)
+			_, err = s.advance(ctx, row, key.Key, claim.LeaseToken)
 		}
 		failures = errors.Join(failures, err)
 	}

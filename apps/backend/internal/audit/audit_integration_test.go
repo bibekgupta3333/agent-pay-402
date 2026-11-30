@@ -183,7 +183,15 @@ func TestAuditDetectsPlantedViolations(t *testing.T) {
 		db, agent := newFixture(t)
 		first := newPayment(t, db, agent, "first")
 		second := newPayment(t, db, agent, "second")
-		exec(t, db, "UPDATE payments SET state = 'RESERVED', amount = $1 WHERE id IN ($2, $3)", money.Max, first, second)
+		err := store.New(db).WithTx(t.Context(), func(tx pgx.Tx) error {
+			exec(t, tx, "ALTER TABLE payments DISABLE TRIGGER payments_require_policy_aware_reservation")
+			exec(t, tx, "UPDATE payments SET state = 'RESERVED', amount = $1 WHERE id IN ($2, $3)", money.Max, first, second)
+			exec(t, tx, "ALTER TABLE payments ENABLE TRIGGER payments_require_policy_aware_reservation")
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		requireFinding(t, db, "INV-5", "agent "+agent, "budget reserved=0, in-flight payment total=18446744073709551614")
 	})
 
@@ -203,10 +211,12 @@ func TestAuditDetectsPlantedViolations(t *testing.T) {
 		id := newPayment(t, db, agent, "approved")
 		err := store.New(db).WithTx(t.Context(), func(tx pgx.Tx) error {
 			exec(t, tx, "ALTER TABLE payments DISABLE TRIGGER payments_no_committed_approved")
+			exec(t, tx, "ALTER TABLE payments DISABLE TRIGGER payments_require_policy_aware_reservation")
 			exec(t, tx, "UPDATE payments SET state = 'APPROVED', version = version + 1 WHERE id = $1", id)
 			exec(t, tx, `INSERT INTO payment_events (payment_id, from_state, to_state, event)
 				VALUES ($1, 'CREATED', 'APPROVED', 'policy_allow')`, id)
 			exec(t, tx, "ALTER TABLE payments ENABLE TRIGGER payments_no_committed_approved")
+			exec(t, tx, "ALTER TABLE payments ENABLE TRIGGER payments_require_policy_aware_reservation")
 			return nil
 		})
 		if err != nil {
