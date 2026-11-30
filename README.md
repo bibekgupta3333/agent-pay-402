@@ -6,6 +6,13 @@ processing, a double-entry ledger and settlement reconciliation. Testnet only: U
 
 > **Status:** The local sandbox demo is available on Docker Compose. The deployment guide covers the personal EKS rehearsal.
 
+## Video walkthrough
+
+[Watch the AgentPay technical walkthrough on YouTube](https://youtu.be/EsmxjySNFo8)
+
+Follow a research agent with a $1 sandbox budget through x402 purchases, duplicate retries, concurrent spending,
+and recovery after a lost settlement response.
+
 ## Quick start
 
 From the repository root, start the sandbox backend with Docker Compose and check readiness.
