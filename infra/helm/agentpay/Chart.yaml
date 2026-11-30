@@ -1,0 +1,6 @@
+apiVersion: v2
+name: agentpay
+description: AgentPay API, gateway, background worker, and sandbox services
+type: application
+version: 0.6.0
+appVersion: "0.6.0"

@@ -1,0 +1,69 @@
+image:
+  registry: ghcr.io/bibekgupta3333
+  # Empty selects Chart.appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+secrets:
+  name: agentpay-secrets
+
+platform:
+  redisURL: redis://agentpay-redis:6379/0
+  natsURL: nats://agentpay-nats:4222
+
+gatewayPublicURL: http://localhost:8081
+facilitator: mock
+demo:
+  enabled: false
+logLevel: info
+rateLimit:
+  rate: 5
+  burst: 20
+
+api:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+gateway:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+worker:
+  replicas: 1
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {cpu: 250m, memory: 192Mi}
+web:
+  replicas: 1
+  cachePath: /app/.next/cache
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {cpu: 500m, memory: 384Mi}
+demoMerchant:
+  replicas: 1
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {cpu: 100m, memory: 64Mi}
+mockfacilitator:
+  enabled: false
+  # With the bundled mock disabled, point at an existing sandbox facilitator.
+  url: ""
+  replicas: 1
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {cpu: 100m, memory: 64Mi}
+migrate:
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 250m, memory: 128Mi}
+smoke:
+  enabled: false
+  resources:
+    requests: {cpu: 10m, memory: 24Mi}
+    limits: {cpu: 100m, memory: 64Mi}
+ingress:
+  enabled: false
+  className: alb
+  host: ""

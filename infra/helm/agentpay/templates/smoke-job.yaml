@@ -1,0 +1,44 @@
+{{- if .Values.smoke.enabled -}}
+{{- $labels := dict "root" . "component" "smoke" -}}
+{{- $purchase := and .Values.demo.enabled .Values.mockfacilitator.enabled -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "agentpay.name" "smoke" }}
+  labels:
+    {{- include "agentpay.labels" $labels | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels:
+        {{- include "agentpay.labels" $labels | nindent 8 }}
+    spec:
+      {{- include "agentpay.podSpec" . | nindent 6 }}
+      restartPolicy: Never
+      containers:
+        - name: smoke
+          image: python:3.13-alpine
+          imagePullPolicy: IfNotPresent
+          {{- include "agentpay.containerSpec" .Values.smoke.resources | nindent 10 }}
+          command: ["python3", "-B", "-c"]
+          args:
+            - |
+              {{- .Files.Get "files/smoke.py" | trimSuffix "\n" | nindent 14 }}
+          env:
+            - name: API_HOST
+              value: {{ printf "%s:8080" (include "agentpay.name" "api") | quote }}
+            - name: GATEWAY_HOST
+              value: {{ printf "%s:8081" (include "agentpay.name" "gateway") | quote }}
+            - name: SMOKE_PURCHASE
+              value: {{ $purchase | quote }}
+            {{- if $purchase }}
+            {{- include "agentpay.secretEnv" (dict "root" . "keys" (list "AGENTPAY_ADMIN_TOKEN")) | nindent 12 }}
+            {{- end }}
+{{- end }}

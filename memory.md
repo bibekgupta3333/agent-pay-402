@@ -2,6 +2,11 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## App Helm chart
+
+- The worker serves probes and metrics on port 8082. Its readiness includes the same minimum schema version check as the API and gateway.
+- Fresh kind install and a subsequent upgrade brought all six app deployments to Ready. Each post-install or post-upgrade hook settled one mock purchase. Helm readiness tests and all six audit invariants passed.
+
 ## Platform Helm chart
 
 - Verified the default, kind, and EKS profiles with Helm lint and template. External PostgreSQL removes the bundled database and its backup CronJob.
