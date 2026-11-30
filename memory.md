@@ -2,6 +2,11 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Deployment handoff
+
+- The deployment runbook matches the merged Compose, Helm, Terraform and GitOps tooling. It identifies the first live EKS and release acceptance steps and documents a manual teardown.
+- Local OCI archives contain AMD64 and ARM64 for the web and backend images. Anonymous GHCR pulls of both pinned 0.6.0 Helm charts returned not found. The repository's Actions pull request setting remains disabled.
+
 ## Hosted nightly
 
 - The mock fault suite, both worker SIGKILL cases, and 20 reservation stress repetitions passed in [the hosted nightly](https://github.com/bibekgupta3333/agent-pay-402/actions/runs/46347623696).

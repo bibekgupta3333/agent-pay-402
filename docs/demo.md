@@ -216,7 +216,7 @@ and record the audit from the EKS database. The public Base Sepolia smoke remain
 - **kind** · Stop the port-forwards, capture the run and audit output, and run `make kind-down` on the
   disposable sandbox. This deletes the local cluster and its data.
 - **Personal EKS** · Capture evidence and follow the `make eks-down` teardown order the same day. Confirm the
-  cluster and billable resources are gone in the intended account. [EKS teardown](deployment.md#63-teardown-make-eks-down-d-50-wbs-655)
+  cluster and billable resources are gone in the intended account. [EKS teardown](deployment.md#63-manual-teardown-d-50-wbs-655)
 
 For a three-minute recording, show `research-agent`, then `concurrent-burst`, then one settled
 Payment detail. For a ten-minute walkthrough, add `duplicate-retry`, `settlement-timeout`, one

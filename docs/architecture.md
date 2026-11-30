@@ -40,7 +40,7 @@
 | Refunds, `upto` scheme, dynamic pricing | D-07, D-24. Fixed price per call |
 | Multi-tenant auth, SSO | D-07, D-20. Single admin token, localhost sandbox |
 | Non-custodial agent wallets | D-21. Custody is what puts policy in the signing path |
-| Worker scale-out or HA for Postgres | One worker replica guarded by an advisory lock (§6); single-pod Postgres (D-47) |
+| Worker scale-out or HA for Postgres | One worker replica with Recreate (§5.2), single-pod Postgres (D-47) |
 | Webhooks, MCP server, human approvals, marketplace admin | D-07, D-23, D-24, D-26, D-27. Removed from v1; the catalog is seeded by a migration and read-only |
 | OpenTelemetry tracing, Grafana/Tempo, k6 load tests | D-07, D-34. Logs + Prometheus `/metrics` only; load is driven by Go tests and the demo |
 
@@ -202,7 +202,7 @@ only logs a heartbeat every 30 s.
 | `gateway` | Seller-side x402 proxy (D-02, D-05) | `Gateway` (`Gin handler`), `Upstream` (reverse proxy) | `BuildPaymentRequired(svc)`; reuses `x402` |
 | `ledger` | Double-entry journal (D-09, D-10) | `Ledger` (posts entries in a tx), `Repo` | `FundEntry`, `ReserveEntry`, `SettleEntry`, `ReleaseEntry`, `RevenueEntry`, `Balanced(entry) error` |
 | `idempotency` | Key store with leases (D-15) | `Store` | `HashRequest(body) [32]byte`, `Decide(row, hash, now) Outcome` |
-| `reconcile` | Resolve `UNKNOWN`, restart sweep, daily report (D-18); `reconcile-trigger` consumer (D-43) | `Reconciler`, `Sweeper`, `Reporter` (goroutine loops), `TriggerConsumer` (calls `Reconciler.ResolveOne`), `Leader` (Postgres advisory lock) | `Resolve(state, used bool, blockTime, validBefore) Event`, `DiffDay(payments, transfers) Report` |
+| `reconcile` | Resolve `UNKNOWN`, restart sweep, daily report (D-18); `reconcile-trigger` consumer (D-43) | `Reconciler`, `Sweeper`, `Reporter` (goroutine loops), `TriggerConsumer` (calls `Reconciler.ResolveOne`) | `Resolve(state, used bool, blockTime, validBefore) Event`, `DiffDay(payments, transfers) Report` |
 | `outbox` | Outbox rows and relay to JetStream (D-25) | `Writer` (inserts in the caller's tx), `Relay` (claims rows, publishes via `events.Publisher`, marks published) | `NewEvent(type, payment, now) Event` (frozen payload) |
 | `events` | Thin NATS JetStream wrapper (D-43): stream/consumer setup, publish with dedupe, durable pull loop | `Publisher` (struct over `jetstream.JetStream`), `Consumer` (durable, explicit ack, max 8 deliveries), `Handler` interface | `EventSubject(type) string` (`payment.settled` → `agentpay.events.payment.settled`), `MsgID(eventID) string`, `Disposition(err, numDelivered, max) Ack\|Nak\|Term` |
 | `ratelimit` | Per-agent token bucket (D-42) | `Limiter` interface; `RedisLimiter` (one Lua script), `FailOpen` decorator (Redis error ⇒ allow + metric), `Memory` fake | `TokenBucket(state, now, rate, burst) (next, allowed, retryAfter)`: same math as the Lua script, table-tested against it |
@@ -272,8 +272,8 @@ flowchart BT
 
 ## 5. Deployment
 
-Two loops run the same image and the same schema (D-36). Full charts, values, Argo CD layout, Terraform and runbook:
-[`deployment.md`](deployment.md); this section only shows the shape.
+Compose and Kubernetes share the backend code and schema (D-36). See [deployment.md](deployment.md)
+for the chart contracts, release status and runbook.
 
 ### 5.1 Local (docker compose, D-36)
 
@@ -286,8 +286,8 @@ flowchart LR
         PGC[("postgres :5432")]
         RDC[("redis :6379")]
         NTC[("nats :4222<br/>JetStream")]
-        WEBC["web :3000"]
     end
+    WEBC["web :3000 (separate dev server)"]
     PUB["public testnet facilitator"]
     RPC["Base Sepolia RPC"]
 
@@ -305,13 +305,13 @@ flowchart LR
 
 | Service | Port (container → host) | Image | Notes |
 |---------|------|-------|-------|
-| `agentpayd` | 8080 → 18080, 8081 → 18081 | `apps/backend/Dockerfile` (`CMD=agentpayd`), command `all` | *Added in M1.* Every mode in one process (D-01); a one-shot `migrate` service (same image) runs `agentpayd migrate` first and `agentpayd` starts after it exits 0; healthy when `/readyz` passes on both ports; `/livez`, `/readyz`; `DEMO_MODE=true` (D-51) |
+| `agentpayd` | 8080 → 18080, 8081 → 18081 | `apps/backend/Dockerfile` (`CMD=agentpayd`), command `all` | *Added in M1.* Every mode in one process (D-01); a one-shot `migrate` service (same image) runs `agentpayd migrate` first and `agentpayd` starts after it exits 0; healthy when `/readyz` passes on both ports; `/livez`, `/readyz`; `DEMO_MODE` defaults to `false` (D-51) |
 | `demo-merchant` | 9001 → 19001 | `apps/backend/Dockerfile` (`CMD=demo-merchant`) | *Added in M1.* Five canned APIs keyed by `?ticker=`, test knobs `?delay_ms=` (≤ 30000) and `?fail=1`; upstream only; never exposed to agents directly |
-| `mockfacilitator` | 9002 → 19002 | `apps/backend/Dockerfile` (`CMD=mockfacilitator`) | *Added in M1.* `/verify` (real EIP-712 signature check), `/settle` (records each `(payer, nonce)` once, like the USDC contract), `/supported`; scenario switch `POST /_scenario` (D-04, D-35), bound only with `MOCKFAC_SCENARIOS=true` (compose sets it; only `ok` until M2); fake chain view `POST /rpc` (JSON-RPC: USDC `authorizationState` via `eth_call` today; `eth_getTransactionReceipt`, `eth_getBlockByNumber` in M3) so the reconciler runs unchanged in mock mode (D-04); used by `make demo` (D-51) |
+| `mockfacilitator` | 9002 → 19002 | `apps/backend/Dockerfile` (`CMD=mockfacilitator`) | *Added in M1.* `/verify` (real EIP-712 signature check), `/settle` (records each `(payer, nonce)` once, like the USDC contract), `/supported`; scenario switch `POST /_scenario` (D-04, D-35), bound only with `MOCKFAC_SCENARIOS=true` (enabled in Compose); fake chain view `POST /rpc` so the reconciler runs unchanged in mock mode (D-04); used by `make demo` (D-51) |
 | `postgres` | 5432 → 15432 | `postgres:16` | Named volume `pgdata`; healthcheck `pg_isready`; the only source of truth |
 | `redis` | 6379 → 16379 | `redis:7` | No persistence (`--save "" --appendonly no`, D-42); stopping it is the Redis-outage test |
 | `nats` | 4222 → 14222, monitoring 8222 → 18222 | `nats:2.15.3-alpine` with `-js -sd /data -m 8222` | JetStream file storage on named volume `natsdata` (D-43); healthcheck `/healthz`; stopping it is the NATS-outage test |
-| `web` | 3000 | `apps/web/` | *Added in M5.* Calls `:8080/v1/admin` with the admin token (D-28) |
+| `web` | 3000 | `apps/web/` | Run separately and set `NEXT_PUBLIC_AGENTPAY_API_URL=http://localhost:18080` to reach the Compose API (D-28) |
 
 Host ports sit below 32768 so they never collide with the Linux ephemeral range on CI runners; `pr.yml` maps the
 same host ports, and `config` defaults (`REDIS_URL`, `NATS_URL`) and `infra/compose/.env.example` point at them.
@@ -326,11 +326,11 @@ flowchart LR
         WKD["Deployment worker<br/>replicas 1"]
         WEBD["Deployment web"]
         DMD["demo-merchant<br/>(+ mockfacilitator, optional)"]
-        PGS[("Postgres StatefulSet<br/>gp3 5 GiB (or RDS, D-47)")]
+        PGS[("Postgres StatefulSet<br/>5 GiB (standard on kind, gp3 on EKS)")]
         RDS2[("Redis, no volume")]
-        NTS[("NATS (official chart)<br/>gp3 1 GiB")]
+        NTS[("NATS (official chart)<br/>1 GiB (standard on kind, gp3 on EKS)")]
         MIG["PreSync hook Job:<br/>agentpayd migrate"]
-        ARGO["Argo CD (minimal, D-50)<br/>root app → platform (wave 0) → app (wave 1)"]
+        ARGO["Argo CD (GitOps path, D-50)<br/>root app → platform (wave 0) → app (wave 1)"]
     end
     SSM["SSM Parameter Store<br/>SecureString (D-48)"]
     TF["Terraform<br/>(EKS, Argo CD, Secret)"]
@@ -352,18 +352,17 @@ flowchart LR
     GIT -. "values, Applications" .-> ARGO
 ```
 
-- Two charts (D-44): `agentpay-platform` (Postgres, Redis, NATS; installed first, changes rarely) and `agentpay`
-  (the app; its migrate Job is a `pre-install,pre-upgrade` hook, run by Argo CD as PreSync). The three `agentpayd`
-  modes are separate Deployments of the **same image** with a different `args` (D-01, D-44). Each sets requests/limits, liveness (`/livez`, process only) and readiness
-  (`/readyz`, Postgres only: a Redis or NATS outage must not pull pods out of service).
-- `worker` is `replicas: 1`. During a rolling update two worker pods can overlap, so leadership work is guarded by a
-  Postgres advisory lock (§6), not by the replica count.
-- On EKS, **Argo CD** (installed by Terraform) syncs both charts from GHCR at a pinned version with values from git;
-  a release is a merged version-bump PR, a rollback is `git revert` (D-37, D-50). CI never touches AWS or the cluster.
-- The sandbox values (`values-kind.yaml`, `values-eks.yaml`) set `DEMO_MODE=true` on the `api` Deployment and enable
-  `mockfacilitator`, so the Demo screen works on kind and EKS against the mock facilitator (D-51).
-- No load balancer by default: `kubectl port-forward` for the app and the Argo CD UI (D-46). No ECS, no NAT gateway,
-  no Secrets Manager: secret values live in SSM Parameter Store and reach the cluster only through Terraform (D-48).
+- Install platform then app. The migrate Job uses an explicit Argo CD PreSync hook and Helm
+  pre-install/pre-upgrade hooks. The backend Deployments use the same image with different `args`.
+  Readiness checks PostgreSQL and the schema version. Redis and NATS are outside readiness.
+- The worker has one replica and uses `Recreate`. It serves health and metrics on 8082. Claim
+  leases, conditional writes and consumer deduplication coordinate its background work.
+- Local Helm on kind uses loaded images. The kind Argo CD and EKS paths use pinned OCI charts
+  and image tags plus environment values from Git. The first public GHCR release, OCI-backed
+  kind Argo CD rehearsal, and personal EKS deployment are pending (D-45, D-50).
+- The kind and EKS chart overlays enable the mock facilitator and Demo. The EKS root provisions
+  no load balancer controller. The documented access path is a local port-forward. Terraform
+  reads externally created SSM SecureStrings and supplies the namespace Secret (D-48).
 
 Money safety does not depend on replica counts: every transition is a conditional `UPDATE ... WHERE state = $current`,
 so a second instance can only lose races, not corrupt state.
@@ -377,17 +376,14 @@ so a second instance can only lose races, not corrupt state.
 | api | HTTP handler (:8080) | 1 per request | Rate limit (Redis, fail-open) → idempotency → purchase orchestration **inline** in the request | Idempotency lease, conditional state updates |
 | api (`DEMO_MODE`) | Demo run | 1 per `POST /v1/admin/demo/scenarios/{name}`, plus up to 50 client goroutines in `concurrent-burst` | Runs one scenario inside the admin request; its purchases are ordinary agent requests handled by the row above | `pg_try_advisory_lock(<agentpay-demo>)`: one run at a time, else `409 demo_in_progress` |
 | gateway | HTTP handler (:8081) | 1 per request | verify → upstream → settle | `gateway_sales (payer, nonce)` unique row |
-| worker | Leader | 1 | Holds `pg_try_advisory_lock(<agentpay-worker>)` on a dedicated connection; starts the three loops below only while held | Postgres session lock (released when the pod or connection dies) |
-| worker (leader) | Reconciler | 1 | Every 10 s: resolve `UNKNOWN` payments; every 30 s and at start: restart sweep of orphaned payments | Advisory lock + lease on the idempotency row |
-| worker (leader) | Daily reporter | 1 (part of reconciler loop) | Once per UTC day: chain vs ledger report; purge expired idempotency keys | Advisory lock |
-| worker | Outbox relay | 1 | Every 1 s: claim unpublished rows (`FOR UPDATE SKIP LOCKED`, set a 30 s lease, commit), publish to JetStream with `Nats-Msg-Id = event_id` outside any tx, mark published in a second short tx (D-25) | Claim lease + `SKIP LOCKED` (safe with two pods during a rollout) |
-| worker | Consumers `reconcile-trigger`, `stats` | 1 each | Durable pull consumers, explicit ack, max 8 deliveries (D-43) | JetStream (one delivery in flight per message across pods) + idempotency on `event_id` |
-| api, gateway | Health/metrics | shares :8080 / :8081 (planned: worker serves health + `/metrics` on :8080; today worker mode has no HTTP listener) | `/livez`, `/readyz` (M0); `/metrics` added in M1 | — |
+| worker | Reconciler and recovery | Separate loops | Reconcile due `UNKNOWN` payments on wake-up and periodic polls. Sweep orphaned purchases at startup and periodically. | Conditional writes and purchase leases |
+| worker | Expired idempotency keys | Part of background maintenance | Purges expired completed keys | PostgreSQL |
+| worker | Outbox relay | 1 | Every 1 s: claim unpublished rows (`FOR UPDATE SKIP LOCKED`, set a 30 s lease, commit), publish to JetStream with `Nats-Msg-Id = event_id` outside any tx, mark published in a second short tx (D-25) | Claim lease + `SKIP LOCKED` (safe across overlapping claims) |
+| worker | Event consumers | 1 each | Durable pulls for reconciliation, stats, audit and delivery-exhaustion advisories (D-43) | JetStream acknowledgement and durable deduplication |
+| api, gateway, worker | Health/metrics | :8080 / :8081 / :8082 | `/livez`, `/readyz`, `/metrics` | — |
 
-`agentpayd all` starts every row in one process. Why one worker replica plus a lock: the sweep and reconciler are
-cheap and must not run twice at once (two sweeps could both mark the same `SUBMITTED` payment, harmlessly, but would
-double the RPC load and the noise); the relay and consumers are already safe to run concurrently, so they do not wait for
-the lock. Losing the lock connection stops the leader loops immediately.
+`agentpayd all` starts the service and worker routines in one process. The daily chain report is a separate
+`agentpayd report` command.
 
 Rules:
 
@@ -401,21 +397,11 @@ Rules:
 
 ### 6.1 Graceful shutdown order (SIGTERM)
 
-Kubernetes sends SIGTERM on pod deletion, eviction, rollout and Spot reclaim, then SIGKILL after
-`terminationGracePeriodSeconds`. Every step below must fit inside that grace period (chart value in
-[`deployment.md`](deployment.md); it must be at least the sum of the deadlines below: 32 s in every mode). Locally,
-compose's `stop_grace_period` plays the same role.
-
-| Step | api / gateway | worker | Deadline |
-|------|---------------|--------|----------|
-| 1 | `/readyz` returns 503; keep serving while the Endpoints update propagates | (no traffic) | 5 s |
-| 2 | `http.Server.Shutdown`: stop accepting, drain in-flight requests (equal to the 20 s seller timeout) | Stop consumers: stop fetching, finish the current message, ack or nak it; unacked messages are redelivered after AckWait | 20 s |
-| 3 | Purchases still waiting at the deadline: request ctx cancels; a payment already `SUBMITTED` is written `UNKNOWN` with a detached context (`context.WithoutCancel`) | Flush relay: finish publishing and marking the current claimed batch, or leave it (the claim lease expires and it is retried); never claim a new one | within step 2 |
-| 4 | — | Reconciler/sweep finish the current item; release the advisory lock | 5 s |
-| 5 | Close the pgx pool, Redis and NATS clients, exit 0 | same | 2 s |
-
-As built in M0, `internal/app` implements steps 1, 2 and 5 for api/gateway (5 s drain delay, then a 20 s
-`http.Server.Shutdown`; the pool is closed on exit); the worker has no in-flight work yet and stops at once.
+On SIGTERM the HTTP listeners fail readiness, wait 5 s for endpoint updates, then allow up to
+20 s for HTTP shutdown within the 32 s pod grace period. The background loops receive cancellation
+at the same time. JetStream can redeliver unacknowledged messages, and unfinished outbox claims
+become eligible again after lease expiry. The worker has no separate relay flush phase. Compose's
+`stop_grace_period` is the local equivalent.
 
 Anything cut off harder than this (SIGKILL at the grace deadline, OOM kill, node loss) is the crash case, covered by
 [`system-design.md` §5](system-design.md#5-crash-and-failure-matrix).
@@ -457,8 +443,7 @@ What scales today without code changes (defaults stay at 1, D-46):
 
 - **api, gateway:** stateless; `replicas: 2` works because all coordination is in Postgres and the rate-limit bucket is
   shared in Redis. The single node (max 2, D-46) is the real ceiling.
-- **worker:** stays at 1. A second replica is safe (advisory lock, `SKIP LOCKED`, shared durable consumers) but adds
-  nothing at this load.
+- **worker:** the Helm schema fixes the replica count at one and the Deployment uses `Recreate`.
 - **Postgres** is the bottleneck by design: the pgx pool per pod × replicas must stay under `max_connections`.
 
 What would change after 1.0 (none of it is in v1, D-07):

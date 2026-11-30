@@ -55,9 +55,9 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 19/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 9/10 | 0.5 | In progress | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 24/25 | 1 | In progress | `v0.5.0` |
-| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 12/35 | 1.5 | In progress | `v0.6.0` |
+| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 13/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 1/12 | 0.5 | In progress | `v1.0.0` |
-| **Total** | | **132/173** | **6.5** | | |
+| **Total** | | **133/173** | **6.5** | | |
 
 ---
 
@@ -297,7 +297,7 @@ nothing is debugged on a cluster that bills by the hour.
   - [ ] 6.5.4 Rollback by `git revert` of the bump commit → Argo CD syncs back to the previous pinned versions, the Applications return to Synced/Healthy, a mock or smoke purchase works; `argocd app history` and the revert commit linked
   - [ ] 6.5.5 Teardown order verified and encoded in `make eks-down`: delete the root Application with cascade, then delete the PVCs it leaves behind (`Prune=false` and StatefulSet claims) and wait until their EBS volumes are gone (any `Retain` volume is deleted explicitly), then `terraform destroy`; state bucket and budget stay; record hours up and cost from Cost Explorer (or the pricing estimate if not yet billed) → `terraform state list` empty; no leftover EBS volumes, ENIs or load balancers; the budget still exists in AWS Budgets; evidence in memory.md
 - [ ] **6.6 Docs sync and exit review**
-  - [ ] 6.6.1 Re-read deployment.md, architecture.md (deployment view) and D-42..D-50 against the charts, `infra/gitops/`, Terraform and Makefile; fix whichever is wrong → diff reviewed
+  - [x] 6.6.1 Re-read deployment.md, architecture.md (deployment view) and D-42..D-50 against the charts, `infra/gitops/`, Terraform and Makefile; fix whichever is wrong → diff reviewed (#44)
   - [ ] 6.6.2 M6 exit review: link evidence, update CHANGELOG.md and memory.md (hook mapping Helm → Argo CD, sync waves, Spot and arm64 notes, EKS cost, teardown order), tag `v0.6.0` (first charts and images in GHCR, first GitOps release on EKS) → all criteria linked, tag exists
 
 ---
