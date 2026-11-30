@@ -114,7 +114,7 @@ func TestOutboxDrainsAfterNatsOutage(t *testing.T) {
 	}
 	waitOutbox(t, func() bool { return readOutageMetric(t, api, "agentpay_outbox_pending") == 0 })
 	waitOutbox(t, func() bool {
-		key := "stats:overview:v1:" + time.Now().UTC().Format(time.DateOnly) + ":7"
+		key := "agentpay:cache:stats:overview:v1:" + time.Now().UTC().Format(time.DateOnly) + ":7"
 		cached := stack.mustRun(t, "exec", "-T", "redis", "redis-cli", "--raw", "GET", key)
 		return json.Unmarshal([]byte(cached), &overview) == nil && overview.TxCount == initialTransactions+count
 	})
