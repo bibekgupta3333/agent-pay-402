@@ -663,13 +663,13 @@ flowchart LR
 
 ```bash
 terraform -chdir=infra/terraform/bootstrap init && terraform -chdir=infra/terraform/bootstrap apply   # once per account
-AGENTPAY_AWS_ACCOUNT_ID=<personal-account> make eks-up  # terraform -chdir=infra/terraform/eks init/apply; aws eks update-kubeconfig --name agentpay
+AGENTPAY_AWS_ACCOUNT_ID=123456789012 make eks-up  # terraform -chdir=infra/terraform/eks init/apply; aws eks update-kubeconfig --name agentpay
 make argocd-password    # prints the initial admin password
 make argocd-ui          # port-forward https://localhost:8443; watch root → platform → agentpay go Synced/Healthy
 kubectl -n agentpay port-forward svc/agentpay-web 3000:3000      # dashboard
 ```
 
-A cold `make eks-up` takes roughly 15–20 minutes (control plane ≈ 10, node group, then Argo CD syncs in a few
+Replace the sample account ID with the ID for your personal `agentpay` profile. A cold `make eks-up` takes roughly 15–20 minutes (control plane ≈ 10, node group, then Argo CD syncs in a few
 minutes). Rotate the admin password once (`argocd account update-password`), then delete
 `argocd-initial-admin-secret`.
 
