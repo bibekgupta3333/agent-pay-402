@@ -50,16 +50,17 @@ func TestConsumersSurviveRestart(t *testing.T) {
 
 	stop := startEventWorker(t, pool, clk, nil, func() {}, "first")
 	publish(unknown, beforeID, payload)
-	reconcileBefore := waitConsumerAcks(t, js, events.ReconcileConsumer, 1)
-	statsBefore := waitConsumerAcks(t, js, events.StatsConsumer, 1)
+	reconcileBefore := waitConsumerAcks(t, js, events.ReconcileConsumer, 1, 5*time.Second)
+	statsBefore := waitConsumerAcks(t, js, events.StatsConsumer, 1, 5*time.Second)
 	stop()
 
 	publish(unknown, unknownID, payload)
 	publish(auditSubject, settledID, auditPayload)
 	restartedCache := cache.NewMemory(clk)
 	startEventWorker(t, pool, clk, restartedCache, func() {}, "restarted")
-	reconcileAfter := waitConsumerAcks(t, js, events.ReconcileConsumer, 2)
-	statsAfter := waitConsumerAcks(t, js, events.StatsConsumer, 3)
+	// A pull already waiting at broker shutdown can own a delivery until its 30 s AckWait.
+	reconcileAfter := waitConsumerAcks(t, js, events.ReconcileConsumer, 2, 45*time.Second)
+	statsAfter := waitConsumerAcks(t, js, events.StatsConsumer, 3, 45*time.Second)
 	if !reconcileBefore.Created.Equal(reconcileAfter.Created) || !statsBefore.Created.Equal(statsAfter.Created) {
 		t.Fatal("restart recreated a durable consumer")
 	}
@@ -168,16 +169,16 @@ func startEventTask(t *testing.T, run func(context.Context) error) func() {
 	return stop
 }
 
-func waitConsumerAcks(t *testing.T, js jetstream.JetStream, name string, count uint64) *jetstream.ConsumerInfo {
+func waitConsumerAcks(t *testing.T, js jetstream.JetStream, name string, count uint64, timeout time.Duration) *jetstream.ConsumerInfo {
 	t.Helper()
 	var info *jetstream.ConsumerInfo
-	waitForEventWorker(t, 5*time.Second, name+" acknowledgments", func(ctx context.Context) bool {
+	waitForEventWorker(t, timeout, name+" acknowledgments", func(ctx context.Context) bool {
 		consumer, err := js.Consumer(ctx, events.StreamName, name)
 		if err != nil {
 			return false
 		}
 		info = consumer.CachedInfo()
-		return info.AckFloor.Consumer == count && info.NumAckPending == 0 && info.NumPending == 0
+		return info.AckFloor.Consumer >= count && info.NumAckPending == 0 && info.NumPending == 0
 	})
 	if cfg := info.Config; cfg.Durable != name || cfg.AckPolicy != jetstream.AckExplicitPolicy || cfg.MaxDeliver != 8 {
 		t.Fatalf("%s configuration: %+v", name, cfg)

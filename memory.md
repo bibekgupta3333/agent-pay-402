@@ -2,6 +2,11 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Hosted nightly
+
+- The mock fault suite, both worker SIGKILL cases, and 20 reservation stress repetitions passed in [the hosted nightly](https://github.com/bibekgupta3333/agent-pay-402/actions/runs/46347623696).
+- The consumer restart fixture waits through JetStream's 30-second acknowledgment deadline. It still checks the exact committed event IDs and durable creation timestamps.
+
 ## Chart and operator walkthrough
 
 - The web container returned 200 for `/livez` and `/readyz` on a read-only root filesystem. Both chart schemas accepted all profiles and rejected planted invalid values.
