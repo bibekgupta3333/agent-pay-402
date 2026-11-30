@@ -93,6 +93,9 @@ func (p paymentReplay) appendViolation(violations []Violation) []Violation {
 	if detail == "" && p.current != p.stored {
 		detail = fmt.Sprintf("history ends at %s, stored state is %s", p.current, p.stored)
 	}
+	if detail == "" && p.stored == payment.StateApproved {
+		detail = "APPROVED cannot be a committed state"
+	}
 	if p.id == "" || detail == "" {
 		return violations
 	}

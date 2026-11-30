@@ -92,7 +92,13 @@ func TestAuditDetectsPlantedViolations(t *testing.T) {
 	t.Run("INV-2 drifted counter", func(t *testing.T) {
 		db, agent := newFixture(t)
 		exec(t, db, "UPDATE budgets SET limit_amount = 10, spent = 1")
-		requireFinding(t, db, "INV-2", "agent "+agent, "spent=1; ledger reserved=0, spent=0")
+		requireFinding(t, db, "INV-2", "agent "+agent, "budget reserved=0, spent=1")
+	})
+
+	t.Run("INV-2 funding drift", func(t *testing.T) {
+		db, agent := newFixture(t)
+		exec(t, db, "UPDATE budgets SET limit_amount = 10")
+		requireFinding(t, db, "INV-2", "agent "+agent, "available=10; ledger reserved=0, spent=0, available=0")
 	})
 
 	t.Run("INV-3 over limit", func(t *testing.T) {
@@ -150,6 +156,37 @@ func TestAuditDetectsPlantedViolations(t *testing.T) {
 		requireFinding(t, db, "INV-5", "payment "+id, "DENIED: reserved=50000 (want 0)")
 	})
 
+	t.Run("INV-5 unmatched hold", func(t *testing.T) {
+		db, agent := newFixture(t)
+		budgets := budget.New(ledger.New(db), clock.System{})
+		err := store.New(db).WithTx(t.Context(), func(tx pgx.Tx) error {
+			if err := budgets.Fund(t.Context(), tx, agent, price); err != nil {
+				return err
+			}
+			post(t, db, tx, ledger.Entry{
+				Kind: ledger.KindReserve,
+				Postings: []ledger.Posting{
+					{Account: "agent:" + agent + ":available", Amount: -price},
+					{Account: "agent:" + agent + ":reserved", Amount: price},
+				},
+			}, nil)
+			exec(t, tx, "UPDATE budgets SET reserved = $1 WHERE agent_id = $2", price, agent)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireFinding(t, db, "INV-5", "agent "+agent, "budget reserved=50000, in-flight payment total=0")
+	})
+
+	t.Run("INV-5 wide reservation total", func(t *testing.T) {
+		db, agent := newFixture(t)
+		first := newPayment(t, db, agent, "first")
+		second := newPayment(t, db, agent, "second")
+		exec(t, db, "UPDATE payments SET state = 'RESERVED', amount = $1 WHERE id IN ($2, $3)", money.Max, first, second)
+		requireFinding(t, db, "INV-5", "agent "+agent, "budget reserved=0, in-flight payment total=18446744073709551614")
+	})
+
 	t.Run("INV-6 illegal history", func(t *testing.T) {
 		db, agent := newFixture(t)
 		illegal := newPayment(t, db, agent, "illegal")
@@ -159,6 +196,23 @@ func TestAuditDetectsPlantedViolations(t *testing.T) {
 			illegal, mismatch)
 		requireFinding(t, db, "INV-6", "payment "+illegal, "illegal transition")
 		requireFinding(t, db, "INV-6", "payment "+mismatch, "history ends at APPROVED, stored state is CREATED")
+	})
+
+	t.Run("INV-6 committed approval", func(t *testing.T) {
+		db, agent := newFixture(t)
+		id := newPayment(t, db, agent, "approved")
+		err := store.New(db).WithTx(t.Context(), func(tx pgx.Tx) error {
+			exec(t, tx, "ALTER TABLE payments DISABLE TRIGGER payments_no_committed_approved")
+			exec(t, tx, "UPDATE payments SET state = 'APPROVED', version = version + 1 WHERE id = $1", id)
+			exec(t, tx, `INSERT INTO payment_events (payment_id, from_state, to_state, event)
+				VALUES ($1, 'CREATED', 'APPROVED', 'policy_allow')`, id)
+			exec(t, tx, "ALTER TABLE payments ENABLE TRIGGER payments_no_committed_approved")
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireFinding(t, db, "INV-6", "payment "+id, "APPROVED cannot be a committed state")
 	})
 }
 

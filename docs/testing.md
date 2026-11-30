@@ -297,11 +297,11 @@ docs-sync leaf (WBS 2.8.1) makes them agree.
 | ID | Invariant | Check (sketch) |
 |---|---|---|
 | INV-1 | **Balanced ledger.** Every journal entry's postings sum to zero (D-09) | `SELECT entry_id FROM postings GROUP BY entry_id HAVING SUM(amount) <> 0` |
-| INV-2 | **Counters equal ledger.** For each agent, `budgets.reserved` = balance of `agent:{id}:reserved` and `budgets.spent` = balance of `agent:{id}:spent` (D-11) | join `budgets` with summed postings per account; any difference |
+| INV-2 | **Counters equal ledger.** For each agent, available, reserved, and spent counters agree with their ledger accounts (D-11) | Compare `limit_amount - reserved - spent` against available postings and compare the other two counters directly |
 | INV-3 | **No overspend.** `reserved ≥ 0`, `spent ≥ 0`, `reserved + spent ≤ limit` for every agent (D-12) | `SELECT agent_id FROM budgets WHERE reserved < 0 OR spent < 0 OR reserved + spent > "limit"` |
 | INV-4 | **No duplicate settlement.** At most one `SETTLED` payment per `(payer, nonce)` and per `(agent, idempotency key)`; non-null `tx_hash` values are unique (D-15, D-16) | `GROUP BY payer, nonce HAVING COUNT(*) FILTER (WHERE state='SETTLED') > 1`, same for keys and tx hashes |
-| INV-5 | **Reservation matches state.** Payments in `RESERVED`, `SIGNED`, `SUBMITTED`, `UNKNOWN` hold exactly their amount in reserved; `SETTLED` has exactly one settle entry and no residual reservation; `DENIED`/`FAILED` have zero net reserved (D-10, D-17) | per-payment sum of postings on the agent's reserved/spent accounts vs state |
-| INV-6 | **Legal history.** Each payment's `payment_events` sequence is a valid path through `Next()` from `CREATED`, and the last event matches `payments.state` (D-13) | done in Go: load events, replay through the pure `Next` table |
+| INV-5 | **Reservation matches state.** Payments in `RESERVED`, `SIGNED`, `SUBMITTED`, `UNKNOWN` hold their full amount. `SETTLED` has one settle entry and no residual reservation. `DENIED` and `FAILED` hold zero (D-10, D-17) | Compare each payment's postings with its state and reconcile each agent's total reserved balance with in-flight payments |
+| INV-6 | **Legal history.** The payment history follows `Next()` from `CREATED` and ends in the stored state. `APPROVED` may appear in history as part of reservation but cannot persist as the current state (D-13) | Replay events and check the stored state |
 
 `TestAuditDetectsPlantedViolations` inserts one fixture per invariant (an unbalanced entry with the trigger disabled, a
 drifted counter, an over-limit budget, two settled payments with one nonce, a stray reservation, an illegal event

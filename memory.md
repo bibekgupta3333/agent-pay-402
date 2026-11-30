@@ -7,6 +7,8 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 - The audit uses a read-only repeatable-read snapshot so concurrent commits cannot make budget counters appear
   out of sync with the ledger. It replays payment history through the same pure transition table as the store.
 - The command reads `DATABASE_URL` and exits nonzero when it finds a violation or cannot complete the check.
+- Audit checks the available ledger balance as well as reserved and spent. The agent-wide reservation check catches
+  holds with no associated payment.
 
 ## Sandbox replay review
 
