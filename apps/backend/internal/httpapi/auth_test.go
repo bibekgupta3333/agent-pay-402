@@ -259,3 +259,40 @@ func TestNewAuthenticatorPanicsOnNilLookup(t *testing.T) {
 	}()
 	httpapi.NewAuthenticator(nil, config.NewSecret([]byte("x")))
 }
+
+func TestAdminRoutesRequireToken(t *testing.T) {
+	router, _ := authRouter(t, newFakeKeys(), adminToken)
+	const localOrigin = "http://localhost:3000"
+	preflight := func(path, origin string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodOptions, path, nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+		req.Header.Set("Access-Control-Request-Headers", "authorization")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	allowed := preflight("/v1/admin/ping", localOrigin)
+	if allowed.Code != http.StatusNoContent || allowed.Header().Get("Access-Control-Allow-Origin") != localOrigin ||
+		!strings.Contains(allowed.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
+		t.Fatalf("local preflight = %d %v", allowed.Code, allowed.Header())
+	}
+	for _, rejected := range []*httptest.ResponseRecorder{
+		preflight("/v1/admin/ping", "http://elsewhere.test:3000"),
+		preflight("/v1/whoami", localOrigin),
+	} {
+		if rejected.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Fatalf("unexpected CORS permissions: %v", rejected.Header())
+		}
+	}
+	denied := get(router, "/v1/admin/ping", map[string]string{"Origin": localOrigin})
+	if denied.Code != http.StatusUnauthorized || denied.Header().Get("Access-Control-Allow-Origin") != localOrigin {
+		t.Fatalf("request without token = %d %v", denied.Code, denied.Header())
+	}
+	authorized := get(router, "/v1/admin/ping", map[string]string{
+		"Origin": localOrigin, "Authorization": "Bearer " + adminToken,
+	})
+	if authorized.Code != http.StatusOK || authorized.Header().Get("Access-Control-Allow-Origin") != localOrigin {
+		t.Fatalf("authorized local request = %d %v", authorized.Code, authorized.Header())
+	}
+}

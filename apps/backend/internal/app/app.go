@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/adminpayments"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budgetapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/cache"
@@ -22,6 +23,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ratelimit"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/statsapi"
 )
 
 // Shutdown budget (D-49, architecture §6.1). Pods get terminationGracePeriodSeconds: 32,
@@ -74,8 +76,10 @@ type Deps struct {
 	// GatewayNonceClaims persist payer/nonce replay protection before forwarding paid requests.
 	GatewayNonceClaims gateway.NonceClaims
 	// Purchases serves POST /v1/purchases and GET /v1/purchases/:id on the api server.
-	Purchases purchase.API
-	Budgets   *budgetapi.Handler
+	Purchases     purchase.API
+	Budgets       *budgetapi.Handler
+	AdminPayments *adminpayments.Handler
+	Stats         *statsapi.Handler
 	// PurchaseLimiter checks authenticated purchase POSTs. nil disables rate limiting.
 	PurchaseLimiter ratelimit.Limiter
 
@@ -215,6 +219,12 @@ func (a *App) apiServer() *Server {
 		}
 		if a.deps.Budgets != nil {
 			a.deps.Budgets.Register(rt.Agent, rt.Admin)
+		}
+		if a.deps.AdminPayments != nil {
+			a.deps.AdminPayments.Register(rt.Admin)
+		}
+		if a.deps.Stats != nil {
+			a.deps.Stats.Register(rt.Admin)
 		}
 		if a.deps.Agents != nil {
 			agent.NewHandler(a.deps.Agents).Register(rt.Admin)

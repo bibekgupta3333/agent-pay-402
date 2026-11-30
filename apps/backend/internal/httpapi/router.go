@@ -77,6 +77,9 @@ func NewRouter(deps Deps) *Router {
 	}
 	mw = append(mw, RequestLogger(deps.Log, deps.Clock), Recovery(deps.Log), Problems(deps.Log))
 	r.Use(mw...)
+	if deps.Auth != nil {
+		r.Use(LocalAdminCORS())
+	}
 	r.NoRoute(func(c *gin.Context) { Abort(c, NewError(CodeNotFound, "no such route")) })
 	r.NoMethod(func(c *gin.Context) {
 		// RFC 9110 §15.5.6: a 405 lists the methods the path does accept. Routes are read

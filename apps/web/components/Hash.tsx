@@ -3,10 +3,12 @@
 import { useRef, useState } from "react";
 import styles from "./ui.module.css";
 
-export function Hash({ value, label = "hash" }: { value: string; label?: string }) {
+export function Hash({ value, label = "hash", truncate = true }: {
+  value: string; label?: string; truncate?: boolean;
+}) {
   const [feedback, setFeedback] = useState<{ value: string; message: string }>();
   const copyRequest = useRef(0);
-  const abbreviated = value.length > 11;
+  const abbreviated = truncate && value.length > 11;
   const display = abbreviated ? value.slice(0, 6) + "…" + value.slice(-4) : value;
 
   async function copy() {

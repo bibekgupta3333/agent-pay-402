@@ -16,7 +16,7 @@ export type Budget = {
 };
 
 export type Policy = {
-  per_tx_max?: AtomicUnits | null;
+  per_purchase_max?: AtomicUnits | null;
   daily_limit?: AtomicUnits | null;
 };
 

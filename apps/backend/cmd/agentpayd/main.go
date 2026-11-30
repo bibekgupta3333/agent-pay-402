@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/adminpayments"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/app"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budget"
@@ -33,6 +34,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ratelimit"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/signer"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/statsapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/version"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/migrations"
@@ -118,6 +120,10 @@ func run() int {
 		return 1
 	}
 	defer pool.Close()
+	if cmd.Mode == app.ModeAPI || cmd.Mode == app.ModeAll {
+		deps.AdminPayments = adminpayments.NewHandler(pool)
+		deps.Stats = statsapi.NewHandler(pool, deps.Clock, deps.CatalogCache)
+	}
 	deps.Catalog = catalog.NewPostgresRepository(pool) // D-24: read-only, seeded by migration
 	if err := configurePurchases(cmd.Mode, pool, &deps); err != nil {
 		log.ErrorContext(ctx, "configure purchases", "err", err)
