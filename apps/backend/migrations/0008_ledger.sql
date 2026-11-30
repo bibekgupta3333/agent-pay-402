@@ -1,0 +1,70 @@
+-- 0008_ledger: append-only double-entry journal (D-09, D-10).
+CREATE TABLE accounts (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  code        TEXT NOT NULL UNIQUE,
+  kind        TEXT NOT NULL CHECK (kind IN ('treasury', 'external', 'agent_available',
+                                            'agent_reserved', 'agent_spent', 'merchant_revenue')),
+  agent_id    UUID REFERENCES agents(id),
+  merchant_id UUID REFERENCES merchants(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((kind IN ('agent_available', 'agent_reserved', 'agent_spent')) = (agent_id IS NOT NULL)),
+  CHECK ((kind = 'merchant_revenue') = (merchant_id IS NOT NULL))
+);
+
+CREATE TABLE journal_entries (
+  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('fund', 'reserve', 'settle', 'release', 'sale', 'reversal')),
+  -- The payment and gateway sale tables arrive in later migrations.
+  payment_id UUID,
+  sale_id    UUID,
+  reverses   BIGINT REFERENCES journal_entries(id),
+  memo       TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX journal_entries_payment ON journal_entries (payment_id) WHERE payment_id IS NOT NULL;
+
+CREATE TABLE postings (
+  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  entry_id   BIGINT NOT NULL REFERENCES journal_entries(id),
+  account_id BIGINT NOT NULL REFERENCES accounts(id),
+  amount     BIGINT NOT NULL CHECK (amount <> 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX postings_entry ON postings (entry_id);
+CREATE INDEX postings_account ON postings (account_id);
+
+CREATE TRIGGER journal_entries_append_only BEFORE UPDATE OR DELETE ON journal_entries
+  FOR EACH ROW EXECUTE FUNCTION forbid_mutation();
+CREATE TRIGGER postings_append_only BEFORE UPDATE OR DELETE ON postings
+  FOR EACH ROW EXECUTE FUNCTION forbid_mutation();
+CREATE TRIGGER journal_entries_no_truncate BEFORE TRUNCATE ON journal_entries
+  FOR EACH STATEMENT EXECUTE FUNCTION forbid_mutation();
+CREATE TRIGGER postings_no_truncate BEFORE TRUNCATE ON postings
+  FOR EACH STATEMENT EXECUTE FUNCTION forbid_mutation();
+
+-- Check each entry that received postings after all its legs have been inserted.
+CREATE FUNCTION check_entry_balanced() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  total NUMERIC;
+  posting_count BIGINT;
+BEGIN
+  EXECUTE format('SELECT SUM(amount), COUNT(*) FROM %I.postings WHERE entry_id = $1', TG_TABLE_SCHEMA)
+    INTO total, posting_count USING NEW.entry_id;
+  IF total <> 0 OR posting_count < 2 THEN
+    RAISE EXCEPTION 'journal entry % unbalanced: sum=% postings=%', NEW.entry_id, total, posting_count
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'postings_balanced';
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_entry_balanced();
+
+INSERT INTO accounts (code, kind) VALUES ('treasury', 'treasury'), ('chain:inbound', 'external');
+
+INSERT INTO accounts (code, kind, agent_id)
+  SELECT 'agent:' || a.id || ':' || v.kind, 'agent_' || v.kind, a.id
+  FROM agents a CROSS JOIN (VALUES ('available'), ('reserved'), ('spent')) v(kind);
+
+INSERT INTO accounts (code, kind, merchant_id)
+  SELECT 'merchant:' || id || ':revenue', 'merchant_revenue', id FROM merchants;

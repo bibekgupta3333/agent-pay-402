@@ -1,0 +1,127 @@
+//go:build integration
+
+package store
+
+import (
+	"context"
+	"errors"
+	"math"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/migrations"
+)
+
+const ledgerRevenueAccount = "merchant:0193a0b0-0000-7000-8000-000000000001:revenue"
+
+func TestPostingsAreAppendOnly(t *testing.T) {
+	pool := migratedLedgerDB(t)
+	ctx := t.Context()
+	tx := beginLedgerTx(t, pool)
+	entry := insertLedgerEntry(t, tx)
+	// Separate statements must be able to insert individually unbalanced legs.
+	insertLedgerPosting(t, tx, entry, "chain:inbound", -50_000)
+	insertLedgerPosting(t, tx, entry, ledgerRevenueAccount, 50_000)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit balanced entry: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		sql  string
+	}{
+		{"update posting", "UPDATE postings SET amount = amount + 1"},
+		{"delete posting", "DELETE FROM postings"},
+		{"truncate postings", "TRUNCATE postings"},
+		{"update entry", "UPDATE journal_entries SET memo = 'changed'"},
+		{"delete entry", "DELETE FROM journal_entries"},
+		{"truncate ledger", "TRUNCATE journal_entries, postings"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := pool.Exec(t.Context(), tc.sql)
+			requireLedgerSQLState(t, err, "23001") // restrict_violation
+		})
+	}
+	if n := count(t, pool, "SELECT count(*) FROM journal_entries"); n != 1 {
+		t.Fatalf("journal entries = %d, want 1", n)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM postings"); n != 2 {
+		t.Fatalf("postings = %d, want 2", n)
+	}
+}
+
+func TestUnbalancedEntryFailsAtCommit(t *testing.T) {
+	pool := migratedLedgerDB(t)
+	ctx := t.Context()
+	tx := beginLedgerTx(t, pool)
+	first, second := insertLedgerEntry(t, tx), insertLedgerEntry(t, tx)
+
+	// The transaction sums to zero overall, but each journal entry is unbalanced.
+	// Each entry's total also falls outside the BIGINT range.
+	insertLedgerPosting(t, tx, first, "chain:inbound", math.MinInt64)
+	insertLedgerPosting(t, tx, first, ledgerRevenueAccount, -1)
+	insertLedgerPosting(t, tx, second, "chain:inbound", math.MaxInt64)
+	insertLedgerPosting(t, tx, second, ledgerRevenueAccount, 2)
+
+	pgErr := requireLedgerSQLState(t, tx.Commit(ctx), "23514") // check_violation
+	if pgErr.ConstraintName != "postings_balanced" {
+		t.Fatalf("commit failed on constraint %q, want postings_balanced", pgErr.ConstraintName)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM journal_entries"); n != 0 {
+		t.Fatalf("journal entries after rejected commit = %d, want 0", n)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM postings"); n != 0 {
+		t.Fatalf("postings after rejected commit = %d, want 0", n)
+	}
+}
+
+func migratedLedgerDB(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool := freshDB(t)
+	if _, err := NewMigrator(pool, migrations.FS, nil).Migrate(t.Context()); err != nil {
+		t.Fatalf("migrate ledger: %v", err)
+	}
+	return pool
+}
+
+func beginLedgerTx(t *testing.T, pool *pgxpool.Pool) pgx.Tx {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin ledger transaction: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = tx.Rollback(context.Background())
+	})
+	return tx
+}
+
+func insertLedgerEntry(t *testing.T, tx pgx.Tx) int64 {
+	t.Helper()
+	var id int64
+	if err := tx.QueryRow(t.Context(), "INSERT INTO journal_entries (kind) VALUES ('sale') RETURNING id").Scan(&id); err != nil {
+		t.Fatalf("insert journal entry: %v", err)
+	}
+	return id
+}
+
+func insertLedgerPosting(t *testing.T, tx pgx.Tx, entry int64, account string, amount int64) {
+	t.Helper()
+	const query = `INSERT INTO postings (entry_id, account_id, amount)
+		VALUES ($1, (SELECT id FROM accounts WHERE code = $2), $3)`
+	if _, err := tx.Exec(t.Context(), query, entry, account, amount); err != nil {
+		t.Fatalf("insert posting: %v", err)
+	}
+}
+
+func requireLedgerSQLState(t *testing.T, err error, code string) *pgconn.PgError {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != code {
+		t.Fatalf("got %v, want PostgreSQL SQLSTATE %s", err, code)
+	}
+	return pgErr
+}
