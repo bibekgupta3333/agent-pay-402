@@ -56,7 +56,15 @@ func newClient(t *testing.T, h http.HandlerFunc, opts HTTPClientOptions) *HTTPCl
 
 func newClientFor(t *testing.T, base string, opts HTTPClientOptions) *HTTPClient {
 	t.Helper()
-	opts.VerifyTimeout, opts.SettleTimeout, opts.SupportedTimeout = testTimeout, testTimeout, testTimeout
+	if opts.VerifyTimeout == 0 {
+		opts.VerifyTimeout = testTimeout
+	}
+	if opts.SettleTimeout == 0 {
+		opts.SettleTimeout = testTimeout
+	}
+	if opts.SupportedTimeout == 0 {
+		opts.SupportedTimeout = testTimeout
+	}
 	c, err := NewHTTPClient(base, opts)
 	if err != nil {
 		t.Fatalf("NewHTTPClient: %v", err)
