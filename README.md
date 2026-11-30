@@ -4,14 +4,10 @@
 agents discover, buy and consume paid APIs on their own, inside budgets and spending policies, with idempotent payment
 processing, a double-entry ledger and settlement reconciliation. Testnet only: USDC on Base Sepolia.
 
-> **Status:** The local sandbox demo is available on Docker Compose. The deployment guide covers the personal EKS rehearsal.
+[![Watch the AgentPay walkthrough on YouTube](https://img.youtube.com/vi/EsmxjySNFo8/maxresdefault.jpg)](https://youtu.be/EsmxjySNFo8)
 
-## Video walkthrough
-
-[Watch the AgentPay technical walkthrough on YouTube](https://youtu.be/EsmxjySNFo8)
-
-Follow a research agent with a $1 sandbox budget through x402 purchases, duplicate retries, concurrent spending,
-and recovery after a lost settlement response.
+▶ **[Watch the walkthrough on YouTube](https://youtu.be/EsmxjySNFo8)** to follow a research agent with a $1 sandbox
+budget through x402 purchases, duplicate retries, concurrent spending, and recovery after a lost settlement response.
 
 ## Quick start
 
