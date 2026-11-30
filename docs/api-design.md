@@ -262,17 +262,16 @@ transaction**: if D-12 updates zero rows it rolls back and a new transaction rec
 `response` is the upstream passthrough. Only `content-type` is copied (no cookies, no hop-by-hop headers).
 If the content type is JSON and parses, it is in `body`; otherwise it is base64 in `body_base64`. Bodies over
 1 MiB are cut and `truncated: true` is set. The gateway settles only on an upstream `2xx` (D-05), so a `200`
-here always carries an upstream `2xx`; any other upstream status ends as `502 upstream_failed` with the upstream
-reply in the problem's `response` member.
+here always carries an upstream `2xx`. After the signed request is sent, a non-2xx response or missing or invalid
+settlement confirmation is uncertain: the API persists `UNKNOWN` and returns `202`.
 
 **Other outcomes**
 
 | HTTP | `payment.state` | Body |
 |------|-----------------|------|
 | `409` | `PENDING` (not returned by POST) | problem `request_in_progress`; `Retry-After` is set while the original request is executing. GET returns the current `PENDING` envelope with `202` |
-| `202` | `UNKNOWN` | The processor outcome is uncertain; the payment envelope is persisted and replayed without another processor call. Later reconciliation is a separate milestone |
+| `202` | `UNKNOWN` | A signed gateway request returned non-2xx or its settlement outcome is uncertain; the payment envelope is persisted and replayed without another processor call. Later reconciliation is a separate milestone |
 | `422` | `DENIED` | problem `insufficient_budget` / `policy_denied` / `price_exceeds_max`, with `payment_id` |
-| `502` | `FAILED` | problem `upstream_failed` / `payment_failed`; reservation released |
 
 Settled results replay for the key. `UNKNOWN` results replay as the same payment with its current state and never
 start processing again. `GET /v1/purchases/{id}` returns the current envelope; its response is populated after a
