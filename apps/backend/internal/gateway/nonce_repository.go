@@ -10,8 +10,8 @@ import (
 )
 
 // NonceClaims prevents a payer from replaying a signed payment authorization.
-// A claim stays durable after a successful upstream response and is released only
-// when the gateway knows the upstream did not return a successful response.
+// A claim stays durable once an upstream request may have been sent. It is released only
+// when the gateway knows the request was not sent upstream.
 type NonceClaims interface {
 	Claim(ctx context.Context, payer, nonce string) (bool, error)
 	Release(ctx context.Context, payer, nonce string) error
@@ -58,8 +58,8 @@ func (s *PostgresNonceClaims) Claim(ctx context.Context, payer, nonce string) (b
 	return tag.RowsAffected() == 1, nil
 }
 
-// Release removes the pair after the handler has established that the upstream
-// did not return 2xx. It is safe to call when the claim is already absent.
+// Release removes the pair when the handler establishes that no upstream request was sent.
+// It is safe to call when the claim is already absent.
 func (s *PostgresNonceClaims) Release(ctx context.Context, payer, nonce string) error {
 	if _, err := s.db.Exec(ctx, releaseNonceSQL, strings.ToLower(payer), strings.ToLower(nonce)); err != nil {
 		return fmt.Errorf("release gateway nonce: %w", err)

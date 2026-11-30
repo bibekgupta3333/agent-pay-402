@@ -413,4 +413,7 @@ If Postgres cannot establish the claim, fail closed before forwarding.
 `GATEWAY_INTERNAL_URL`. The buyer makes the x402 V2 request through the internal gateway service. Migration
 `0007_gateway_nonce_claims.sql` stores normalized `(payer, nonce)` pairs under a primary key so concurrent replicas
 and process restarts reject replay before upstream forwarding. Settlement responses reject malformed nonempty
-transaction hashes before those values can be stored on an `UNKNOWN` purchase.
+transaction hashes before those values can be stored on an `UNKNOWN` purchase. Before verification, the gateway
+also requires the optional x402 V2 `resource.url` to match the canonical public URL of the requested path and query.
+Once a request may have reached the merchant, keep its payer/nonce claim even if the merchant returns non-2xx or
+the response cannot be read; that response can follow a partial side effect.

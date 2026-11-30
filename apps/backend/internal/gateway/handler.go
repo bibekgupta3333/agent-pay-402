@@ -89,6 +89,11 @@ func (h *Handler) serve(c *gin.Context) {
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodeInvalidRequest, "invalid PAYMENT-SIGNATURE"))
 		return
 	}
+	resource := h.resource(c)
+	if payload.Resource == nil || payload.Resource.URL != resource.URL {
+		h.required(c, req, "payment resource does not match this request")
+		return
+	}
 	if err := x402.Match(req, payload, h.clock.Now()); err != nil {
 		h.required(c, req, "payment does not match this service")
 		return
@@ -141,13 +146,15 @@ func (h *Handler) serve(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "upstream_failed"})
 		return
 	}
+	// Once the upstream returned any response it may already have performed a side effect.
+	// Retain the nonce even for explicit non-2xx responses so the authorization cannot replay it.
+	releaseClaim = false
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		writeResponse(c, response)
 		return
 	}
 	// D-14, D-16: retain the durable payer/nonce claim after the resource succeeds, even when
 	// settlement returns an unknown result. A retry must reconcile, not call the resource again.
-	releaseClaim = false
 
 	settled, err := h.fac.Settle(c.Request.Context(), payload, req)
 	if err != nil {
@@ -200,9 +207,8 @@ func (h *Handler) requirement(svc catalog.Service) x402.PaymentRequirements {
 }
 
 func (h *Handler) required(c *gin.Context, req x402.PaymentRequirements, reason string) {
-	resource := x402.ResourceInfo{URL: h.public + c.Request.URL.RequestURI(), Description: "Paid API service", MimeType: "application/json"}
 	value, err := x402.EncodeRequired(x402.PaymentRequired{
-		X402Version: x402.Version, Error: reason, Resource: resource, Accepts: []x402.PaymentRequirements{req},
+		X402Version: x402.Version, Error: reason, Resource: h.resource(c), Accepts: []x402.PaymentRequirements{req},
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "payment_requirements_invalid"})
@@ -213,6 +219,12 @@ func (h *Handler) required(c *gin.Context, req x402.PaymentRequirements, reason 
 	c.Header("Content-Type", "application/json")
 	c.Status(http.StatusPaymentRequired)
 	_, _ = io.WriteString(c.Writer, "{}\n")
+}
+
+func (h *Handler) resource(c *gin.Context) x402.ResourceInfo {
+	return x402.ResourceInfo{
+		URL: h.public + c.Request.URL.RequestURI(), Description: "Paid API service", MimeType: "application/json",
+	}
 }
 
 func (h *Handler) forward(c *gin.Context, svc catalog.Service, body []byte) (*http.Response, bool, error) {

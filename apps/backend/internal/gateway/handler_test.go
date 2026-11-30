@@ -191,6 +191,7 @@ func TestHandlerVerifiesForwardsAndSettlesSuccessfulUpstream(t *testing.T) {
 		},
 	}
 	payload := paymentPayload(t)
+	payload.Resource.URL += "?symbol=ETH"
 	router := newGatewayRouter(t, fac, client)
 	req := httptest.NewRequest(http.MethodGet, "/paid/market-data?symbol=ETH", nil)
 	req.Header.Set(x402.HeaderPaymentSignature, encodePayload(t, payload))
@@ -221,6 +222,37 @@ func TestHandlerVerifiesForwardsAndSettlesSuccessfulUpstream(t *testing.T) {
 	}
 	if !settlement.Success || settlement.Transaction != testTx {
 		t.Errorf("settlement = %#v, want successful transaction %s", settlement, testTx)
+	}
+}
+
+func TestHandlerRequiresPayloadResourceToMatchRequest(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		resource *x402.ResourceInfo
+	}{
+		{name: "missing resource"},
+		{name: "different resource", resource: &x402.ResourceInfo{URL: testGatewayURL + "/paid/premium-report"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var upstreamCalls atomic.Int32
+			client := &http.Client{Transport: gatewayRoundTrip(func(req *http.Request) (*http.Response, error) {
+				upstreamCalls.Add(1)
+				return gatewayResponse(req, http.StatusOK, "application/json", `{}`), nil
+			})}
+			fac := &gatewayFacilitator{verifyResult: facilitator.VerifyResult{IsValid: true, Payer: testPayer}}
+			payload := paymentPayload(t)
+			payload.Resource = tt.resource
+			req := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
+			req.Header.Set(x402.HeaderPaymentSignature, encodePayload(t, payload))
+			res := httptest.NewRecorder()
+			newGatewayRouter(t, fac, client).ServeHTTP(res, req)
+			if res.Code != http.StatusPaymentRequired {
+				t.Fatalf("status = %d, want %d", res.Code, http.StatusPaymentRequired)
+			}
+			if upstreamCalls.Load() != 0 || fac.verifyCalls != 0 || fac.settleCalls != 0 {
+				t.Fatalf("calls = upstream:%d verify:%d settle:%d, want 0:0:0", upstreamCalls.Load(), fac.verifyCalls, fac.settleCalls)
+			}
+		})
 	}
 }
 
@@ -270,7 +302,7 @@ func TestHandlerRejectsConcurrentReplayBeforeSecondUpstreamCall(t *testing.T) {
 	}
 }
 
-func TestHandlerUpstreamFailureDoesNotSettle(t *testing.T) {
+func TestHandlerRetainsNonceAfterUpstreamFailureWithoutSettlement(t *testing.T) {
 	upstreamCalls := 0
 	client := &http.Client{Transport: gatewayRoundTrip(func(req *http.Request) (*http.Response, error) {
 		upstreamCalls++
@@ -301,11 +333,11 @@ func TestHandlerUpstreamFailureDoesNotSettle(t *testing.T) {
 	replayReq.Header.Set(x402.HeaderPaymentSignature, encodePayload(t, paymentPayload(t)))
 	replay := httptest.NewRecorder()
 	router.ServeHTTP(replay, replayReq)
-	if replay.Code != http.StatusServiceUnavailable {
-		t.Errorf("replay after explicit upstream failure status = %d, want %d", replay.Code, http.StatusServiceUnavailable)
+	if replay.Code != http.StatusPaymentRequired {
+		t.Errorf("replay after explicit upstream failure status = %d, want %d", replay.Code, http.StatusPaymentRequired)
 	}
-	if upstreamCalls != 2 || fac.verifyCalls != 2 || fac.settleCalls != 0 {
-		t.Errorf("calls after explicit upstream failure replay = upstream:%d verify:%d settle:%d, want 2:2:0", upstreamCalls, fac.verifyCalls, fac.settleCalls)
+	if upstreamCalls != 1 || fac.verifyCalls != 1 || fac.settleCalls != 0 {
+		t.Errorf("calls after explicit upstream failure replay = upstream:%d verify:%d settle:%d, want 1:1:0", upstreamCalls, fac.verifyCalls, fac.settleCalls)
 	}
 }
 
@@ -439,6 +471,7 @@ func paymentPayload(t *testing.T) x402.PaymentPayload {
 	}
 	return x402.PaymentPayload{
 		X402Version: x402.Version,
+		Resource:    &x402.ResourceInfo{URL: testGatewayURL + "/paid/market-data"},
 		Accepted:    req,
 		Payload: x402.ExactPayload{
 			Signature: "0x" + strings.Repeat("00", 65),

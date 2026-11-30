@@ -17,7 +17,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Seller gateway claims each `(payer, nonce)` durably before verification and rejects concurrent or completed replays
   before forwarding a second paid API request, including after restarts and across gateway instances. Migration
   `0007_gateway_nonce_claims.sql` backs the uniqueness constraint; API mode now wires the encrypted signer and
-  Base Sepolia x402 purchase processor to the internal gateway URL.
+  Base Sepolia x402 purchase processor to the internal gateway URL. The gateway binds the signed x402 resource URL
+  to the requested service and retains the nonce after any upstream response that could follow a side effect.
 
 - Agent purchase API slice (`POST /v1/purchases`, `GET /v1/purchases/{id}`): authenticated agent ownership,
   Postgres idempotency claims stored with purchases, same-body replay before catalog/price checks, conflict rejection,
