@@ -20,6 +20,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/policyapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ratelimit"
 )
@@ -76,6 +77,7 @@ type Deps struct {
 	// Purchases serves POST /v1/purchases and GET /v1/purchases/:id on the api server.
 	Purchases purchase.API
 	Budgets   *budgetapi.Handler
+	Policies  *policyapi.Handler
 	// PurchaseLimiter checks authenticated purchase POSTs. nil disables rate limiting.
 	PurchaseLimiter ratelimit.Limiter
 
@@ -215,6 +217,9 @@ func (a *App) apiServer() *Server {
 		}
 		if a.deps.Budgets != nil {
 			a.deps.Budgets.Register(rt.Agent, rt.Admin)
+		}
+		if a.deps.Policies != nil {
+			a.deps.Policies.Register(rt.Admin)
 		}
 		if a.deps.Agents != nil {
 			agent.NewHandler(a.deps.Agents).Register(rt.Admin)

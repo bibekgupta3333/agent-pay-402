@@ -2,6 +2,14 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Spending policy
+
+- Check agent status, per-purchase cap, and UTC daily cap in that order inside the reservation transaction.
+  A denial writes the payment event but leaves the budget and ledger unchanged.
+- Outstanding reservations, unresolved submissions, and settled purchases contribute to daily usage. The daily
+  policy is soft under concurrency. The lifetime budget's conditional update is the hard limit.
+- Planted checks confirmed the tests catch a disabled per-purchase rule and the wrong rule order.
+
 ## Redis guardrails
 
 - The authenticated purchase route runs one Lua token bucket check before claiming an idempotency key. Redis

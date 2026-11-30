@@ -50,7 +50,8 @@ embedded versions are applied.
 | `0010_payments.sql` | M2 | Buyer payments and append-only payment events |
 | `0011_idempotency.sql` | M2 | Agent-scoped claims, request hash, processing lease, stored JSON response and expiry |
 | `0012_payment_runtime.sql` | M2 | Stored authorization preparation and upstream response independent of key retention |
-| `NNNN_policy_recon.sql` | M3 | `policies`, reconciler columns on `payments`, `reconciliation_runs`, `reconciliation_results` |
+| `0013_policy.sql` | M3 | Per-agent rules with a backfill and default policy creation |
+| `NNNN_reconciliation.sql` | M3 | Planned reconciliation scheduling and results |
 | `NNNN_outbox.sql` | M4 | `outbox_events` |
 
 Rows after `0003` take the next free number when they merge (the runner refuses gaps and duplicates), in the

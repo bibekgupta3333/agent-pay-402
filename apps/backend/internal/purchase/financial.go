@@ -21,6 +21,11 @@ import (
 
 const minimumSubmissionWindow = 30 * time.Second
 
+// PolicyDeniedError carries the stable reason for a rejected policy check.
+type PolicyDeniedError struct{ Reason string }
+
+func (e PolicyDeniedError) Error() string { return "purchase denied by spending policy" }
+
 // FinancialRecord contains work that can be recovered after the lease owner exits.
 type FinancialRecord struct {
 	Payment
@@ -175,6 +180,10 @@ func (s *FinancialService) advance(ctx context.Context, record FinancialRecord, 
 		case payment.StateCreated:
 			previous := record
 			record, err = s.store.ReservePayment(ctx, record)
+			var denied PolicyDeniedError
+			if errors.As(err, &denied) {
+				return s.finish(ctx, previous, payment.EventPolicyDeny, Outcome{Reason: denied.Reason}, key, token)
+			}
 			if errors.Is(err, budget.ErrInsufficientBudget) {
 				return s.finish(ctx, previous, payment.EventInsufficientBudget, Outcome{}, key, token)
 			}
@@ -281,6 +290,9 @@ func (s *FinancialService) finish(ctx context.Context, record FinancialRecord, e
 func financialReply(p Payment, response *UpstreamResponse, replayed bool) (Payment, *UpstreamResponse, bool, error) {
 	switch payment.State(p.State) {
 	case payment.StateDenied:
+		if p.DenialReason != nil && *p.DenialReason != string(payment.EventInsufficientBudget) {
+			return p, response, replayed, PolicyDeniedError{Reason: *p.DenialReason}
+		}
 		return p, response, replayed, budget.ErrInsufficientBudget
 	case payment.StateFailed:
 		return p, response, replayed, ErrPaymentFailed

@@ -8,7 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"strings"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -64,14 +64,14 @@ func (g *fixtureGateway) Sign(context.Context, Payment, PreparedAuthorization) (
 
 func (g *fixtureGateway) PrepareSubmission(_ context.Context, p Payment, _ json.RawMessage, _ string) (func() (Outcome, error), error) {
 	return func() (Outcome, error) {
-		g.submits.Add(1)
+		attempt := g.submits.Add(1)
 		if g.beforeSubmit != nil {
 			g.beforeSubmit()
 		}
 		if g.uncertain {
 			return Outcome{State: StateUnknown, Payer: p.Payer}, context.DeadlineExceeded
 		}
-		hash := "0x" + strings.Repeat("1", 64)
+		hash := fmt.Sprintf("0x%064x", attempt)
 		body := g.body
 		if body == nil {
 			body = json.RawMessage(`{"ticker":"ETH"}`)

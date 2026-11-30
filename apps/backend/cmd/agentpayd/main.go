@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
@@ -30,6 +31,9 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/idempotency"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ledger"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/policy"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/policyapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ratelimit"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/signer"
@@ -176,11 +180,17 @@ func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps) error
 	}
 	keys := idempotency.New(store.New(pool), deps.Clock)
 	budgets := budget.New(ledger.New(pool), deps.Clock)
-	financial := purchase.NewFinancialService(purchase.NewFinancialPostgres(pool, budgets, keys), keys,
+	paymentStore := purchase.NewFinancialPostgres(pool, budgets, keys).WithPolicy(
+		func(ctx context.Context, tx pgx.Tx, agentID string, amount money.Amount) (policy.Decision, error) {
+			return policyapi.Evaluate(ctx, tx, agentID, amount, deps.Clock.Now())
+		},
+	)
+	financial := purchase.NewFinancialService(paymentStore, keys,
 		purchase.NewPostgresRepository(pool), deps.Catalog, processor, deps.Clock, rand.Reader)
 	if mode == app.ModeAPI || mode == app.ModeAll {
 		deps.Purchases = financial
-		deps.Budgets = budgetapi.NewHandler(store.New(pool), budgets, keys)
+		deps.Budgets = budgetapi.NewHandlerWithClock(store.New(pool), budgets, keys, deps.Clock)
+		deps.Policies = policyapi.NewHandler(pool, deps.Clock)
 	}
 	if mode == app.ModeWorker || mode == app.ModeAll {
 		deps.PurgeExpiredKeys = keys.PurgeExpired

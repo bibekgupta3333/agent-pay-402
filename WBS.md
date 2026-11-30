@@ -52,12 +52,12 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
-| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 4/20 | 0.5 | In progress | `v0.3.0` |
+| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 10/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 5/25 | 1 | In progress | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **76/173** | **6.5** | | |
+| **Total** | | **82/173** | **6.5** | | |
 
 ---
 
@@ -170,13 +170,13 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 ## 3. M3 — Guardrails: simple policy, Redis rate limit, reconciliation
 
-- [ ] **3.1 Policy engine (internal/policy, D-22)**
-  - [ ] 3.1.1 Policy JSON type with exactly two rules (`per_purchase_max`, `daily_limit`, both `money.Amount`) and validation; set when an agent is created and with `PUT /v1/admin/agents/{id}/policy` (admin) → `TestPolicyValidation`
-  - [ ] 3.1.2 Pure rules, each with a reason code: agent status (`active`/`paused`), per-purchase max, daily limit (UTC day, soft under concurrency) → `TestRuleStatus`, `TestRulePerPurchaseMax`, `TestRuleDailyLimit`, incl. boundaries (`= limit` allowed, `limit + 1 unit` denied)
-  - [ ] 3.1.3 `Evaluate(policy, request, usage) Decision` applies the rules in order, first failure wins → `TestEvaluateOrder`
-  - [ ] 3.1.4 Usage (today's spent + reserved, UTC day) read inside the purchase transaction; `CREATED → APPROVED | DENIED`; a denial writes no ledger rows → `TestPolicyDeniedWritesNoLedger` (integration)
-  - [ ] 3.1.5 Admin pause/resume and budget top-up endpoints (wireframes Agents screen); a paused agent is denied by the status rule; agents never touch each other's accounts → `TestPausedAgentDenied`, `TestAgentsIsolated` (3 agents in parallel)
-  - [ ] 3.1.6 Planted failure: drop the per-purchase rule or swap the two rules → `TestEvaluateOrder` and `TestRulePerPurchaseMax` fail; noted in testing.md §7
+- [x] **3.1 Policy engine (internal/policy, D-22)**
+  - [x] 3.1.1 Policy JSON type with exactly two rules (`per_purchase_max`, `daily_limit`, both `money.Amount`) and validation; set when an agent is created and with `PUT /v1/admin/agents/{id}/policy` (admin) → `TestPolicyValidation` (#30)
+  - [x] 3.1.2 Pure rules, each with a reason code: agent status (`active`/`paused`), per-purchase max, daily limit (UTC day, soft under concurrency) → `TestRuleStatus`, `TestRulePerPurchaseMax`, `TestRuleDailyLimit`, incl. boundaries (`= limit` allowed, `limit + 1 unit` denied) (#30)
+  - [x] 3.1.3 `Evaluate(policy, request, usage) Decision` applies the rules in order, first failure wins → `TestEvaluateOrder` (#30)
+  - [x] 3.1.4 Usage (today's spent + reserved, UTC day) read inside the purchase transaction; `CREATED → APPROVED | DENIED`; a denial writes no ledger rows → `TestPolicyDeniedWritesNoLedger` (integration) (#30)
+  - [x] 3.1.5 Admin pause/resume and budget top-up endpoints (wireframes Agents screen); a paused agent is denied by the status rule; agents never touch each other's accounts → `TestPausedAgentDenied`, `TestAgentsIsolated` (3 agents in parallel) (#30)
+  - [x] 3.1.6 Planted failure: drop the per-purchase rule or swap the two rules → `TestEvaluateOrder` and `TestRulePerPurchaseMax` fail; noted in testing.md §7 (#30)
 - [ ] **3.2 Reconciler (internal/reconcile, D-18)**
   - [ ] 3.2.1 `AuthorizationReader` interface: real `authorizationState(payer, nonce)` via go-ethereum RPC, fake backed by mockfacilitator's used-nonce set → `TestAuthorizationStateRPC` (recorded response), fake unit tests
   - [ ] 3.2.2 Reconciler goroutine (in the `worker` mode): used → `SETTLED`; unused and `validBefore` passed (block timestamp) → `FAILED` + release; unused and still valid → recheck later → `TestReconcileBranches` table with fake reader and fake clock

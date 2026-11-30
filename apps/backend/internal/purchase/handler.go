@@ -78,6 +78,7 @@ func (h *Handler) Create(c *gin.Context) {
 	if replayed {
 		c.Header("Idempotent-Replayed", "true")
 	}
+	var denied PolicyDeniedError
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodeNotFound, "no such service"))
@@ -89,7 +90,14 @@ func (h *Handler) Create(c *gin.Context) {
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodePriceExceedsMax, "service price exceeds max_amount"))
 		return
 	case errors.Is(err, budget.ErrInsufficientBudget):
-		httpapi.Abort(c, httpapi.NewError(httpapi.CodeInsufficientBudget, "agent budget cannot cover the purchase"))
+		problem := httpapi.NewError(httpapi.CodeInsufficientBudget, "agent budget cannot cover the purchase")
+		problem.PaymentID = payment.ID
+		httpapi.Abort(c, problem)
+		return
+	case errors.As(err, &denied):
+		problem := httpapi.NewError(httpapi.CodePolicyDenied, "agent spending policy denied this purchase")
+		problem.PaymentID, problem.Reason = payment.ID, denied.Reason
+		httpapi.Abort(c, problem)
 		return
 	case errors.Is(err, ErrPaymentFailed):
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodePaymentFailed, "payment could not be completed"))

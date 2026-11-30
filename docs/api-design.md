@@ -162,7 +162,7 @@ field list. Later payment and policy problems can include `payment_id` and `reas
 | `payload_too_large` | 413 | Body over 1 MiB |
 | `rate_limited` (planned API use) | 429 | Agent's token bucket is empty (D-42); `Retry-After` + `RateLimit-*` set (§1.5) |
 | `insufficient_budget` | 422 | D-12 reservation updated zero rows |
-| `policy_denied` (planned API use) | 422 | Policy said deny; `reason` ∈ `agent_paused`, `per_tx_max`, `daily_limit` (D-22) |
+| `policy_denied` | 422 | Policy said deny; `reason` ∈ `agent_paused`, `per_tx_max`, `daily_limit` (D-22) |
 | `price_exceeds_max` | 422 | Catalog price above the requested `max_amount` |
 | `internal` | 500 | Internal failure or processor error before payment can proceed. Details stay in logs |
 | `upstream_failed` (planned API use) | 502 | Seller's upstream returned non-2xx or was unreachable; nothing settled (D-05); `response` member holds the upstream reply |
@@ -307,8 +307,8 @@ write ledger entries in one transaction in that design (D-31).
 | `GET /agents/{id}` | Detail | Agent view with wallet address |
 | `PATCH /agents/{id}` | Pause/resume | `{status: "paused"}`; `If-Match: <version>` optional (stale ⇒ `409 version_conflict`) |
 | `POST /agents/{id}/rotate-key` (planned) | New key, old one revoked | `201 {api_key}` |
-| `POST /agents/{id}/fund` † (planned) | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
-| `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` (planned) | Read / replace policy JSON (D-22) | Body below; `PUT` bumps `version` |
+| `POST /agents/{id}/fund` † | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
+| `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` | Read / replace policy JSON (D-22) | Body below; `PUT` bumps the revision reported in `ETag` |
 | `GET /services` | Seeded catalog, read-only (D-24) | Admin view adds `gateway_path` and `upstream_url`. No create/patch: the catalog changes only by migration |
 | `GET /payments` (planned) | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
 | `GET /payments/{id}` (planned) | Detail | payment + `x402` + `events` + `ledger` |
@@ -323,13 +323,14 @@ write ledger entries in one transaction in that design (D-31).
 Each agent view includes `id`, `name`, `status`, `version`, `wallet_address`, `created_at` and `updated_at`.
 The create response also includes the wallet address at the top level and reveals the key once. `PATCH`
 requires `status` of `active` or `paused` and accepts a positive integer version in `If-Match`, optionally quoted.
-A changed status increments the version. Reapplying the current status preserves it. Budget creation and default policy are planned for M2/M3.
+A changed status increments the version. Reapplying the current status preserves it. New agents start with a zero
+budget and neither policy cap set.
 
 ### 3.1 Policy body (`PUT /v1/admin/agents/{id}/policy`)
 
 ```json
 {
-  "per_tx_max": "200000",
+  "per_purchase_max": "200000",
   "daily_limit": "500000"
 }
 ```
