@@ -27,6 +27,7 @@ PYTHON     ?= python3.12
 # Research agent demo (make agent-demo). The API key is read from AGENTPAY_API_KEY in the environment only.
 AGENTPAY_BASE_URL ?= http://localhost:18080
 TICKER            ?= ETH
+SANDBOX_PLANNING_BUDGET ?= 1000000
 
 COMPOSE := docker compose -f infra/compose/docker-compose.yml
 
@@ -41,7 +42,7 @@ DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 	AGENTPAY_ADMIN_TOKEN='dev-admin-token'
 
 .PHONY: help all fmt fmt-check lint vet test test-integration race build up down migrate audit clean \
-	agent-venv agent-fmt agent-lint agent-test agent-demo
+	agent-venv agent-fmt agent-lint agent-test agent-demo testnet-smoke
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -108,10 +109,16 @@ agent-lint: agent-venv ## Lint the Python agent (ruff check + ruff format --chec
 agent-test: agent-venv ## Run the Python agent's unit tests (pytest, no integration)
 	cd $(AGENT_DIR) && $(AGENT_PY) -m pytest -m "not integration"
 
-# Needs the purchase API on the local stack (lands later in M1) and an agent key in AGENTPAY_API_KEY.
-agent-demo: agent-venv ## Run the research agent against the local stack (AGENTPAY_API_KEY, TICKER=ETH)
+# M1's mock demo uses a local planning estimate until the M2 budget endpoint is available.
+agent-demo: agent-venv ## Run the research agent against the local mock stack (AGENTPAY_API_KEY, TICKER=ETH)
 	@test -n "$$AGENTPAY_API_KEY" || { echo "set AGENTPAY_API_KEY to an agent key (see docs/demo.md)"; exit 2; }
-	$(AGENT_PY) -m agentpay.research_agent --base-url '$(AGENTPAY_BASE_URL)' --ticker '$(TICKER)'
+	$(AGENT_PY) -m agentpay.research_agent --base-url '$(AGENTPAY_BASE_URL)' --ticker '$(TICKER)' \
+		--sandbox-planning-budget '$(SANDBOX_PLANNING_BUDGET)'
+
+testnet-smoke: agent-venv ## Buy one market-data response on Base Sepolia (requires a funded sandbox agent)
+	@test "$$FACILITATOR" = public || { echo "Set FACILITATOR=public to opt in to one testnet purchase"; exit 2; }
+	@test "$$($(COMPOSE) exec -T agentpayd printenv FACILITATOR)" = public || { echo "Start the local stack with FACILITATOR=public make up"; exit 2; }
+	@AGENTPAY_BASE_URL=http://localhost:18080 $(AGENT_PY) $(AGENT_DIR)/scripts/testnet_smoke.py --public-testnet
 
 clean: ## Remove build output
 	rm -rf $(BIN_DIR)

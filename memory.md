@@ -2,6 +2,15 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## M1 sandbox acceptance
+
+- The mock Compose stack settled market data in `TestMinimalPurchaseMock`. The same test checks owner-only reads,
+  idempotency, and the durable `UNKNOWN` path when the merchant fails.
+- `make agent-demo` and the live Python smoke settled news, market data, and sentiment for a total of $0.22. The
+  $1.00 planning estimate is local to the client. The backend budget endpoint and spending controls are M2 work.
+- `make testnet-smoke` requires an already funded testnet agent and a local Compose stack in public mode.
+  The funding and public settlement evidence are pending.
+
 ## Facilitator settlement review
 
 - A consumed nonce can follow a successful transfer. Keep that response unresolved until reconciliation.

@@ -42,4 +42,7 @@ If the balance is zero, check the faucet transfer status, the destination and th
 
 ## Hand off to the testnet smoke
 
-For the later manual smoke, start or recreate the local stack with `FACILITATOR=public make up`. Public mode uses the [x402 testnet facilitator](https://x402.org/facilitator/supported), whose support endpoint lists V2 `exact` on `eip155:84532`. The planned `make testnet-smoke` target is tracked in the [testing guide](testing.md#11-testnet-smoke-test-manual) and is pending on this revision. The faucet transfer and the eventual payment settlement have separate transaction hashes.
+Start or recreate the local stack with `FACILITATOR=public make up`. With the funded agent's key in
+`AGENTPAY_API_KEY`, run `FACILITATOR=public make testnet-smoke`. The target checks that the local Compose container
+uses public mode. It submits one purchase and prints the settlement hash on success. The faucet transfer and the
+payment settlement have separate transaction hashes. [Testing guide](testing.md#11-testnet-smoke-test-manual)

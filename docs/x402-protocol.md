@@ -1,7 +1,8 @@
 # x402 V2 Protocol Reference (for AgentPay)
 
-> Scope: what AgentPay needs to implement x402 **V2**, HTTP transport, `exact` scheme, EIP-3009, USDC on **Base Sepolia**, with our own Go codec (stdlib + go-ethereum).
-> Researched 2026-11-28 against `x402-foundation/x402@main`. Anything not confirmed from a source or on-chain call is marked **UNVERIFIED**.
+> Scope: x402 **V2** over HTTP, `exact` with EIP-3009, and Base Sepolia USDC. AgentPay behavior reflects
+> M1 on `feat/gateway` (`e9e46cc`). See [the API design](api-design.md#4-seller-gateway-8081) for gateway status codes.
+> Upstream protocol references and on-chain observations are from the November 2026 research.
 
 **Canonical repo:** <https://github.com/x402-foundation/x402>. `github.com/coinbase/x402` still resolves, but the GitHub API reports it as a **fork** (`fork: true`). The foundation repo is upstream, and its Go module path is `github.com/x402-foundation/x402/go/v2`.
 
@@ -36,6 +37,7 @@ sequenceDiagram
     S-->>C: 402 + PAYMENT-REQUIRED: base64(PaymentRequired)
     Note over C: pick accepts[i], build EIP-3009 auth,<br/>EIP-712 sign with payer key
     C->>S: GET /resource + PAYMENT-SIGNATURE: base64(PaymentPayload)
+    S->>S: match resource and terms, claim payer and nonce
     S->>F: POST /verify {x402Version, paymentPayload, paymentRequirements}
     F->>B: eth_call checks (sig, balance, authorizationState, simulate)
     F-->>S: {isValid:true, payer}
@@ -44,10 +46,13 @@ sequenceDiagram
     F->>B: transferWithAuthorization(...) (facilitator pays gas)
     B-->>F: receipt
     F-->>S: {success:true, transaction, network, payer}
-    S-->>C: 200 + body + PAYMENT-RESPONSE: base64(SettlementResponse)
+    S-->>C: Upstream 2xx + body + PAYMENT-RESPONSE: base64(SettlementResponse)
 ```
 
-If verification fails, the server returns 402 with `PAYMENT-REQUIRED` again (FAC "Interaction Flow" step 7). If settlement fails, it returns 402 with a failure `PAYMENT-RESPONSE` (HTTP "Settlement Response Delivery", FAC step 12).
+A verification rejection returns `402` with a fresh `PAYMENT-REQUIRED`. A facilitator verification error
+returns `503`. The gateway skips settlement on upstream failure and returns `502`. After an upstream
+`2xx`, a failed or uncertain settlement returns `402` with a failure `PAYMENT-RESPONSE` when the gateway
+can encode a valid one. See §6 for timeout and replay behavior.
 
 ## 2. HTTP headers
 
@@ -57,9 +62,9 @@ All three headers carry **base64-encoded JSON** (HTTP "Header Summary").
 |---|---|---|---|
 | `PAYMENT-REQUIRED` | Server → Client | `PaymentRequired` | On a `402` (unpaid, or verify failed) |
 | `PAYMENT-SIGNATURE` | Client → Server | `PaymentPayload` | On the paid retry of the same request |
-| `PAYMENT-RESPONSE` | Server → Client | `SettlementResponse` | On the final response: `200` on success, `402` on settle failure |
+| `PAYMENT-RESPONSE` | Server → Client | `SettlementResponse` | On the final response: upstream `2xx` on success, `402` with a valid settlement failure header |
 
-- **Base64 alphabet:** the spec just says "base64". The reference Go code uses `base64.StdEncoding`, which is the standard alphabet **with `=` padding** (GO-REF `go/http/client.go`, `server.go`), and the spec's example header ends in `=`. Use `StdEncoding`. To be tolerant, also accept unpadded/URL-safe input when decoding (our choice, not spec-mandated).
+- **Base64 alphabet:** the spec just says "base64". The reference Go code uses `base64.StdEncoding`, which is the standard alphabet **with `=` padding** (GO-REF `go/http/client.go`, `server.go`), and the spec's example header ends in `=`. AgentPay emits `StdEncoding` and accepts standard and URL-safe inputs with or without padding.
 - `PAYMENT-REQUIRED` is the canonical location. The 402 body is not part of the protocol ("Response bodies are a server implementation concern", HTTP "Response Body"). The reference server sends `{}` or `{"error": "..."}` as `application/json`, plus a `Cache-Control` header (GO-REF `createHTTPResponseV2`).
 - Status mapping (HTTP "Error Handling"): `402` payment required / payment failed, `400` malformed payload, `500` server error, `200` success. The reference server uses `412` only for Permit2's `permit2_allowance_required` (not relevant to us).
 - The facilitator also returns HTTP **400** for a malformed request. Observed live: `POST https://x402.org/facilitator/verify` with `{}` returned `400 {"isValid":false,"invalidReason":"missing_parameters",...}`.
@@ -97,7 +102,7 @@ All amounts and timestamps are **decimal strings**. `x402Version` and `maxTimeou
 | Field | Type | Req | Notes |
 |---|---|---|---|
 | `x402Version` | number | ✓ | `2` |
-| `resource` | `ResourceInfo` | – | echo it from `PaymentRequired` |
+| `resource` | `ResourceInfo` | – in SPEC | AgentPay’s gateway requires the echoed `resource.url` to exactly match the challenge URL, including the query string |
 | `accepted` | `PaymentRequirements` | ✓ | the chosen `accepts[i]`, echoed |
 | `payload` | object | ✓ | exact/EVM: `{ signature, authorization }` |
 | `extensions` | object | – | must echo the server's extension info (may append, may not remove) |
@@ -112,7 +117,7 @@ All amounts and timestamps are **decimal strings**. `x402Version` and `maxTimeou
 | `errorReason` | string | – | machine code. Match on this field, never on the message text (SPEC §9) |
 | `errorMessage` | string | – | free text |
 | `payer` | string | – | |
-| `transaction` | string | ✓ | tx hash, or `""` if nothing was broadcast. **Non-empty when `errorReason == "settlement_pending"`** |
+| `transaction` | string | ✓ | Tx hash when known. AgentPay requires a full 32-byte hex hash on success or `settlement_pending`. An empty string on other failures can also mean the broadcast outcome is unknown |
 | `network` | string | ✓ | CAIP-2 |
 | `amount` | string | – | actual amount settled |
 | `extensions` | object | – | |
@@ -176,9 +181,9 @@ Retry with `PAYMENT-SIGNATURE: base64(...)`:
 
 Success response header `PAYMENT-RESPONSE` decodes to:
 `{"success":true,"transaction":"0x1234…cdef","network":"eip155:84532","payer":"0x857b…6b66"}`.
-Failure is a `402` whose `PAYMENT-RESPONSE` decodes to `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:84532","payer":"0x857b…"}` (HTTP).
+An example settlement failure is a `402` whose `PAYMENT-RESPONSE` decodes to `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:84532","payer":"0x857b…"}` (HTTP).
 
-(Fun fact: `authorizationState(0x857b…6b66, 0xf374…3480)` returns `true` on Base Sepolia today, so the spec's example authorization really was settled on chain.)
+During the original Base Sepolia check, `authorizationState(0x857b…6b66, 0xf374…3480)` returned `true`.
 
 ## 4. EVM `exact` scheme with EIP-3009
 
@@ -234,21 +239,35 @@ Base URL + path. `Content-Type: application/json`. Optional per-endpoint auth he
 | `POST /settle` | same body as /verify | `SettleResponse` |
 | `GET /supported` | – | `{"kinds":[{x402Version,scheme,network,extra?}], "extensions":[string], "signers":{"eip155:*":[addr]}}` |
 
-`/verify` is read-only and MUST NOT write state (SPEC §7.1). `/settle` MAY be called more than once only for multi-settle schemes. For `exact`, call it once, plus the reference "retry once on `settlement_pending`" described in §6.
+`/verify` is read-only (SPEC §7.1). AgentPay calls `/settle` once per verified request with a successful
+upstream response. The HTTP client defaults to 10 s for `/verify`, 20 s for `/settle`, and 5 s for `/supported`.
 
 **Error reasons.** Core list (SPEC §9): `insufficient_funds`, `invalid_exact_evm_payload_authorization_valid_after`, `…_valid_before`, `…_value_mismatch`, `invalid_exact_evm_payload_signature`, `invalid_exact_evm_payload_recipient_mismatch`, `invalid_network`, `invalid_payload`, `invalid_payment_requirements`, `invalid_scheme`, `unsupported_scheme`, `invalid_x402_version`, `invalid_transaction_state`, `unexpected_verify_error`, `unexpected_settle_error`, `settlement_pending` (non-terminal).
 
-The reference EVM facilitator emits more codes, e.g. `invalid_exact_evm_nonce_already_used`, `invalid_exact_evm_insufficient_balance`, `invalid_exact_evm_signature`, `invalid_exact_evm_non_canonical_signature`, `invalid_exact_evm_token_name_mismatch`, `invalid_exact_evm_token_version_mismatch`, `invalid_exact_evm_transaction_simulation_failed`, `invalid_exact_evm_transaction_failed`, `invalid_exact_evm_transfer_event_mismatch` (GO-REF `exact/facilitator/errors.go`). Treat unknown codes as opaque terminal failures. `missing_parameters` was observed live.
+The reference EVM facilitator emits more codes, e.g. `invalid_exact_evm_nonce_already_used`, `invalid_exact_evm_insufficient_balance`, `invalid_exact_evm_signature`, `invalid_exact_evm_non_canonical_signature`, `invalid_exact_evm_token_name_mismatch`, `invalid_exact_evm_token_version_mismatch`, `invalid_exact_evm_transaction_simulation_failed`, `invalid_exact_evm_transaction_failed`, `invalid_exact_evm_transfer_event_mismatch` (GO-REF `exact/facilitator/errors.go`). Preserve unknown codes as opaque reasons. M1 records a failure header on the signed gateway response as an uncertain purchase outcome. `missing_parameters` was observed live.
 
-**Public testnet facilitator: `https://x402.org/facilitator`.** It is the reference `DefaultFacilitatorURL` (GO-REF). NET says it is "Testnet only", with requirements "None", and that it "requires no setup". Live `GET https://x402.org/facilitator/supported` (2026-11-28, no API key) returned `{"x402Version":2,"scheme":"exact","network":"eip155:84532"}` among others, signer `eip155:* → 0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf`, and v1 `base-sepolia`. FAC warns not to use it for mainnet. Rate limits are **UNVERIFIED**. Re-validated 2026-11-29 (HTTP 200, no API key): the v2 `exact`/`eip155:84532` kind and the same signer are listed; the response is saved in `memory.md`, and a trimmed copy is the test fixture `apps/backend/internal/facilitator/testdata/supported_x402org.json`. It is the config default for `FACILITATOR_URL` when `FACILITATOR=public` (the mock defaults to `http://mockfacilitator:9002`).
+**Public testnet facilitator: `https://x402.org/facilitator`.** It is the reference `DefaultFacilitatorURL` (GO-REF). NET says it is "Testnet only", with requirements "None", and that it "requires no setup". Live `GET https://x402.org/facilitator/supported` (2026-11-28, no API key) returned `{"x402Version":2,"scheme":"exact","network":"eip155:84532"}` among others, signer `eip155:* → 0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf`, and v1 `base-sepolia`. FAC warns not to use it for mainnet. Rate limits are **UNVERIFIED**. Re-validated 2026-11-29 (HTTP 200, no API key): the v2 `exact`/`eip155:84532` kind and the same signer are listed; the response is saved in `memory.md`, and a trimmed copy is the test fixture `apps/backend/internal/facilitator/testdata/supported_x402org.json`. AgentPay defaults to `FACILITATOR=mock` with `http://mockfacilitator:9002`. Setting `FACILITATOR=public`
+selects `https://x402.org/facilitator` by default and requires an HTTPS URL. `FACILITATOR_URL` overrides the mode’s default.
 
 ## 6. Settlement ordering, failures, timeouts
 
-- **Order for `exact` (default `authorization` flow):** verify → handler → settle → respond (SPEC §6.1, EXACT). `upfront` (settle → handler) is allowed for `exact`, but `authorization` SHOULD be preferred. A non-default flow MUST be advertised in `accepts[].extra.paymentFlow`. At least one check MUST run before the handler.
-- **Handler fails under `authorization`:** the client is not charged, because the server simply never settles. The signed authorization stays valid until `validBefore`, so the gateway must not settle it later. GO-REF skips settlement when the handler returns a non-2xx status.
-- **`settlement_pending`:** the tx was broadcast but the receipt is unknown. It is non-terminal, and `transaction` holds the hash. The caller should reconcile on chain before retrying (SPEC §9, EXACT-EVM Phase 3). The reference resource server retries `/settle` **once**. The facilitator dedupes through a `PendingSettlementStore` keyed by payload (FAC).
-- **Facilitator HTTP timeout:** reference default 90 s. A timeout on `/settle` is an **indeterminate outcome**: the facilitator may have settled (FAC). Reference receipt wait defaults: 180 s (TS) / 120 s (Python).
-- **Replay safety comes from the chain:** a consumed nonce MUST produce a settlement failure, never a success (EXACT "Replay"). Duplicate `/settle` of the same EIP-3009 payload can therefore move funds at most once.
+The upstream x402 `authorization` flow runs verify → handler → settle → respond (SPEC §6.1, EXACT).
+AgentPay supports this flow with EIP-3009. Its gateway claims the lowercase payer and nonce in Postgres
+before verification. It attempts to release the claim if forwarding never starts and retains it once the
+upstream call is attempted, including timeouts, unreadable responses and non-2xx results. A duplicate claim
+gets a fresh `PAYMENT-REQUIRED` with `error: "payment_already_used"`.
+
+A non-2xx or unreadable upstream response skips settlement. The gateway buffers a successful upstream
+response and sends it only after receiving a valid settlement success. A failed settlement can return
+`settlement_pending` with a transaction hash. A settlement call error returns `unexpected_settle_error`.
+The gateway makes no second settlement call, including on `settlement_pending`, and it withholds the
+upstream body on either outcome. This prevents a retry from running the resource again through the same
+payer and nonce. On chain, a consumed nonce also prevents a second transfer for that authorization.
+
+A settlement timeout can follow broadcast. The broker records `UNKNOWN` on a paid response with a failure
+header, or when it cannot establish settlement after submission, and preserves a decoded transaction hash
+when available. A `402` without `PAYMENT-RESPONSE` is handled as a pre-forward rejection. The broker makes
+no automatic signed retry.
 
 ## 7. Base Sepolia constants
 
@@ -281,47 +300,63 @@ The sources: `specs/x402-specification-v1.md` and `specs/transports-v1/http.md`.
 | Extras | – | `extensions`, `assetTransferMethod`, `paymentFlow`, `settlement_pending`, `/supported.signers` |
 | Client validAfter | buffered into the past (**UNVERIFIED** exact value) | `0` in the reference client |
 
-Our codec should reject `x402Version != 2` with `invalid_x402_version`. We are not implementing V1.
+AgentPay’s codec rejects other versions with `ErrVersion`. On the gateway, an unsupported version in `PAYMENT-SIGNATURE` returns `400 invalid_request`.
 
-## 9. Open questions / validate during implementation
+## 9. Matching rules and external interoperability
 
-1. **`accepted` matching:** does the facilitator/reference server require `accepted` to deep-equal an `accepts[]` entry, including key order of `extra` and address case? **UNVERIFIED.** Echo the server's object byte-for-byte (keep it as `json.RawMessage`) to be safe.
-2. **Address case:** are checksum and lowercase both accepted in `payTo`/`from`? Compare case-insensitively on our side. Emit EIP-55 checksum.
-3. **Signature `v`:** confirm the x402.org facilitator accepts v=27/28. Test whether it also accepts 0/1.
-4. **`validAfter`:** `0` vs `now-δ`. The reference uses `0`. Confirm x402.org has no clock-skew trouble with our `validBefore`, given its 6 s margin.
-5. **`maxTimeoutSeconds` vs `validBefore`:** must `validBefore - now <= maxTimeoutSeconds`? The reference verifier only checks the lower bound. **UNVERIFIED** for other facilitators.
-6. **x402.org rate limits / availability SLA:** unknown. Plan a self-facilitation fallback (verify locally + submit with a funded relayer) only if needed.
-7. **Settle latency** on Base Sepolia through x402.org, which decides our gateway's upstream timeout budget. Measure it.
-8. **Duplicate `/settle` behaviour** for an already-used nonce: we expect `invalid_exact_evm_nonce_already_used` with `success:false`. Check whether it ever returns the original tx hash. **UNVERIFIED.**
-9. **`payment-identifier` extension support** on x402.org: `/supported.extensions` currently lists only `builder-code`, `eip2612GasSponsoring`, `erc20ApprovalGasSponsoring`, so the facilitator does **not** advertise it. Use it only between our own buyer and gateway.
+1. **`accepted` matching.** The gateway compares scheme, network, asset, amount, recipient, timeout
+   and the whole `extra` object. The broker echoes the selected requirement, preserving unknown
+   requirement and extra keys. JSON property order is immaterial for the known fields.
+2. **Address case.** The gateway compares the asset and recipient case-insensitively. The catalog
+   stores lowercase addresses and the buyer emits checksum addresses for the signed payer and recipient.
+3. **Signature `v`.** The buyer emits 27/28 and the mock facilitator expects 27/28.
+4. **`validAfter`.** The buyer backdates it by one second. The gateway requires `validAfter <= now`.
+5. **`maxTimeoutSeconds` and `validBefore`.** The broker signs for a positive advertised timeout of
+   at most five minutes. The gateway requires at least six seconds left and allows up to
+   `maxTimeoutSeconds + 5` seconds left for clock skew.
 
-## 10. Implications for AgentPay
+Public-facilitator rate limits, settle latency and behavior with recovery IDs 0/1 remain unverified
+here. The M1 gateway relies on its Postgres nonce claim for replay protection.
 
-### Go codec
-- Model the wire types as structs with exact JSON tags (`x402Version`, `maxTimeoutSeconds`, `payTo`, `validAfter`, …). Keep amounts and timestamps as `string` on the wire and parse to `*big.Int` with base 10. Use `omitempty` only on optional fields. `transaction` must always be present (empty string allowed).
-- Keep `extra` and `extensions` as `map[string]any` / `json.RawMessage` so unknown keys round-trip. Store `accepted` as received.
-- Headers: `base64.StdEncoding` + `encoding/json`. Read header names case-insensitively (Go's `http.Header.Get` canonicalises to `Payment-Signature`, which is fine). Cap decoded header size: GO-REF bounds control-plane bytes, and we should cap at around 64 KiB.
-- EIP-712: use go-ethereum `signer/core/apitypes.TypedData` + `TypedDataAndHash`, or hand-roll it with `crypto.Keccak256`. Add unit tests that (a) recompute the Base Sepolia `DOMAIN_SEPARATOR` above and (b) recover the spec example signature to `0x857b06519E91e3A54538791bDbb0E22373e36b66`. This was verified during research: hashing the spec example with the Base Sepolia domain (`name "USDC"`, `version "2"`, chainId 84532) and running `crypto.SigToPub` (after `v -= 27`) recovers `0x857b…6b66`. Make it the codec's first golden test.
-- Hard-code an allowlist: `(eip155:84532, 0x036C…CF7e, name "USDC", version "2")`. The broker must refuse to sign if the 402's `extra.name/version` or `asset` differ, because a malicious seller could otherwise make us sign for another token or domain. Also enforce `scheme == "exact"`, `assetTransferMethod ∈ {absent, "eip3009"}`, and `paymentFlow ∈ {absent, "authorization"}`.
+## 10. AgentPay implementation
 
-### Buyer-side idempotency and the deterministic nonce
-- The contract only requires `(authorizer, nonce)` to be unique, and the nonce is opaque `bytes32`. Deriving it deterministically is **safe and actually useful**: `nonce = HMAC-SHA256(brokerSecret, "x402-nonce" ‖ chainId ‖ payerAddr ‖ paymentID)`. Use HMAC (or keccak with a secret) so nonces aren't guessable or linkable. The derivation must include the payer address if we ever run multiple keys.
-- Benefit: if the broker crashes and re-signs the *same* payment ID, it reproduces the same nonce, and the chain guarantees **at most one** of those authorizations can ever settle. That gives at-most-once spending even across retries with different `validBefore` values.
-- Rules that keep it safe: (1) the payment ID must be globally unique and **never reused for different terms** (seller, amount, resource). Persist `(paymentID → payTo, amount, asset, validBefore, nonce)` *before* signing, and refuse to re-sign with different terms. (2) A new logical purchase means a new payment ID. (3) Never derive a nonce from the seller's data alone, because a seller-chosen value could collide with or block our nonce space.
-- Persist `validBefore` along with the nonce. `validBefore = now + min(maxTimeoutSeconds, policyMax)`. Keep it short (60–120 s) so the "unknown" window is small.
-- Optionally attach `payment-identifier` (PAYID; id 16–128 chars `[A-Za-z0-9_-]`) for our own gateway's response caching. Rules: same id + same payload returns the cached response, and same id + different payload returns **409**.
+### Go codec and signer
+
+- `internal/x402` encodes the typed JSON in §3. It caps encoded header input at 64 KiB before
+  decoding and rejects duplicate keys, case variants of declared keys and trailing JSON data.
+  Amounts and authorization timestamps use decimal strings on the wire.
+- `DecodeRequired` retains supported `exact` entries in the offered order for `eip155:84532`
+  and the expected asset. It accepts an absent or `eip3009` transfer method and an absent or
+  `authorization` flow. The broker matches amount, asset, network and recipient to the catalog
+  before signing.
+- The `internal/evm` domain and the signer pin Base Sepolia USDC to the chain ID, token contract,
+  `name: "USDC"` and `version: "2"` in §7. The signer hashes the EIP-712 domain and EIP-3009
+  authorization with go-ethereum Keccak helpers and emits a 65-byte signature with `v` of 27 or 28.
+- `extra`, `extensions` and the accepted requirement retain supported extension data as JSON.
+  The codec requires the Base Sepolia network and a valid transaction hash for success or
+  `settlement_pending`.
+
+### Buyer-side idempotency and nonces
+
+The broker generates a random 32-byte nonce for each authorization. M1 persists the
+`purchase_requests` row and idempotency claim before signing. A same-key retry either reports
+`PENDING` as in progress or replays the existing `SETTLED` or `UNKNOWN` purchase. A pre-forward
+rejection handled under [the API idempotency rules](api-design.md#14-idempotency-d-15) allows
+a new attempt. Persisted authorization resumption and D-16’s deterministic nonce belong to the later payment design.
 
 ### Reconciliation (unknown settlement)
 
-The state machine for a reserved payment whose outcome we didn't observe (timeout, `settlement_pending`, crash):
+This is the planned reconciliation model for reserved payments (D-18). M1 records `UNKNOWN` and any
+known payer or transaction hash. Reconciliation and ledger posting are planned.
 
 | `authorizationState(payer, nonce)` | now vs `validBefore` | Conclusion | Ledger action |
 |---|---|---|---|
-| `true` | any | Used **or canceled**. Find the `AuthorizationUsed` log to confirm it was a transfer | post the debit (reservation → spent). Record the tx hash |
+| `true` | any | Used or canceled. Check the logs for the corresponding transfer or cancellation | Post the debit and record the tx hash only after confirming the transfer. Release the reservation on confirmed cancellation |
 | `false` | `now < validBefore` (+ a margin) | still settleable | keep the reservation and poll again later |
 | `false` | `now > validBefore + margin` | **can never settle** | release the reservation (void) |
 
 - Use a margin of about 1–2 blocks (Base ≈ 2 s blocks) plus clock skew. Evaluate with the **block timestamp** (`eth_getBlockByNumber("latest").timestamp`), not the local clock, since the contract checks `block.timestamp < validBefore`.
 - To get the tx hash: prefer the `transaction` field from `PAYMENT-RESPONSE`/`SettleResponse` (it is present even for `settlement_pending`). Then confirm with `eth_getTransactionReceipt` and check for a `Transfer` + `AuthorizationUsed` log matching our payer and nonce. Scanning logs by topic only works in ≤200-block windows on the public RPC, so record the block at sign time and scan forward from there, or use a provider with larger ranges.
 - Optional early kill: before expiry, the payer can submit `cancelAuthorization(payer, nonce, sig)` to void an outstanding authorization. This needs ETH for gas because we'd self-submit, so it is probably out of scope. Short `validBefore` windows are simpler.
-- Seller side (our gateway): treat a `/settle` timeout as unknown. Do not re-run the handler. Reconcile with the same `authorizationState` check on the buyer's `from`/`nonce`, and expose the result in the gateway ledger.
+- A future gateway ledger can reconcile using the buyer’s `from` and `nonce`. The M1 gateway retains
+  the nonce claim after a timeout and returns the settlement failure response described in §6.

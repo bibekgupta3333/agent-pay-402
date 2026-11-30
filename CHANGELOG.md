@@ -12,6 +12,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Verify the local mock purchase through Compose and run the Python research demo with an explicit planning estimate.
+  Add an opt-in Base Sepolia smoke command for an agent already funded with faucet USDC.
 - Base Sepolia faucet runbook for creating an AgentPay payer, requesting testnet USDC, and verifying its balance.
 
 - `GATEWAY_INTERNAL_URL` separates API-to-gateway traffic from public service URLs, allowing the purchase processor

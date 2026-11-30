@@ -4,13 +4,14 @@ Builds on [design-decisions.md](design-decisions.md) (`D-xx`). Related: [archite
 [system-design.md](system-design.md), [data-model.md](data-model.md), [x402-protocol.md](x402-protocol.md),
 [wireframes.md](wireframes.md).
 
-`agentpayd` exposes three HTTP surfaces. All are Gin routers (`r.POST("/v1/purchases", h.Create)`, D-29).
+The M1 HTTP contract reflects `feat/gateway` at `e9e46cc`. `agentpayd` uses Gin for the API and gateway
+listeners (D-29).
 
 | Surface | Listener | Callers | Auth |
 |---------|----------|---------|------|
 | Agent API `/v1/*` | `:8080` | Agents, Python SDK, the demo runner (D-51) | Agent key (D-20) |
 | Admin API `/v1/admin/*` | `:8080` | Dashboard (D-28), `curl` | Admin token (D-20) |
-| Seller gateway `/{gateway_path...}` | `:8081` | Any x402 V2 client (incl. our broker) | x402 payment (D-03) |
+| Seller gateway `/paid/*path` | `:8081` | Any x402 V2 client (incl. our broker) | x402 payment (D-03) |
 | Health `/livez` `/readyz` `/metrics` | both ports | Compose, Prometheus | none |
 
 ---
@@ -22,12 +23,12 @@ Builds on [design-decisions.md](design-decisions.md) (`D-xx`). Related: [archite
 | Topic | Rule |
 |-------|------|
 | Base path | `/v1`. Breaking changes mean `/v2`; additive fields do not. |
-| Content type | `application/json; charset=utf-8` in and out. Errors are `application/problem+json` (D-33). |
-| Body limit | 1 MiB request bodies; larger ⇒ `413 payload_too_large`. Unknown JSON fields ⇒ `400 invalid_request`. |
+| Content type | `application/json; charset=utf-8` for normal API responses. API problems use `application/problem+json` (D-33). |
+| Body limit | Agent create, agent patch and purchase handlers cap their request reads at 1 MiB. Unknown top-level JSON fields return `400 invalid_request`. See §4 for gateway limits. |
 | IDs | UUIDv7 strings (`"0193a0c4-7f1e-7c3a-9b1d-2f6e8a4b5c01"`), time-ordered, so cursors sort cheaply. |
-| Timestamps | RFC 3339 in UTC with milliseconds: `"2026-11-28T14:02:11.482Z"`. Server clock via `clock.Clock` (D-32). |
+| Timestamps | RFC 3339 UTC. Admin agent timestamps use fixed milliseconds. Purchase timestamps use Go’s `time.Time` JSON encoding with variable fractional precision. |
 | Field names | `snake_case`. Enums are lowercase, except payment states which are uppercase as in D-13. |
-| Request IDs | Client may send `X-Request-Id` (≤ 64 chars `[A-Za-z0-9-]`); otherwise the server makes one. Echoed in the response header, in every problem body, and in every log line as `request_id` (D-34). |
+| Request IDs | The API accepts `X-Request-Id` with 1–128 printable ASCII characters excluding spaces. Otherwise it generates 32 hex characters. It returns the ID in the response header and includes it in problem bodies and request logs (D-34). |
 
 ### 1.2 Authentication
 
@@ -36,13 +37,13 @@ Authorization: Bearer apk_test_5J3mQ9x2...    # agent key: shown once, stored as
 Authorization: Bearer <AGENTPAY_ADMIN_TOKEN>   # admin token from config, compared in constant time
 ```
 
-- Agent keys are `apk_test_` + 32 random bytes (unpadded RFC 4648 base32, 52 uppercase chars). Lookup is by
-  `sha256(key)`; there is no other secret.
+- Agent keys are `apk_test_` followed by 32 random bytes encoded as 52 unpadded base32 characters
+  (`A–Z` and `2–7`). The API looks up the SHA-256 hash of the full key.
 - Anything but the admin token on `/v1/admin/*`, an agent key included, ⇒ `401 unauthenticated`: admin auth never
   looks up agent keys, so a guessed token costs no database query and a database outage cannot turn it into a `500`.
   The admin token on agent routes ⇒ `403 forbidden` (the admin has no wallet; it acts on agents through admin routes).
-- A **paused** agent can still authenticate and read (`GET /v1/budget`), but every purchase is denied with
-  `policy_denied` / reason `agent_paused` (status is the first policy check, D-22).
+- A paused agent can still authenticate. Purchase enforcement of the paused status is part of the planned
+  policy checks (D-22).
 
 ### 1.3 Money (D-08)
 
@@ -59,27 +60,28 @@ formats with integer math (wireframes rule 4).
 no `-0`); request bodies use `money.ParseUnitsPositive`, so signs, zero where a price or amount is expected,
 decimals, exponents and JSON numbers are rejected with `400 invalid_request` (pure functions, D-30).
 
-Addresses (`asset`, `pay_to`, wallet addresses) are **lowercase hex** in every response; that is the canonical form
-stored in Postgres. Clients and the broker compare addresses case-insensitively (EIP-55 checksums are not used).
+Catalog addresses and admin agent wallet addresses are lowercase hex. The purchase processor records
+`payer` in EIP-55 checksum form and lowercases the transaction hash. Compare addresses case-insensitively.
 
 ### 1.4 Idempotency (D-15)
 
 | Endpoint | `Idempotency-Key` |
 |----------|-------------------|
 | `POST /v1/purchases` | **Required** (missing ⇒ `400 idempotency_key_required`) |
-| `POST /v1/admin/agents/{id}/fund` | **Required** (money moves) |
+| `POST /v1/admin/agents/{id}/fund` (planned) | **Required** |
 | Everything else | Ignored |
 
-- Key: 1–128 printable ASCII chars, scoped per agent. Stored with `sha256(method + path + canonical body)`.
+- Key: 1–128 printable ASCII chars, scoped per agent. The purchase hash is SHA-256 of the literal `POST/v1/purchases` followed by the canonical request JSON.
 - Same key + same body, settled request ⇒ the stored status and body are replayed, plus
   `Idempotent-Replayed: true`.
 - While the original request is processing, its durable row is `PENDING`; a retry gets `409 request_in_progress`
   and `Retry-After: 1`. It never calls the processor.
 - When processing returns without proof of settlement, the row moves to `UNKNOWN`; the original response and retries
   get `202` with that payment, plus `Idempotent-Replayed: true` on retries. No retry calls the processor again (D-17).
-- A failure before the signed `PAYMENT-SIGNATURE` request is sent proves no payment was submitted; the API removes
-  that `PENDING` claim and returns the error so the same key can retry. After the signed request is sent, ambiguous
-  results remain `UNKNOWN`; any known payer or transaction hash is stored for reconciliation.
+- On a processor error before signed submission, the API removes the `PENDING` claim so the same key can retry.
+  It does the same when the paid request gets a `402` without `PAYMENT-RESPONSE`, which the broker treats as a
+  gateway rejection before forwarding. Both paths return `500 internal`. Ambiguous outcomes after submission
+  remain `UNKNOWN`, with the payer and transaction hash recorded when available.
 - Same key + different body ⇒ `409 idempotency_conflict`.
 - M1 implements the minimal buyer vertical slice: the agent requests a purchase, the gateway returns 402, the
   buyer matches the catalog requirements, signs, retries with `PAYMENT-SIGNATURE`, then receives the upstream
@@ -87,6 +89,8 @@ stored in Postgres. Clients and the broker compare addresses case-insensitively 
   seven-day key-retention behavior from system-design.md §4.
 
 ### 1.5 Rate limits and caching (D-42)
+
+The following rate limits and caches are planned.
 
 Each agent key has a token bucket in Redis (one Lua script, refilled per second). Only agent routes (`/v1/*` minus
 `/v1/admin/*`) are limited; the gateway and admin API are not. Every limited response carries the IETF
@@ -113,42 +117,40 @@ RateLimit-Reset: 2
 
 ### 1.6 Pagination
 
-List endpoints take `?limit=` (default 50, max 200) and `?cursor=` and return newest first:
+The admin agent list takes `?limit=` (default 50, max 200) and `?cursor=` and returns newest first:
 
 ```json
 { "data": [ ... ], "next_cursor": "eyJ0IjoiMjAyNi0xMS0yOFQxNDowMjoxMS40ODJaIiwiaWQiOiIwMTkzLi4uIn0" }
 ```
 
-The cursor is an opaque base64 of `(created_at, id)` of the last row; `next_cursor` is `null` on the last page.
-There are no total counts (they cost a full scan); stats endpoints give totals.
+The cursor is an opaque unpadded Base64url encoding of `(created_at, id)` of the last row; `next_cursor` is `null` on the last page.
+The seeded service catalog returns all services in ID order with `next_cursor: null`.
 
 ### 1.7 Errors (D-33)
 
 ```http
-HTTP/1.1 422 Unprocessable Entity
+HTTP/1.1 409 Conflict
 Content-Type: application/problem+json
-X-Request-Id: 7f3c9a1e-2b44-4d0e-9f51-0c8e2a6b1d77
+X-Request-Id: 7f3c9a1e2b444d0e9f510c8e2a6b1d77
 ```
 
 ```json
 {
-  "type": "https://agentpay.dev/problems/insufficient_budget",
-  "title": "Insufficient budget",
-  "status": 422,
-  "code": "insufficient_budget",
-  "detail": "Requested 800000, available 312000.",
+  "type": "https://agentpay.dev/problems/idempotency_conflict",
+  "title": "Idempotency conflict",
+  "status": 409,
+  "code": "idempotency_conflict",
+  "detail": "Idempotency-Key was already used with a different request",
   "instance": "/v1/purchases",
-  "request_id": "7f3c9a1e-2b44-4d0e-9f51-0c8e2a6b1d77",
-  "payment_id": "0193a0c4-7f1e-7c3a-9b1d-2f6e8a4b5c01"
+  "request_id": "7f3c9a1e2b444d0e9f510c8e2a6b1d77"
 }
 ```
 
-Clients switch on `code`, never on `title` or `detail`. Extension members: `request_id` (always), `payment_id`
-(when a payment row exists), `reason` (policy denials), `errors` (field list for `invalid_request`).
+Clients switch on `code`. Problems include `request_id`. Admin agent validation can include the `errors`
+field list. Later payment and policy problems can include `payment_id` and `reason`.
 
-**Status `402` is reserved for x402.** The `/v1` API never returns 402: a business denial (budget, policy,
-price) is `422`, so an x402 client wrapped around our API can never confuse "AgentPay said no" with "pay this
-resource". Only the seller gateway (§4) returns 402.
+**Status `402` is reserved for the seller gateway (§4).** The M1 purchase price ceiling returns
+`422 price_exceeds_max`. The shared problem catalog also defines codes for later milestones, marked below.
 
 | Code | HTTP | When |
 |------|------|------|
@@ -157,21 +159,21 @@ resource". Only the seller gateway (§4) returns 402.
 | `unauthenticated` | 401 | Missing, unknown or revoked key/token, or anything but the admin token on an admin route; `WWW-Authenticate: Bearer` set |
 | `forbidden` | 403 | Admin token on an agent route |
 | `not_found` | 404 | Unknown ID, or an ID that belongs to another agent (no existence leak) |
-| `method_not_allowed` | 405 | Wrong method on a known path (stdlib mux behaviour) |
+| `method_not_allowed` | 405 | Wrong method on a known path. `Allow` lists the supported methods |
 | `idempotency_conflict` | 409 | Same key, different request |
 | `request_in_progress` | 409 | Same key, first request's durable state is still `PENDING`; `Retry-After` set |
-| `invalid_state` | 409 | Illegal transition, e.g. rechecking a payment that is not `UNKNOWN` (D-13) |
-| `version_conflict` | 409 | `If-Match` version mismatch on PATCH/PUT |
-| `demo_in_progress` | 409 | Another demo scenario is running (one at a time, D-51) |
+| `invalid_state` (planned API use) | 409 | Illegal transition, e.g. rechecking a payment that is not `UNKNOWN` (D-13) |
+| `version_conflict` | 409 | `If-Match` version mismatch on agent PATCH |
+| `demo_in_progress` (planned API use) | 409 | Another demo scenario is running (one at a time, D-51) |
 | `payload_too_large` | 413 | Body over 1 MiB |
-| `rate_limited` | 429 | Agent's token bucket is empty (D-42); `Retry-After` + `RateLimit-*` set (§1.5) |
-| `insufficient_budget` | 422 | D-12 reservation updated zero rows |
-| `policy_denied` | 422 | Policy said deny; `reason` ∈ `agent_paused`, `per_tx_max`, `daily_limit` (D-22) |
-| `price_exceeds_max` | 422 | Seller quote above `max_amount` (default: catalog price) |
-| `internal` | 500 | Bug. Details only in logs |
-| `upstream_failed` | 502 | Seller's upstream returned non-2xx or was unreachable; nothing settled (D-05); `response` member holds the upstream reply |
-| `payment_failed` | 502 | Facilitator rejected verify/settle; payment `FAILED`, reservation released |
-| `not_ready` | 503 | Shutting down or DB unavailable |
+| `rate_limited` (planned API use) | 429 | Agent's token bucket is empty (D-42); `Retry-After` + `RateLimit-*` set (§1.5) |
+| `insufficient_budget` (planned API use) | 422 | D-12 reservation updated zero rows |
+| `policy_denied` (planned API use) | 422 | Policy said deny; `reason` ∈ `agent_paused`, `per_tx_max`, `daily_limit` (D-22) |
+| `price_exceeds_max` | 422 | Catalog price above the requested `max_amount` |
+| `internal` | 500 | Internal failure or processor error before payment can proceed. Details stay in logs |
+| `upstream_failed` (planned API use) | 502 | Seller's upstream returned non-2xx or was unreachable; nothing settled (D-05); `response` member holds the upstream reply |
+| `payment_failed` (planned API use) | 502 | Facilitator rejected verify/settle; payment `FAILED`, reservation released |
+| `not_ready` (planned API use) | 503 | Shutting down or DB unavailable |
 
 ---
 
@@ -183,8 +185,8 @@ resource". Only the seller gateway (§4) returns 402.
 | `GET /v1/services/{id}` | One service |
 | `POST /v1/purchases` | Buy one call to a service (the broker flow, D-02) |
 | `GET /v1/purchases/{id}` | Payment status + stored result (poll after `202`) |
-| `GET /v1/purchases` | The calling agent's payments, paginated, `?state=` |
-| `GET /v1/budget` | The calling agent's budget and today's usage |
+| `GET /v1/purchases` (planned) | The calling agent’s payments, paginated, `?state=` |
+| `GET /v1/budget` (planned) | The calling agent's budget and today's usage |
 
 ### 2.1 `GET /v1/services`
 
@@ -199,14 +201,15 @@ resource". Only the seller gateway (§4) returns 402.
     "price": "50000",
     "network": "eip155:84532",
     "asset": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
-    "pay_to": "0x9a1b3c...77e0",
-    "merchant": { "id": "0193a0b0-...", "name": "Demo Data Co" }
+    "pay_to": "0x9a1b3c00000000000000000000000000000077e0",
+    "merchant": { "id": "0193a0b0-0000-7000-8000-000000000001", "name": "Demo Data Co" }
   }],
   "next_cursor": null
 }
 ```
 
-`upstream_url` is never shown to agents (admin only).
+`GET /v1/services/{id}` returns a single service object. `gateway_url` uses `GATEWAY_PUBLIC_URL` (default
+`http://localhost:8081`). The admin catalog adds `gateway_path` and `upstream_url`.
 
 ### 2.2 `POST /v1/purchases`
 
@@ -224,16 +227,19 @@ Idempotency-Key: research-run-42-step-3
 }
 ```
 
-`request.path` is appended to the service's gateway path. `request.body` is any JSON value (sent as
-`application/json`) or `null`. `max_amount` is optional; if absent the catalog price is the ceiling.
+Omit `request` to call the catalog method and path with no query or body. If supplied, `request` must be an
+object. Explicit `request: null` returns `400 invalid_request`. The method defaults to the catalog method and
+must match it. Use `"/"` or omit `path` for the seeded routes, which match their exact catalog path. `query`
+maps strings to strings. A non-null JSON `body` is sent as `application/json`. Optional `max_amount` is a
+positive atomic-unit string. The broker requires the exact catalog price, and `max_amount` can impose a lower
+ceiling.
 
-**Flow** (details in system-design.md): idempotency check → `CREATED` → policy (D-22) → atomic reservation
-(D-12) → `APPROVED`, `RESERVED` → nonce stored → `SIGNED` → `SUBMITTED` (persisted before the call, D-14) →
-gateway → `SETTLED` | `FAILED` | `UNKNOWN`. `APPROVED` and `RESERVED` commit in **one
-transaction**: if D-12 updates zero rows it rolls back and a new transaction records `CREATED → DENIED` (event
-`insufficient_budget`), because D-13 has no edge out of `APPROVED` for a failed reservation.
+The API writes a durable `PENDING` purchase and idempotency claim before contacting the gateway. The broker
+fetches the challenge over `GATEWAY_INTERNAL_URL`, checks it against the catalog, then makes one signed
+request. A confirmed settlement produces `SETTLED`. An ambiguous outcome produces `UNKNOWN` (§1.4).
+Budget reservations, policy decisions and reconciliation belong to later milestones.
 
-**200 — settled**:
+**200 — settled** (illustrative response)
 
 ```json
 {
@@ -244,13 +250,12 @@ transaction**: if D-12 updates zero rows it rolls back and a new transaction rec
     "amount": "50000",
     "network": "eip155:84532",
     "asset": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
-    "pay_to": "0x9a1b3c...77e0",
+    "pay_to": "0x9a1b3c00000000000000000000000000000077e0",
     "payer": "0x4f0e21...c9a2",
     "tx_hash": "0x8c1d...e4f0",
     "created_at": "2026-11-28T14:02:10.903Z",
     "settled_at": "2026-11-28T14:02:11.482Z"
   },
-  "budget": { "available": "312000" },
   "response": {
     "status": 200,
     "headers": { "content-type": "application/json" },
@@ -259,25 +264,23 @@ transaction**: if D-12 updates zero rows it rolls back and a new transaction rec
 }
 ```
 
-`response` is the upstream passthrough. Only `content-type` is copied (no cookies, no hop-by-hop headers).
-If the content type is JSON and parses, it is in `body`; otherwise it is base64 in `body_base64`. Bodies over
-1 MiB are cut and `truncated: true` is set. The gateway settles only on an upstream `2xx` (D-05), so a `200`
-here always carries an upstream `2xx`. After the signed request is sent, a non-2xx response or missing or invalid
-settlement confirmation is uncertain: the API persists `UNKNOWN` and returns `202`.
+`response` holds the upstream `2xx` status and a headers object with `content-type` when present. A valid JSON
+body is returned as JSON. Other content is encoded as a JSON string. If the broker cannot read the body or
+it exceeds 1 MiB, `body` is omitted and the payment remains `SETTLED` once settlement is confirmed.
 
-**Other outcomes**
+| HTTP | When |
+|------|------|
+| `200` | `SETTLED` purchase envelope, including on replay or GET |
+| `202` | `UNKNOWN` purchase envelope, including on replay or GET. GET also returns `202` for `PENDING` |
+| `409` | `request_in_progress` with `Retry-After: 1` for a same-key POST while `PENDING`, or `idempotency_conflict` for a changed request |
+| `422` | `price_exceeds_max` before creating a purchase |
+| `500` | `internal` for processor errors eligible for retry under §1.4 or an internal failure |
 
-| HTTP | `payment.state` | Body |
-|------|-----------------|------|
-| `409` | `PENDING` (not returned by POST) | problem `request_in_progress`; `Retry-After` is set while the original request is executing. GET returns the current `PENDING` envelope with `202` |
-| `202` | `UNKNOWN` | A signed gateway request returned non-2xx or its settlement outcome is uncertain; the payment envelope is persisted and replayed without another processor call. Later reconciliation is a separate milestone |
-| `422` | `DENIED` | problem `insufficient_budget` / `policy_denied` / `price_exceeds_max`, with `payment_id` |
+`GET /v1/purchases/{id}` returns `404 not_found` for an invalid or unknown ID or a purchase owned by
+another agent. When settlement details are unavailable, `payer`, `tx_hash` and `settled_at` can be `null`.
+`UNKNOWN` replays without starting another payment. Lease recovery, claim expiry and reconciliation are planned.
 
-Settled results replay for the key. `UNKNOWN` results replay as the same payment with its current state and never
-start processing again. `GET /v1/purchases/{id}` returns the current envelope; its response is populated after a
-confirmed settlement. The M1 purchase row retains the idempotency claim; M2 defines expiry and reconciliation.
-
-### 2.3 `GET /v1/budget`
+### 2.3 `GET /v1/budget` (planned)
 
 ```json
 {
@@ -297,31 +300,34 @@ confirmed settlement. The M1 purchase row retains the idempotency claim; M2 defi
 
 ## 3. Admin API (dashboard)
 
-All under `/v1/admin`, admin token required. Rows marked † move money and write ledger entries in one
-transaction (D-31).
+All under `/v1/admin`, admin token required. M1 exposes the four agent routes and the read-only service catalog.
+Routes marked “planned” and the contracts in §§3.1–3.5 cover later milestones. Rows marked † move money and
+write ledger entries in one transaction in that design (D-31).
 
 | Method & path | Purpose | Notes |
 |---------------|---------|-------|
-| `POST /agents` | Create agent + wallet + budget(0) + default policy | `{name}` ⇒ `201 {agent, wallet_address, api_key}`, `Cache-Control: no-store`. Key shown **once**. Taken name ⇒ `400 invalid_request` (field `name`) |
-| `GET /agents` | List | `?status=&q=` (name prefix), paginated (§1.6); rows include `budget` |
-| `GET /agents/{id}` | Detail | Identity, wallet address, `budget`, `policy` |
-| `PATCH /agents/{id}` | Pause/resume, rename | `{status: "paused"}`; `If-Match: <version>` optional (stale ⇒ `409 version_conflict`) |
-| `POST /agents/{id}/rotate-key` | New key, old one revoked | `201 {api_key}` |
-| `POST /agents/{id}/fund` † | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
-| `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` | Read / replace policy JSON (D-22) | Body below; `PUT` bumps `version` |
+| `POST /agents` | Create agent and wallet | `{name}` ⇒ `201 {agent, wallet_address, api_key}`, `Cache-Control: no-store`. Key shown **once**. Taken name ⇒ `400 invalid_request` (field `name`) |
+| `GET /agents` | List | `?status=&q=` (name prefix), paginated (§1.6) |
+| `GET /agents/{id}` | Detail | Agent view with wallet address |
+| `PATCH /agents/{id}` | Pause/resume | `{status: "paused"}`; `If-Match: <version>` optional (stale ⇒ `409 version_conflict`) |
+| `POST /agents/{id}/rotate-key` (planned) | New key, old one revoked | `201 {api_key}` |
+| `POST /agents/{id}/fund` † (planned) | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
+| `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` (planned) | Read / replace policy JSON (D-22) | Body below; `PUT` bumps `version` |
 | `GET /services` | Seeded catalog, read-only (D-24) | Admin view adds `gateway_path` and `upstream_url`. No create/patch: the catalog changes only by migration |
-| `GET /payments` | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
-| `GET /payments/{id}` | Detail | payment + `x402` + `events` + `ledger` |
-| `GET /payments/{id}/events` | State history only | `[{from, to, event, at, note}]` |
-| `GET /payments/{id}/ledger` | Ledger postings only | `[{entry_id, kind, account, amount, at}]` (signed amounts) |
-| `POST /reconciliation/{payment_id}/recheck` † | Payment detail's **Recheck** button, shown only for `UNKNOWN` | Queries `authorizationState` now and applies the D-18 rules; inconclusive ⇒ unchanged (`200` with current state). Not `UNKNOWN` ⇒ `409 invalid_state`. No manual resolve exists (D-17) |
-| `GET /stats/overview` | KPI tiles | `?days=7` (1–90) |
-| `GET /stats/volume` | Daily settled volume | `?days=7` ⇒ `[{date, volume, tx_count}]`, UTC days, zero-filled |
-| `POST /demo/reset` † | Fresh demo agent + budget (D-51) | `DEMO_MODE` only (else `404`). §3.4 |
-| `POST /demo/scenarios/{name}` † | Run one demo scenario, return steps and checks (D-51) | `DEMO_MODE` only. §3.4 |
+| `GET /payments` (planned) | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
+| `GET /payments/{id}` (planned) | Detail | payment + `x402` + `events` + `ledger` |
+| `GET /payments/{id}/events` (planned) | State history only | `[{from, to, event, at, note}]` |
+| `GET /payments/{id}/ledger` (planned) | Ledger postings only | `[{entry_id, kind, account, amount, at}]` (signed amounts) |
+| `POST /reconciliation/{payment_id}/recheck` † (planned) | Payment detail's **Recheck** button, shown only for `UNKNOWN` | Queries `authorizationState` now and applies the D-18 rules; inconclusive ⇒ unchanged (`200` with current state). Not `UNKNOWN` ⇒ `409 invalid_state`. No manual resolve exists (D-17) |
+| `GET /stats/overview` (planned) | KPI tiles | `?days=7` (1–90) |
+| `GET /stats/volume` (planned) | Daily settled volume | `?days=7` ⇒ `[{date, volume, tx_count}]`, UTC days, zero-filled |
+| `POST /demo/reset` † (planned) | Fresh demo agent + budget (D-51) | `DEMO_MODE` only (else `404`). §3.4 |
+| `POST /demo/scenarios/{name}` † (planned) | Run one demo scenario, return steps and checks (D-51) | `DEMO_MODE` only. §3.4 |
 
-Built so far (M1): the four agent routes without `budget`/`policy` (their tables arrive in M2/M3, and the create
-then also writes `budget(0)` and the default policy in the same transaction) and without rename on `PATCH`.
+Each agent view includes `id`, `name`, `status`, `version`, `wallet_address`, `created_at` and `updated_at`.
+The create response also includes the wallet address at the top level and reveals the key once. `PATCH`
+requires `status` of `active` or `paused` and accepts a positive integer version in `If-Match`, optionally quoted.
+A changed status increments the version. Reapplying the current status preserves it. Budget creation and default policy are planned for M2/M3.
 
 ### 3.1 Policy body (`PUT /v1/admin/agents/{id}/policy`)
 
@@ -456,55 +462,54 @@ marketplace admin, reconciliation queue, simulator (D-07, D-23, D-24, D-26).
 
 ## 4. Seller gateway (`:8081`)
 
-`ANY /{gateway_path...}` for every active service. Order is D-05: decode → `verify` → forward → `settle` →
-respond. **Exact header and payload shapes are owned by [x402-protocol.md](x402-protocol.md)**; this is a summary.
+The listener mounts `/paid/*path` and resolves the exact catalog path and method before requesting payment.
+It claims the payer and nonce, verifies, forwards, settles, then responds (D-05). Wire fields are defined in
+[x402-protocol.md](x402-protocol.md).
 
-**No payment** ⇒ `402`:
-
-```http
-HTTP/1.1 402 Payment Required
-PAYMENT-REQUIRED: eyJ4NDAyVmVyc2lvbiI6Miwi...      (base64 of the JSON below)
-Content-Type: application/json
-```
+An unpaid request returns `402` with `Cache-Control: no-store`, a JSON body of `{}`, and a base64
+`PAYMENT-REQUIRED` header. For `GET /paid/market-data?ticker=ETH`, the header decodes to:
 
 ```json
 {
   "x402Version": 2,
   "error": "PAYMENT-SIGNATURE header is required",
-  "resource": { "url": "http://localhost:8081/paid/market-data", "description": "Market data API",
-                "mimeType": "application/json" },
+  "resource": {
+    "url": "http://localhost:8081/paid/market-data?ticker=ETH",
+    "description": "Paid API service",
+    "mimeType": "application/json"
+  },
   "accepts": [{
     "scheme": "exact",
     "network": "eip155:84532",
     "amount": "50000",
     "asset": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
-    "payTo": "0x9a1b3c...77e0",
+    "payTo": "0x9a1b3c00000000000000000000000000000077e0",
     "maxTimeoutSeconds": 120,
     "extra": { "name": "USDC", "version": "2" }
   }]
 }
 ```
 
-**Paid** (client resends with `PAYMENT-SIGNATURE`) ⇒ upstream status and body, plus:
-
-```http
-HTTP/1.1 200 OK
-PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLC...
-```
-
-```json
-{ "success": true, "transaction": "0x8c1d...e4f0", "network": "eip155:84532", "payer": "0x4f0e...c9a2" }
-```
+The paid retry sends `PAYMENT-SIGNATURE` and echoes `resource.url` exactly, including the query string.
+On confirmed settlement the gateway sends the upstream `2xx` status, body and `Content-Type` if present,
+plus a successful `PAYMENT-RESPONSE` header.
 
 | Case | Gateway reply |
 |------|---------------|
-| Undecodable `PAYMENT-SIGNATURE` | `400` |
-| Verify fails (wrong amount/payTo/network, used nonce, bad signature) | `402` with `PAYMENT-REQUIRED` and `error` |
-| Upstream non-2xx or timeout | Upstream status (or `502` on timeout), **no settle**, no `PAYMENT-RESPONSE` (D-05) |
-| Upstream 2xx, settle fails | `402` with a failure `PAYMENT-RESPONSE` (`success:false`, `errorReason`); upstream body withheld |
-| Same `(payer, nonce)` seen before | `402`, refused locally before calling the facilitator (also enforced on-chain, D-16) |
+| Unknown catalog path or wrong method | `404 not_found` or `405 method_not_allowed` with `Allow` |
+| Malformed or unsupported `PAYMENT-SIGNATURE` | `400 invalid_request` |
+| Resource or terms mismatch, verification rejected, or existing payer/nonce claim | `402` with a fresh `PAYMENT-REQUIRED` and the reason in its `error` field. An existing claim uses `payment_already_used` |
+| Replay store error or facilitator verification error | `503` with JSON `error` of `payment_replay_check_unavailable` or `facilitator_unavailable` |
+| Verified request body exceeds 1 MiB or cannot be read | `413 payload_too_large` |
+| Upstream non-2xx, timeout, or unreadable or over-limit response | `502 {"error":"upstream_failed"}`. Settlement is skipped |
+| Settlement unsuccessful or uncertain | `402` with a failure `PAYMENT-RESPONSE` and a JSON `error` equal to `errorReason`. The upstream body is withheld |
+| Invalid settlement header data | `502` with JSON `error` of `invalid_settlement_response` or `settlement_outcome_unknown`. The upstream body is withheld |
 
-Every outcome is a `gateway_sales` row (data-model.md).
+The upstream receives the request query and body, plus `Accept`, `Content-Type` and `X-Request-Id` when present.
+The upstream call has a 20 s timeout and a 1 MiB response cap. The gateway stores the lowercase
+`(payer, nonce)` claim in Postgres before verification and attempts to release it if forwarding never starts.
+Once the gateway attempts the upstream call, the claim remains even if the upstream or settlement fails.
+M1 uses `gateway_nonce_claims` for replay protection. The `gateway_sales` ledger is planned.
 
 ---
 
@@ -512,6 +517,6 @@ Every outcome is a `gateway_sales` row (data-model.md).
 
 | Path | Meaning |
 |------|---------|
-| `GET /livez` | Process is up: `200 {"status":"ok"}` unless the process is wedged. No DB call. |
-| `GET /readyz` | `200 {"status":"ok"}` when the server is listening and the schema version read from Postgres is at least the latest migration embedded in the binary (D-44), checked per request with a 2 s timeout. Otherwise `503 {"status":"not_ready"}`; the reason (DB error or schema behind) goes to the log only, never the body. From shutdown start it is `503 {"status":"draining"}` so traffic drains (D-49). |
+| `GET /livez` | Returns `200 {"status":"ok"}` without checking dependencies. |
+| `GET /readyz` | `200 {"status":"ok"}` when the server is listening and the schema version read from Postgres is at least the latest migration embedded in the binary (D-44), checked per request with a 2 s timeout. Otherwise `503 {"status":"not_ready"}` with plain JSON. The reason (DB error or schema behind) goes to the log only, never the body. From shutdown start it is `503 {"status":"draining"}` so traffic drains (D-49). |
 | `GET /metrics` | Prometheus text (D-34), unauthenticated, from one process-wide registry (in `all` mode both ports serve the same series, told apart by `server`). Since M1: `agentpay_http_requests_total{server,route,method,status}` and `agentpay_http_request_duration_seconds{server,route,method}` (`route` is the Gin template such as `/v1/purchases/:id`, `unmatched` for 404s; unusual methods are `OTHER`), plus the Go runtime (`go_*`) and process (`process_*`) collectors. Later milestones add `agentpay_payments_total{state}`, `agentpay_payment_duration_seconds`, `agentpay_reservation_denied_total`, `agentpay_outbox_lag_seconds`, `agentpay_gateway_sales_total{outcome}`. |

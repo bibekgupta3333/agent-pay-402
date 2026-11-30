@@ -1,6 +1,6 @@
 """Scripted research agent: buys market data, news and sentiment for a ticker, then prints a short report.
 
-Run it with ``python -m agentpay.research_agent --ticker ETH`` (or ``make agent-demo``). The API key is read
+Run it with ``python -m agentpay.research_agent --ticker ETH``. The API key is read
 from ``AGENTPAY_API_KEY`` and never printed (D-20). Money is ``int`` atomic units, formatted only for display
 (D-08). Every requested item is sent and the server decides budget and policy (D-12, D-22). Each item has its
 own ``Idempotency-Key``, reused on every retry (D-15); see :func:`should_retry` for what is retried. Final
@@ -21,7 +21,7 @@ import httpx
 from agentpay.client import AgentPayClient
 from agentpay.errors import AgentPayError, PolicyDenied, TransportFailure
 from agentpay.models import Budget, Purchase, Service
-from agentpay.money import format_usdc
+from agentpay.money import format_units, format_usdc, parse_units
 from agentpay.planning import DEFAULT_KINDS, Plan, ServicePlanner, service_key
 
 DEFAULT_BASE_URL = "http://localhost:18080"
@@ -84,8 +84,9 @@ class ItemResult:
 class Report:
     ticker: str
     items: tuple[ItemResult, ...]
-    available: int  # budget left after the run, as the server reports it
-    available_is_estimate: bool = False  # True when the final budget read failed and ``available`` is derived
+    available: int  # budget left after the run, reported by the server or estimated
+    available_is_estimate: bool = False
+    sandbox_budget: bool = False
 
     @property
     def spent(self) -> int:
@@ -157,8 +158,11 @@ def format_report(report: Report) -> str:
     lines.append(f"Total spent: ${format_usdc(report.spent)}")
     if report.pending:
         lines.append(f"Pending (UNKNOWN, not spent, not released): ${format_usdc(report.pending)}")
-    estimate = " (estimate: the final budget read failed)" if report.available_is_estimate else ""
-    lines.append(f"Remaining budget: ${format_usdc(report.available)}{estimate}")
+    if report.sandbox_budget:
+        lines.append(f"Remaining sandbox planning budget: ${format_usdc(report.available)} (estimate only)")
+    else:
+        estimate = " (estimate: the final budget read failed)" if report.available_is_estimate else ""
+        lines.append(f"Remaining budget: ${format_usdc(report.available)}{estimate}")
     return "\n".join(lines) + "\n"
 
 
@@ -167,7 +171,11 @@ def format_report(report: Report) -> str:
 
 class ResearchAgent:
     """Buys every planned item cheapest first, retrying per :func:`should_retry` with the same key, reports
-    each server answer (settled, denied, failed) and writes the report to ``out``."""
+    each server answer (settled, denied, failed) and writes the report to ``out``.
+
+    ``sandbox_planning_budget`` is a starting amount in atomic USDC units for the M1 mock stack.
+    It replaces budget reads with a report estimate and does not limit purchases.
+    """
 
     def __init__(
         self,
@@ -179,9 +187,14 @@ class ResearchAgent:
         sleep: Callable[[float], None] = time.sleep,
         new_key: Callable[[], str] = lambda: str(uuid.uuid4()),
         retry_unknown: bool = False,
+        sandbox_planning_budget: int | None = None,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
+        if sandbox_planning_budget is not None:
+            format_units(sandbox_planning_budget)
+            if sandbox_planning_budget < 0:
+                raise ValueError("sandbox_planning_budget must be non-negative")
         self._client = client
         self._planner = planner
         self._out = out
@@ -189,25 +202,32 @@ class ResearchAgent:
         self._sleep = sleep
         self._new_key = new_key
         self._retry_unknown = retry_unknown
+        self._sandbox_planning_budget = sandbox_planning_budget
 
     def run(self, ticker: str) -> Report:
         catalog = self._client.list_services()
-        budget = self._client.get_budget()
+        remaining = self._sandbox_planning_budget
+        sandbox_budget = remaining is not None
+        if remaining is None:
+            remaining = self._client.get_budget().available
         plan = self._planner.plan(catalog)
 
         # Every planned item is sent: the server decides budget (D-12) and policy (D-22), and each answer is
         # reported. Pre-judging here would hide exactly the denials the demo exists to show (D-51).
         items: list[ItemResult] = []
-        remaining = budget.available
         for service in plan.chosen:
             result, available = self._buy(service_key(service), service, ticker)
             items.append(result)
-            if result.status in (SETTLED, UNKNOWN):
+            if sandbox_budget:
+                remaining -= result.price if result.status == UNKNOWN else result.charged
+            elif result.status in (SETTLED, UNKNOWN):
                 remaining = available if available is not None else remaining - service.price
         items.extend(ItemResult(s.kind, SKIPPED, reason=s.reason) for s in plan.skipped)
 
-        available, estimated = self._final_available(remaining)
-        report = Report(ticker, tuple(items), available, available_is_estimate=estimated)
+        available, estimated = (remaining, True) if sandbox_budget else self._final_available(remaining)
+        report = Report(
+            ticker, tuple(items), available, available_is_estimate=estimated, sandbox_budget=sandbox_budget
+        )
         self._out.write(format_report(report))
         return report
 
@@ -264,12 +284,22 @@ def _parse_args(argv: Sequence[str] | None, env: Mapping[str, str]) -> argparse.
         f"(default: {','.join(DEFAULT_KINDS)})",
     )
     parser.add_argument(
+        "--sandbox-planning-budget",
+        type=parse_units,
+        metavar="ATOMIC_USDC",
+        help="starting amount in atomic USDC units (1000000 = $1.00) for the M1 mock stack; "
+        "replaces budget reads with a report estimate only and does not limit purchases",
+    )
+    parser.add_argument(
         "--retry-unknown",
         action="store_true",
         help="also retry lost responses and 500 internal with the same key (off: safe only once the server "
         "stores idempotency keys)",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.sandbox_planning_budget is not None and args.sandbox_planning_budget < 0:
+        parser.error("--sandbox-planning-budget must be non-negative")
+    return args
 
 
 def main(
@@ -297,7 +327,14 @@ def main(
     try:
         with AgentPayClient(args.base_url, api_key, transport=transport) as client:
             planner = ServicePlanner(kinds)
-            agent = ResearchAgent(client, planner, out, sleep=sleep, retry_unknown=args.retry_unknown)
+            agent = ResearchAgent(
+                client,
+                planner,
+                out,
+                sleep=sleep,
+                retry_unknown=args.retry_unknown,
+                sandbox_planning_budget=args.sandbox_planning_budget,
+            )
             report = agent.run(args.ticker)
     except (AgentPayError, ValueError) as failure:
         # Messages carry the server's code and detail, never the key (D-20).

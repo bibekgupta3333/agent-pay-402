@@ -505,7 +505,9 @@ def test_max_attempts_must_be_positive(client: AgentPayClient) -> None:
 # --- CLI ---------------------------------------------------------------------------------------------------
 
 
-def cli(api: FakeAgentApi, argv: list[str], env: dict[str, str]) -> tuple[int, str, str]:
+def cli(
+    api: Callable[[httpx.Request], httpx.Response], argv: list[str], env: dict[str, str]
+) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     code = main(argv, env=env, out=out, err=err, transport=httpx.MockTransport(api), sleep=lambda _s: None)
     return code, out.getvalue(), err.getvalue()
@@ -520,6 +522,42 @@ def test_cli_runs_the_default_trio(api: FakeAgentApi) -> None:
     assert err == ""
     assert all(r.url.host == "localhost" and r.url.port == 18080 for r in api.requests)
     assert all(r.headers["Authorization"] == f"Bearer {API_KEY}" for r in api.requests)
+
+
+@pytest.mark.parametrize(("status", "problem_code"), [(404, "not_found"), (503, "not_ready")])
+def test_cli_surfaces_initial_budget_errors(api: FakeAgentApi, status: int, problem_code: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/budget":
+            return httpx.Response(status, json=problem(status, problem_code))
+        return api(request)
+
+    code, out, err = cli(handler, [], {"AGENTPAY_API_KEY": API_KEY})
+
+    assert code == 1
+    assert out == ""
+    assert f"{status} {problem_code}" in err
+    assert api.purchases == []
+
+
+def test_cli_sandbox_planning_budget_is_only_an_estimate(api: FakeAgentApi) -> None:
+    api.faults["news"] = drop_first
+    api.per_tx_max = 100_000
+    code, out, err = cli(api, ["--sandbox-planning-budget", "0"], {"AGENTPAY_API_KEY": API_KEY})
+
+    assert code == 1  # the lost response is still an error
+    assert err == ""
+    assert all(r.url.path != "/v1/budget" for r in api.requests)
+    assert len(api.purchases) == 3  # even with a zero planning amount
+    assert "DENIED (per_tx_max)" in out
+    assert "Total spent: $0.05" in out
+    assert "Remaining sandbox planning budget: $-0.07 (estimate only)" in out
+
+
+@pytest.mark.parametrize("value", ["-1", "1.00", "1000000000000000000"])
+def test_cli_rejects_invalid_sandbox_planning_budget(api: FakeAgentApi, value: str) -> None:
+    with pytest.raises(SystemExit, match=r"^2$"):
+        cli(api, ["--sandbox-planning-budget", value], {"AGENTPAY_API_KEY": API_KEY})
+    assert api.requests == []
 
 
 def test_cli_retry_unknown_flag(api: FakeAgentApi) -> None:
@@ -583,15 +621,20 @@ def test_api_key_never_appears_in_output(api: FakeAgentApi) -> None:
     os.environ.get("AGENTPAY_INTEGRATION") != "1", reason="set AGENTPAY_INTEGRATION=1 (make up)"
 )
 def test_research_agent_smoke() -> None:
-    """Runs the default trio against the local stack; needs the purchase API and AGENTPAY_API_KEY."""
+    """Buys the seeded trio through the local M1 mock stack with a sandbox planning estimate."""
     base_url = os.environ.get("AGENTPAY_BASE_URL", "http://localhost:18080")
     api_key = os.environ["AGENTPAY_API_KEY"]
     out = io.StringIO()
     with AgentPayClient(base_url, api_key) as live:
-        report = ResearchAgent(live, ServicePlanner(), out).run("ETH")
+        report = ResearchAgent(live, ServicePlanner(), out, sandbox_planning_budget=1_000_000).run("ETH")
 
     assert report.ok
-    assert all(i.status in (SETTLED, SKIPPED, DENIED) for i in report.items)
-    assert report.spent > 0
-    assert "Total spent:" in out.getvalue()
+    assert [(short(i.kind), i.status) for i in report.items] == [
+        ("news", SETTLED),
+        ("market-data", SETTLED),
+        ("sentiment", SETTLED),
+    ]
+    assert report.spent == 220_000
+    assert report.available_is_estimate
+    assert "Remaining sandbox planning budget: $0.78 (estimate only)" in out.getvalue()
     assert api_key not in out.getvalue()
