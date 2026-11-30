@@ -1,0 +1,3 @@
+bucket              = "agentpay-tfstate-123456789012"
+region              = "us-east-1"
+allowed_account_ids = ["123456789012"]

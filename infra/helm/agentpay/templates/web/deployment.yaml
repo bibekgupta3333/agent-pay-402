@@ -1,1 +1,1 @@
-{{- include "agentpay.deployment" (dict "root" . "component" "web" "settings" .Values.web "port" 3000 "probes" (dict "live" "/" "ready" "/") "env" (dict "HOSTNAME" "0.0.0.0" "PORT" "3000")) -}}
+{{- include "agentpay.deployment" (dict "root" . "component" "web" "settings" .Values.web "port" 3000 "probes" (dict "live" "/" "ready" "/") "env" (dict "HOSTNAME" "0.0.0.0" "PORT" "3000" "AGENTPAY_WEB_DEMO_MODE" .Values.demo.enabled)) -}}

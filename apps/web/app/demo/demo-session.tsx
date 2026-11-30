@@ -4,15 +4,15 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { useAdminApi } from "../../components/AdminSession";
 import { ApiError, type AdminApi } from "../../lib/api";
 import type { DemoRun, DemoScenario } from "../../lib/api-types";
-import { demoEnabled, listActiveDemoAgents } from "../../lib/demo";
+import { listActiveDemoAgents } from "../../lib/demo";
 import { useAdminMutation } from "../../lib/useAdminMutation";
 import type { DemoAgent } from "./demo-agent";
 
 const DemoOperations = createContext<ReturnType<typeof useOperations> | null>(null);
 
-export function DemoSession({ children }: { children: ReactNode }) {
+export function DemoSession({ children, enabled }: { children: ReactNode; enabled: boolean }) {
   const api = useAdminApi();
-  return demoEnabled && api ? <ConnectedSession api={api}>{children}</ConnectedSession> : children;
+  return enabled && api ? <ConnectedSession api={api}>{children}</ConnectedSession> : children;
 }
 
 function ConnectedSession({ api, children }: { api: AdminApi; children: ReactNode }) {

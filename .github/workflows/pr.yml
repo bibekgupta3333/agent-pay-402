@@ -32,6 +32,7 @@ jobs:
           filters: |
             backend:
               - 'apps/backend/**'
+              - '.github/scripts/check-migrations.py'
               - 'test/**'
               - 'go.work'
               - 'go.work.sum'
@@ -48,6 +49,7 @@ jobs:
               - 'infra/helm/**'
               - 'infra/gitops/**'
               - '.github/scripts/check-helm.py'
+              - '.github/scripts/release.py'
               - '.github/workflows/pr.yml'
       # Python and web jobs skip cleanly until their apps have a real project file.
       - id: projects
@@ -85,23 +87,14 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check expand/contract migrations
+        run: python3 .github/scripts/check-migrations.py
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache-dependency-path: |
             apps/backend/go.sum
             test/go.sum
-      # Service containers can't take command args, so NATS (JetStream, D-43) is started by hand
-      # on the same host ports as infra/compose.
-      - name: Start NATS (JetStream)
-        run: |
-          docker run -d --name nats -p 14222:4222 -p 18222:8222 nats:2.15.3-alpine -js -m 8222
-          for i in $(seq 1 30); do
-            curl -fsS http://localhost:18222/healthz && exit 0
-            sleep 1
-          done
-          docker logs nats
-          exit 1
       - name: fmt-check
         run: make fmt-check
       - name: vet

@@ -2,6 +2,23 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Sandbox recovery commands
+
+- `agentpayd relay --republish-since` replays previously acknowledged outbox events with their original ids. In a local broker wipe-and-replay test, all three consumers retained exactly one effect.
+- `agentpayd report [YYYY-MM-DD]` compares a completed UTC day's buyer settlements with confirmed sandbox transfers. The exact totals and discrepancies persist together. Unit, local RPC and PostgreSQL fixtures passed. Public report evidence is pending.
+
+## Personal deployment and local fault rehearsals
+
+- The tag workflow builds and verifies images and OCI charts before proposing exact GitOps version changes. The first real package publication and version-bump PR are pending.
+- Both Terraform roots passed formatting and backend-disabled validation. The local guard rejected a Bamboo profile before invoking the AWS CLI and rejected a stubbed mismatched account.
+- All four demo scenarios and the audit passed with Redis down in Compose and after replacing the worker pod in kind. The Helm demo flag enables the mock scenario endpoint and the dashboard at runtime.
+
+## Fault rehearsal and migration compatibility
+
+- Five mock fault scenarios and five SIGKILL recovery cases passed with the race detector. Each crash ended in a terminal state with at most one settlement and a clean audit. The two worker-specific kill hooks are tracked separately.
+- Normal integration tests use two disposable JetStream brokers so fixed-name fixtures run alongside the sandbox. The worker refreshes the 7-, 30-, and 90-day dashboard views.
+- `/readyz` accepted a schema newer than the binary. The migration checker passed the numbered migrations and rejected planted column drops and renames.
+
 ## Sandbox demo
 
 - Demo routes are absent by default and run only with the mock facilitator. Run exclusion and previous-agent tracking live in the API process.

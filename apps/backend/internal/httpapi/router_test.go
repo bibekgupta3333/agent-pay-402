@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/app"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 )
 
@@ -77,6 +78,19 @@ func TestReadyz(t *testing.T) {
 	ready.Set(false) // D-49: shutdown flips readiness first
 	if rec := get(r, "/readyz", nil); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("draining: got %d, want 503", rec.Code)
+	}
+}
+
+func TestReadyzAcceptsNewerSchema(t *testing.T) {
+	ready := httpapi.NewReadiness()
+	ready.Set(true)
+	r := routerWith(t, httpapi.Deps{
+		Ready: ready,
+		Check: app.SchemaCheck(func(context.Context) (int, error) { return 2, nil }, 1),
+	}, io.Discard)
+
+	if rec := get(r, "/readyz", nil); rec.Code != http.StatusOK || status(t, rec) != "ok" {
+		t.Fatalf("newer schema: got %d %s, want 200 ok", rec.Code, rec.Body)
 	}
 }
 

@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import type { ReactNode } from "react";
 import { AdminSession, SignOut } from "../components/AdminSession";
 import { DemoSession } from "./demo/demo-session";
+import { demoEnabled } from "../lib/demo-config";
 import { ScreenNav } from "./screen-nav";
 import styles from "./shell.module.css";
 import "./globals.css";
@@ -11,7 +13,9 @@ export const metadata: Metadata = {
   description: "AgentPay sandbox operator dashboard",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+  await connection();
+  const enableDemo = demoEnabled();
   return (
     <html lang="en">
       <body className={styles.shell}>
@@ -25,9 +29,9 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
             </div>
           </header>
           <div className={styles.layout}>
-            <ScreenNav />
+            <ScreenNav demoEnabled={enableDemo} />
             <main id="main-content" tabIndex={-1} className={styles.main}>
-              <DemoSession>{children}</DemoSession>
+              <DemoSession enabled={enableDemo}>{children}</DemoSession>
             </main>
           </div>
         </AdminSession>

@@ -5,7 +5,6 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -14,8 +13,9 @@ from urllib.request import urlopen
 
 import yaml
 
+from release import CHARTS, SEMVER
+
 ROOT = Path(__file__).resolve().parents[2]
-CHARTS = ("agentpay-platform", "agentpay")
 KUBERNETES_VERSION = "1.35.0"
 KUBERNETES_SCHEMAS = (
     "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
@@ -36,16 +36,6 @@ KUBERNETES_SHA256 = {
 ARGOCD_INSTALL = "https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/manifests/install.yaml"
 ARGOCD_SHA256 = "22b404352546b3bd000cd8354de793e8ca748fc8f3b2798cefe397dc4cafef27"
 GIT_REPO = "https://github.com/bibekgupta3333/agent-pay-402.git"
-
-# SemVer 2.0.0, including exact prereleases and build metadata.
-NUMBER = r"(?:0|[1-9][0-9]*)"
-PRERELEASE_ID = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-SEMVER = re.compile(
-    rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
-    rf"(?:-{PRERELEASE_ID}(?:\.{PRERELEASE_ID})*)?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
-)
-
 
 def verified_download(url, expected_sha256):
     with urlopen(url, timeout=30) as response:

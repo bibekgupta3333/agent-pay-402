@@ -45,7 +45,7 @@ DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 	AGENTPAY_ADMIN_TOKEN='dev-admin-token'
 
 .PHONY: help all fmt fmt-check lint vet test test-integration race build up down migrate audit clean \
-	agent-venv agent-fmt agent-lint agent-test agent-demo testnet-smoke kind-up k8s-secrets deploy-kind demo
+	agent-venv agent-fmt agent-lint agent-test agent-demo testnet-smoke kind-up k8s-secrets deploy-kind demo kind-argocd release-verify eks-up
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -73,20 +73,9 @@ test: ## Run unit tests
 race: ## Run unit tests with the race detector
 	@for m in $(GO_MODULES); do (cd $$m && go test -race ./...) || exit 1; done
 
-test-integration: ## Run integration tests with Postgres, Redis and an isolated JetStream
-	@set -euo pipefail; \
-		if [[ "$(origin NATS_URL)" == file ]]; then \
-			broker=$$(docker run -d --rm -p 127.0.0.1::4222 nats:2.15.3-alpine -js -m 8222); \
-			trap 'docker stop --timeout 1 "$$broker" >/dev/null' EXIT; \
-			for attempt in {1..20}; do \
-				docker exec "$$broker" wget -qO /dev/null http://127.0.0.1:8222/healthz && break; sleep 0.25; \
-			done; \
-			docker exec "$$broker" wget -qO /dev/null http://127.0.0.1:8222/healthz; \
-			test_nats="nats://$$(docker port "$$broker" 4222/tcp)"; \
-		else test_nats="$(NATS_URL)"; fi; \
-		for m in $(GO_MODULES); do \
-			(cd "$$m" && $(INFRA_ENV) NATS_URL="$$test_nats" $(DEV_SECRETS_ENV) go test -tags integration -count=1 ./...); \
-		done
+test-integration: ## Run integration tests with Postgres, Redis and isolated JetStream brokers
+	@$(DEV_SECRETS_ENV) bash infra/compose/test-integration.sh "$(if $(filter file,$(origin NATS_URL)),,$(NATS_URL))" \
+		"$(OUTBOX_TEST_NATS_URL)" "$(DATABASE_URL)" "$(REDIS_URL)" $(GO_MODULES)
 
 build: ## Build agentpayd, demo-merchant, mockfacilitator into bin/
 	@mkdir -p $(BIN_DIR)
@@ -127,6 +116,16 @@ deploy-kind: ## Install and test both sandbox Helm releases on the selected kind
 
 k8s-secrets: ## Create or update the sandbox Secret on the selected local kind cluster
 	@bash infra/kind/apply-secrets.sh "$(KIND_CLUSTER)" "$(K8S_NAMESPACE)" "$(K8S_ENV_FILE)"
+
+kind-argocd: ## Bootstrap local Argo CD against the current branch or BRANCH override
+	@bash infra/kind/bootstrap-argocd.sh "$(K8S_ENV_FILE)"
+
+release-verify: ## Lint the release workflow and verify local GitOps version bumps
+	actionlint .github/workflows/release.yml
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) .github/scripts/test-release.py
+
+eks-up: ## Apply the EKS root using only the configured personal AWS account
+	@bash infra/terraform/eks-up.sh
 
 migrate: ## Apply database migrations (agentpayd migrate)
 	cd $(BACKEND_DIR) && $(INFRA_ENV) $(DEV_SECRETS_ENV) go run ./cmd/agentpayd migrate

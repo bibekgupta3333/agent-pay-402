@@ -15,6 +15,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/failpoint"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/x402"
 )
@@ -178,6 +179,7 @@ func (h *Handler) serve(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid_settlement_response"})
 		return
 	}
+	failpoint.Inject("gateway.after_settle_before_response")
 	c.Header(x402.HeaderPaymentResponse, header)
 	c.Header("Cache-Control", "no-store")
 	writeResponse(c, response)

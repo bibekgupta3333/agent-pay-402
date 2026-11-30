@@ -1,0 +1,4 @@
+aws_account_id     = "123456789012"
+region             = "us-east-1"
+availability_zones = ["us-east-1a", "us-east-1b"]
+api_allowed_cidrs  = ["192.0.2.10/32"]

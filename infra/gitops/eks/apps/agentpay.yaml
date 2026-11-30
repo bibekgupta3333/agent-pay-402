@@ -17,6 +17,10 @@ spec:
         releaseName: agentpay
         valueFiles:
           - $values/infra/helm/agentpay/values-eks.yaml
+        valuesObject:
+          image:
+            registry: ghcr.io/bibekgupta3333
+            tag: "0.6.0"
     - repoURL: https://github.com/bibekgupta3333/agent-pay-402.git
       targetRevision: main
       ref: values

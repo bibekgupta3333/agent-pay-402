@@ -56,6 +56,7 @@ embedded versions are applied.
 | `0016_outbox.sql` | M4 | Transactional outbox and payment state trigger |
 | `0017_event_consumers.sql` | M4 | Processed event, audit sink, and dead-letter records |
 | `0018_event_projections.sql` | M4 | Durable aggregate snapshot for event-driven statistics |
+| `0019_reconciliation_report.sql` | M3 | Daily sandbox reconciliation runs and discrepancies |
 
 Rows after `0003` take the next free number when they merge (the runner refuses gaps and duplicates), in the
 order listed.
