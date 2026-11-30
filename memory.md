@@ -2,6 +2,12 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Live operator dashboard
+
+- The admin token stays in tab memory. Only the two local dashboard origins get admin CORS headers. Actual API calls still require bearer authentication.
+- Stats read PostgreSQL and cache successful results for 30 seconds. The future stats consumer can refresh those aggregates early.
+- Agent detail uses a repeatable-read transaction for the budget, policy and 20 recent payments. The 375 px browser check used the live sandbox API.
+
 ## Settlement reconciliation
 
 - Persist a confirmed-block lower bound before transmitting a signed authorization. The worker polls due unknown payments every ten seconds using `CHAIN_RPC_URL`.

@@ -306,19 +306,19 @@ write ledger entries in one transaction in that design (D-31).
 |---------------|---------|-------|
 | `POST /agents` | Create agent and wallet | `{name}` ⇒ `201 {agent, wallet_address, api_key}`, `Cache-Control: no-store`. Key shown **once**. Taken name ⇒ `400 invalid_request` (field `name`) |
 | `GET /agents` | List | `?status=&q=` (name prefix), paginated (§1.6) |
-| `GET /agents/{id}` | Detail | Agent view with wallet address |
+| `GET /agents/{id}` | Detail | Agent view with wallet address, budget, policy and up to 20 recent payments |
 | `PATCH /agents/{id}` | Pause/resume | `{status: "paused"}`; `If-Match: <version>` optional (stale ⇒ `409 version_conflict`) |
 | `POST /agents/{id}/rotate-key` (planned) | New key, old one revoked | `201 {api_key}` |
 | `POST /agents/{id}/fund` † | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
 | `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` | Read / replace policy JSON (D-22) | Body below; `PUT` bumps the revision reported in `ETag` |
 | `GET /services` | Seeded catalog, read-only (D-24) | Admin view adds `gateway_path` and `upstream_url`. No create/patch: the catalog changes only by migration |
-| `GET /payments` (planned) | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
-| `GET /payments/{id}` (planned) | Detail | payment + `x402` + `events` + `ledger` |
-| `GET /payments/{id}/events` (planned) | State history only | `[{from, to, event, at, note}]` |
-| `GET /payments/{id}/ledger` (planned) | Ledger postings only | `[{entry_id, kind, account, amount, at}]` (signed amounts) |
+| `GET /payments` | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
+| `GET /payments/{id}` | Detail | payment + `x402` + `events` + `ledger` |
+| `GET /payments/{id}/events` | State history only | `[{from, to, event, at, note}]` |
+| `GET /payments/{id}/ledger` | Ledger postings only | `[{entry_id, kind, account, amount, at}]` (signed amounts) |
 | `POST /reconciliation/{payment_id}/recheck` † (planned) | Payment detail's **Recheck** button, shown only for `UNKNOWN` | Queries `authorizationState` now and applies the D-18 rules; inconclusive ⇒ unchanged (`200` with current state). Not `UNKNOWN` ⇒ `409 invalid_state`. No manual resolve exists (D-17) |
-| `GET /stats/overview` (planned) | KPI tiles | `?days=7` (1–90) |
-| `GET /stats/volume` (planned) | Daily settled volume | `?days=7` ⇒ `[{date, volume, tx_count}]`, UTC days, zero-filled |
+| `GET /stats/overview` | KPI tiles | `?days=7` (1–90) |
+| `GET /stats/volume` | Daily settled volume | `?days=7` ⇒ `[{date, volume, tx_count}]`, UTC days, zero-filled |
 | `POST /demo/reset` † (planned) | Fresh demo agent + budget (D-51) | `DEMO_MODE` only (else `404`). §3.4 |
 | `POST /demo/scenarios/{name}` † (planned) | Run one demo scenario, return steps and checks (D-51) | `DEMO_MODE` only. §3.4 |
 

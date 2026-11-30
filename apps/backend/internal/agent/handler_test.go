@@ -48,9 +48,9 @@ func (f *fakeAdmin) List(_ context.Context, q ListQuery) (Page, error) {
 	return f.page, f.err
 }
 
-func (f *fakeAdmin) Get(_ context.Context, id string) (Agent, error) {
+func (f *fakeAdmin) GetDetail(_ context.Context, id string) (Detail, error) {
 	f.gotID = id
-	return f.agent, f.err
+	return Detail{Agent: f.agent}, f.err
 }
 
 func (f *fakeAdmin) SetStatus(_ context.Context, id string, s Status, ifMatch *int) (Agent, error) {
@@ -190,12 +190,12 @@ func TestGetHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Exactly the public fields: never a key, a hash or the sealed wallet key.
-	for _, k := range []string{"id", "name", "status", "version", "wallet_address", "created_at", "updated_at"} {
+	for _, k := range []string{"id", "name", "status", "version", "wallet_address", "created_at", "updated_at", "budget", "policy", "recent_payments"} {
 		if _, ok := got[k]; !ok {
 			t.Errorf("missing %s", k)
 		}
 	}
-	if len(got) != 7 {
+	if len(got) != 10 {
 		t.Fatalf("unexpected fields: %v", got)
 	}
 

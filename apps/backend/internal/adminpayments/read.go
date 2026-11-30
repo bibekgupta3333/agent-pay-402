@@ -18,23 +18,13 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/x402"
 )
 
-type summary struct {
-	ID           string        `json:"id"`
-	AgentID      string        `json:"agent_id"`
-	ServiceID    string        `json:"service_id"`
-	State        payment.State `json:"state"`
-	Amount       money.Amount  `json:"amount"`
-	CreatedAt    time.Time     `json:"created_at"`
-	DenialReason *string       `json:"denial_reason"`
-}
-
 type page struct {
-	Data       []summary `json:"data"`
-	NextCursor *string   `json:"next_cursor"`
+	Data       []store.PaymentSummary `json:"data"`
+	NextCursor *string                `json:"next_cursor"`
 }
 
 type detail struct {
-	summary
+	store.PaymentSummary
 	Decision       *string        `json:"decision"`
 	FailureReason  *string        `json:"failure_reason"`
 	IdempotencyKey string         `json:"idempotency_key"`
@@ -82,10 +72,8 @@ type filter struct {
 	limit              int
 }
 
-const summaryColumns = `id::text, agent_id::text, service_id::text, state, amount, created_at, denial_reason`
-
 func listPayments(ctx context.Context, db *pgxpool.Pool, f filter) (page, error) {
-	const query = `SELECT ` + summaryColumns + ` FROM payments
+	const query = `SELECT ` + store.PaymentSummaryColumns + ` FROM payments
 WHERE ($1::text IS NULL OR state = $1)
   AND ($2::uuid IS NULL OR agent_id = $2)
   AND ($3::uuid IS NULL OR service_id = $3)
@@ -103,7 +91,7 @@ LIMIT $8`
 	if err != nil {
 		return page{}, err
 	}
-	data, err := pgx.CollectRows(rows, pgx.RowToStructByPos[summary])
+	data, err := pgx.CollectRows(rows, pgx.RowToStructByPos[store.PaymentSummary])
 	if err != nil {
 		return page{}, err
 	}
@@ -153,7 +141,7 @@ func withPayment[T any](c *gin.Context, db *pgxpool.Pool, read func(context.Cont
 func readDetail(ctx context.Context, tx pgx.Tx, id string) (detail, error) {
 	// Select only display metadata. The signed payload, prepared authorization,
 	// original request and untrusted upstream response never enter this read path.
-	const query = `SELECT ` + summaryColumns + `,
+	const query = `SELECT ` + store.PaymentSummaryColumns + `,
 		decision, failure_reason, idempotency_key, version, updated_at,
 		network, asset, pay_to, payer, nonce, valid_after, valid_before, tx_hash
 		FROM payments WHERE id = $1`

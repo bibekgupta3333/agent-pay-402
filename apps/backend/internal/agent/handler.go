@@ -13,6 +13,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/policy"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 )
 
 // MaxBodyBytes is the request body limit (api-design.md §1.1).
@@ -22,12 +25,11 @@ const MaxBodyBytes = 1 << 20
 type Admin interface {
 	Create(ctx context.Context, name string) (Created, error)
 	List(ctx context.Context, q ListQuery) (Page, error)
-	Get(ctx context.Context, id string) (Agent, error)
+	GetDetail(ctx context.Context, id string) (Detail, error)
 	SetStatus(ctx context.Context, id string, s Status, ifMatch *int) (Agent, error)
 }
 
-// AgentJSON is an agent as the admin API shows it. It has no key material of any kind.
-// Budget and policy join it when their tables land (M2, M3).
+// AgentJSON is the agent identity used by list, create, and status updates.
 type AgentJSON struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
@@ -36,6 +38,22 @@ type AgentJSON struct {
 	WalletAddress string `json:"wallet_address"`
 	CreatedAt     string `json:"created_at"`
 	UpdatedAt     string `json:"updated_at"`
+}
+
+// BudgetJSON is the operator's lifetime budget view in atomic USDC units.
+type BudgetJSON struct {
+	Limit     money.Amount `json:"limit"`
+	Reserved  money.Amount `json:"reserved"`
+	Spent     money.Amount `json:"spent"`
+	Available money.Amount `json:"available"`
+}
+
+// DetailJSON is the GET response for one agent.
+type DetailJSON struct {
+	AgentJSON
+	Budget         BudgetJSON             `json:"budget"`
+	Policy         policy.Policy          `json:"policy"`
+	RecentPayments []store.PaymentSummary `json:"recent_payments"`
 }
 
 // CreatedJSON is the 201 body of POST /v1/admin/agents: the only response that ever holds
@@ -137,14 +155,19 @@ func (h *Handler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
-// Get returns one agent, or 404.
+// Get returns the admin detail projection, or 404.
 func (h *Handler) Get(c *gin.Context) {
-	a, err := h.svc.Get(c.Request.Context(), c.Param("id"))
+	detail, err := h.svc.GetDetail(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		httpapi.Abort(c, mapError(err))
 		return
 	}
-	c.JSON(http.StatusOK, View(a))
+	c.JSON(http.StatusOK, DetailJSON{
+		AgentJSON:      View(detail.Agent),
+		Budget:         BudgetJSON(detail.Budget),
+		Policy:         detail.Policy,
+		RecentPayments: detail.RecentPayments,
+	})
 }
 
 type patchRequest struct {

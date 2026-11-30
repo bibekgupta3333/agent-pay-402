@@ -54,10 +54,10 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 14/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
-| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 5/25 | 1 | In progress | `v0.5.0` |
+| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 12/25 | 1 | In progress | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 5/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **91/173** | **6.5** | | |
+| **Total** | | **98/173** | **6.5** | | |
 
 ---
 
@@ -220,20 +220,20 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 - [ ] **5.1 Admin and stats API**
   - [ ] 5.1.1 `GET /v1/admin/stats/overview` and `GET /v1/admin/stats/volume` (SQL aggregates, money as unit strings), cached 30 s via `cache.Cache` and refreshed by the `stats` consumer (D-42, D-43) → `TestStatsOverview` (integration, seeded data)
-  - [ ] 5.1.2 `GET /v1/admin/payments` filters + cursor pagination, `/events` and `/ledger` sub-resources → `TestPaymentsCursorPagination`
-  - [ ] 5.1.3 Admin agent list and detail (budget, policy, recent payments) → handler tests
-  - [ ] 5.1.4 Admin token and localhost CORS for the dashboard (D-20) → `TestAdminRoutesRequireToken`
+  - [x] 5.1.2 `GET /v1/admin/payments` filters + cursor pagination, `/events` and `/ledger` sub-resources → `TestPaymentsCursorPagination` (#34)
+  - [x] 5.1.3 Admin agent list and detail (budget, policy, recent payments) → handler tests (#34)
+  - [x] 5.1.4 Admin token and localhost CORS for the dashboard (D-20) → `TestAdminRoutesRequireToken` (#34)
 - [ ] **5.2 App shell and own components (apps/web/, D-28)**
   - [x] 5.2.1 Next.js App Router + TypeScript on Node 22 (D-39), ESLint; web job in `pr.yml` runs lint, build and tests → web job green (#27)
   - [x] 5.2.2 Shell: left nav (four screens), `Sandbox · Base Sepolia` badge, phone-width collapse (wireframes "Shared shell") → manual check at 375 px, [screenshot](docs/evidence/operator-shell-375px.png) (#27)
   - [x] 5.2.3 Own components (no UI kit): `Table` (empty/loading/error), `StatusChip` (fixed colour map), `Money` (BigInt formatting, no `parseFloat`), `Hash` (middle-truncate + copy), `ConfirmDialog` → `Money.test.tsx`, `StatusChip.test.tsx` (#27)
   - [x] 5.2.4 Typed API client (admin token, problem+json → error banner) → `api.test.ts` (#27)
   - [x] 5.2.5 Hand-written SVG volume chart and budget bar → renders sample data, `Chart.test.tsx` snapshot (#27)
-- [ ] **5.3 Operator screens (one per wireframes.md section)**
-  - [ ] 5.3.1 Overview: KPIs, volume chart, recent payments → matches wireframes Overview
-  - [ ] 5.3.2 Agents: list, register-agent modal (key shown once), budget top-up modal, pause/resume → matches wireframes Agents
-  - [ ] 5.3.3 Transactions: filtered list → matches wireframes Transactions
-  - [ ] 5.3.4 Payment detail: state timeline, x402 details, ledger lines, tx hash linked to sepolia.basescan.org → matches wireframes Payment detail
+- [x] **5.3 Operator screens (one per wireframes.md section)**
+  - [x] 5.3.1 Overview: KPIs, volume chart, recent payments → [live 375 px check](docs/evidence/operator-overview-375px.png) (#34)
+  - [x] 5.3.2 Agents: list, register-agent modal (key shown once), budget top-up modal, pause/resume → matches wireframes Agents (#34)
+  - [x] 5.3.3 Transactions: filtered list → matches wireframes Transactions (#34)
+  - [x] 5.3.4 Payment detail: state timeline, x402 details, ledger lines, tx hash linked to sepolia.basescan.org → matches wireframes Payment detail (#34)
 - [ ] **5.4 Demo runner (internal/demo, D-51)**
   - [ ] 5.4.1 `internal/demo` package, constructed only when `DEMO_MODE=true` (sandbox config only; default `false`), with a dedicated demo agent driving the **real** `POST /v1/purchases` path → `TestDemoModeOffByDefault` (flag unset: no runner, demo routes return 404)
   - [ ] 5.4.2 Scenario model: each scenario is a pure script of steps plus expected outcomes; a pure `Compare(expected, observed) []Check` gives one pass/fail per expected outcome; every scenario ends with the INV-1..INV-6 audit as a check → `TestCompareOutcomes` table

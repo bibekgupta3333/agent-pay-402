@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Connect the sandbox operator dashboard to agent, budget, payment history, ledger, and statistics APIs.
+
 - Resolve ambiguous sandbox settlements using confirmed Base Sepolia authorization evidence. The local mock exercises the same reconciliation path.
 
 - Enforce sandbox spending policy before reservation. Admins can read and replace an agent's purchase and daily caps.
