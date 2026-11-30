@@ -27,7 +27,6 @@ PYTHON     ?= python3.12
 # Research agent demo (make agent-demo). The API key is read from AGENTPAY_API_KEY in the environment only.
 AGENTPAY_BASE_URL ?= http://localhost:18080
 TICKER            ?= ETH
-SANDBOX_PLANNING_BUDGET ?= 1000000
 
 COMPOSE := docker compose -f infra/compose/docker-compose.yml
 
@@ -109,11 +108,10 @@ agent-lint: agent-venv ## Lint the Python agent (ruff check + ruff format --chec
 agent-test: agent-venv ## Run the Python agent's unit tests (pytest, no integration)
 	cd $(AGENT_DIR) && $(AGENT_PY) -m pytest -m "not integration"
 
-# M1's mock demo uses a local planning estimate until the M2 budget endpoint is available.
+# The sandbox demo reads the agent's persisted spending budget.
 agent-demo: agent-venv ## Run the research agent against the local mock stack (AGENTPAY_API_KEY, TICKER=ETH)
 	@test -n "$$AGENTPAY_API_KEY" || { echo "set AGENTPAY_API_KEY to an agent key (see docs/demo.md)"; exit 2; }
-	$(AGENT_PY) -m agentpay.research_agent --base-url '$(AGENTPAY_BASE_URL)' --ticker '$(TICKER)' \
-		--sandbox-planning-budget '$(SANDBOX_PLANNING_BUDGET)'
+	$(AGENT_PY) -m agentpay.research_agent --base-url '$(AGENTPAY_BASE_URL)' --ticker '$(TICKER)'
 
 testnet-smoke: agent-venv ## Buy one market-data response on Base Sepolia (requires a funded sandbox agent)
 	@test "$$FACILITATOR" = public || { echo "Set FACILITATOR=public to opt in to one testnet purchase"; exit 2; }

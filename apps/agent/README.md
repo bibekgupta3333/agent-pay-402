@@ -24,18 +24,17 @@ raises, so a retry after a timeout reuses the same key and never pays twice (D-1
 A scripted agent that buys market data, news and sentiment for a ticker ($0.02 + $0.05 + $0.15 = $0.22 on the
 seeded catalog) and prints per-item price and status, total spent and a remaining amount.
 
-For the M1 local mock stack, create an agent key and pass a starting amount in atomic USDC units:
+For the local mock stack, create an agent and fund its server-side budget with at least `220000` atomic USDC units.
+Set `AGENTPAY_API_KEY` to the one-time key returned by the admin API.
 
 ```bash
 make agent-venv
 export AGENTPAY_API_KEY=apk_test_...
-apps/agent/.venv/bin/python -m agentpay.research_agent --ticker ETH --sandbox-planning-budget 1000000
+make agent-demo TICKER=ETH
 ```
 
-The option uses $1.00 as the starting point for a local estimate and skips the M2 `GET /v1/budget` reads.
-Every planned purchase still goes through the API, even if the estimate goes below zero. The estimate subtracts
-settled amounts and the catalog price of pending purchases. It provides no budget or policy enforcement.
-Without the option, the agent reads the server budget and reports an error if the initial read fails.
+The agent reads the server budget before and after the run. When using a legacy M1 server, the Python CLI's
+`--sandbox-planning-budget 1000000` option uses a local $1.00 estimate and skips the budget reads.
 
 With budget and policy endpoints available, the demo story (docs/demo.md) adds the $0.80 premium report.
 The agent sends it like any other item and the server refuses it with the demo agent's $0.50 per-purchase max:

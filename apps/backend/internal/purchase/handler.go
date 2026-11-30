@@ -1,6 +1,7 @@
 package purchase
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,16 +9,23 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budget"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 )
 
 const maxRequestBytes = 1 << 20
 
 // Handler maps the authenticated HTTP API onto the purchase service.
-type Handler struct{ service *Service }
+type Handler struct{ service API }
+
+// API is the purchase service used by the HTTP transport.
+type API interface {
+	Create(context.Context, string, string, Request) (Payment, *UpstreamResponse, bool, error)
+	Get(context.Context, string, string) (Payment, *UpstreamResponse, error)
+}
 
 // NewHandler panics on a missing service (a wiring bug).
-func NewHandler(service *Service) *Handler {
+func NewHandler(service API) *Handler {
 	if service == nil {
 		panic("purchase.NewHandler: nil Service")
 	}
@@ -66,6 +74,9 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	}
 	payment, response, replayed, err := h.service.Create(c.Request.Context(), principal.AgentID, key, req)
+	if replayed {
+		c.Header("Idempotent-Replayed", "true")
+	}
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodeNotFound, "no such service"))
@@ -75,6 +86,12 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	case errors.Is(err, ErrPriceExceedsMax):
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodePriceExceedsMax, "service price exceeds max_amount"))
+		return
+	case errors.Is(err, budget.ErrInsufficientBudget):
+		httpapi.Abort(c, httpapi.NewError(httpapi.CodeInsufficientBudget, "agent budget cannot cover the purchase"))
+		return
+	case errors.Is(err, ErrPaymentFailed):
+		httpapi.Abort(c, httpapi.NewError(httpapi.CodePaymentFailed, "payment could not be completed"))
 		return
 	case errors.Is(err, ErrIdempotencyConflict):
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodeIdempotencyConflict, "Idempotency-Key was already used with a different request"))
@@ -86,9 +103,6 @@ func (h *Handler) Create(c *gin.Context) {
 	case err != nil:
 		httpapi.Abort(c, httpapi.Internal(err))
 		return
-	}
-	if replayed {
-		c.Header("Idempotent-Replayed", "true")
 	}
 	c.JSON(payment.HTTPStatus(), Envelope{Payment: payment, Response: response})
 }

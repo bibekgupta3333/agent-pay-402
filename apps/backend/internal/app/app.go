@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budgetapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
@@ -46,6 +47,8 @@ type Deps struct {
 	Migrator Migrator // only used by ModeMigrate
 	// PurgeExpiredKeys removes completed idempotency claims past retention (D-15).
 	PurgeExpiredKeys func(context.Context) (int64, error)
+	// RecoverPurchases advances abandoned purchase leases (D-14, D-17).
+	RecoverPurchases func(context.Context) error
 	// ReadinessCheck runs on each /readyz of the api and gateway servers; main passes
 	// the D-44 schema check (SchemaCheck). nil means readiness only tracks draining.
 	ReadinessCheck httpapi.ReadinessCheck
@@ -67,7 +70,8 @@ type Deps struct {
 	// GatewayNonceClaims persist payer/nonce replay protection before forwarding paid requests.
 	GatewayNonceClaims gateway.NonceClaims
 	// Purchases serves POST /v1/purchases and GET /v1/purchases/:id on the api server.
-	Purchases *purchase.Service
+	Purchases purchase.API
+	Budgets   *budgetapi.Handler
 
 	// Optional; zero means the default above.
 	DrainDelay      time.Duration
@@ -202,6 +206,9 @@ func (a *App) apiServer() *Server {
 		if a.deps.Purchases != nil {
 			purchase.NewHandler(a.deps.Purchases).Register(rt.Agent)
 		}
+		if a.deps.Budgets != nil {
+			a.deps.Budgets.Register(rt.Agent, rt.Admin)
+		}
 		if a.deps.Agents != nil {
 			agent.NewHandler(a.deps.Agents).Register(rt.Admin)
 		}
@@ -256,5 +263,6 @@ func (a *App) worker() *Worker {
 		newTicker: a.deps.NewTicker,
 		interval:  a.deps.Heartbeat,
 		purgeKeys: a.deps.PurgeExpiredKeys,
+		recover:   a.deps.RecoverPurchases,
 	}
 }

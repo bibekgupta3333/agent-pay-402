@@ -125,7 +125,27 @@ func TestX402ProcessorSettlesPaidResponse(t *testing.T) {
 		}
 	})
 	processor := newTestX402Processor(t, processorSigner{key}, transport)
-	outcome, err := processor.Process(context.Background(), processorPayment(), processorRequest())
+	ctx := t.Context()
+	payment, request := processorPayment(), processorRequest()
+	prepared, err := processor.Prepare(ctx, payment, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := processor.Sign(ctx, payment, prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := processor.PrepareSubmission(ctx, payment, request, "bad payload"); !errors.Is(err, errPermanentPurchaseStage) {
+		t.Fatalf("invalid payload preflight = %v", err)
+	}
+	send, err := processor.PrepareSubmission(ctx, payment, request, header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("gateway calls after preflight = %d, want just the unsigned probe", calls)
+	}
+	outcome, err := send()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,5 +512,29 @@ func verifyTestSignature(t *testing.T, key *ecdsa.PrivateKey, payload x402.Payme
 	}
 	if got := crypto.PubkeyToAddress(*recovered); got != crypto.PubkeyToAddress(key.PublicKey) {
 		t.Fatalf("recovered signer = %s", got.Hex())
+	}
+}
+
+func TestX402ProcessorClassifiesUnexpectedChallengeStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status    int
+		permanent bool
+	}{
+		{http.StatusRequestTimeout, false},
+		{http.StatusTooEarly, false},
+		{http.StatusTooManyRequests, false},
+		{http.StatusServiceUnavailable, false},
+		{http.StatusBadRequest, true},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return processorResponse(tc.status, nil, ""), nil
+			})
+			processor := newTestX402Processor(t, processorSigner{}, transport)
+			_, err := processor.Prepare(t.Context(), processorPayment(), processorRequest())
+			if err == nil || errors.Is(err, errPermanentPurchaseStage) != tc.permanent {
+				t.Fatalf("prepare returned %v, want permanent=%t", err, tc.permanent)
+			}
+		})
 	}
 }

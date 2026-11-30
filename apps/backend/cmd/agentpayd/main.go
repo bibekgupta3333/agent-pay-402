@@ -19,12 +19,15 @@ import (
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/app"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budget"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budgetapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/idempotency"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ledger"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/signer"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
@@ -93,8 +96,10 @@ func run() int {
 		return 1
 	}
 	defer pool.Close()
-	if cmd.Mode == app.ModeWorker || cmd.Mode == app.ModeAll {
-		deps.PurgeExpiredKeys = idempotency.New(store.New(pool), deps.Clock).PurgeExpired
+	deps.Catalog = catalog.NewPostgresRepository(pool) // D-24: read-only, seeded by migration
+	if err := configurePurchases(cmd.Mode, pool, &deps); err != nil {
+		log.ErrorContext(ctx, "configure purchases", "err", err)
+		return 1
 	}
 	if cmd.Mode != app.ModeWorker {
 		migrator := store.NewMigrator(pool, migrations.FS, log)
@@ -104,27 +109,8 @@ func run() int {
 			return 1
 		}
 		deps.Migrator = migrator
-		deps.Catalog = catalog.NewPostgresRepository(pool) // D-24: read-only, seeded by migration
 		if cmd.Mode == app.ModeGateway || cmd.Mode == app.ModeAll {
 			deps.GatewayNonceClaims = gateway.NewPostgresNonceClaims(pool)
-		}
-		if cmd.Mode == app.ModeAPI || cmd.Mode == app.ModeAll {
-			paymentSigner, err := signer.NewEncryptedSigner(signer.NewPostgresKeyStore(pool), cfg.MasterKey, log)
-			if err != nil {
-				log.ErrorContext(ctx, "payment signer", "err", err)
-				return 1
-			}
-			processor, err := purchase.NewX402Processor(
-				deps.Catalog, paymentSigner, &http.Client{Timeout: 30 * time.Second},
-				clock.System{}, cfg.GatewayInternalURL, rand.Reader,
-			)
-			if err != nil {
-				log.ErrorContext(ctx, "purchase processor", "err", err)
-				return 1
-			}
-			deps.Purchases = purchase.NewService(
-				purchase.NewPostgresRepository(pool), deps.Catalog, processor, clock.System{}, rand.Reader,
-			)
 		}
 		agents := agent.NewPostgresRepository(pool)
 		deps.AgentKeys = agents // D-20: agent keys are looked up by sha256(key)
@@ -151,6 +137,34 @@ func run() int {
 	}
 	log.InfoContext(ctx, "agentpayd stopped")
 	return 0
+}
+
+func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps) error {
+	if mode != app.ModeAPI && mode != app.ModeAll && mode != app.ModeWorker {
+		return nil
+	}
+	paymentSigner, err := signer.NewEncryptedSigner(signer.NewPostgresKeyStore(pool), deps.Config.MasterKey, deps.Log)
+	if err != nil {
+		return err
+	}
+	processor, err := purchase.NewX402Processor(deps.Catalog, paymentSigner, &http.Client{Timeout: 30 * time.Second},
+		deps.Clock, deps.Config.GatewayInternalURL, rand.Reader)
+	if err != nil {
+		return err
+	}
+	keys := idempotency.New(store.New(pool), deps.Clock)
+	budgets := budget.New(ledger.New(pool), deps.Clock)
+	financial := purchase.NewFinancialService(purchase.NewFinancialPostgres(pool, budgets, keys), keys,
+		purchase.NewPostgresRepository(pool), deps.Catalog, processor, deps.Clock, rand.Reader)
+	if mode == app.ModeAPI || mode == app.ModeAll {
+		deps.Purchases = financial
+		deps.Budgets = budgetapi.NewHandler(store.New(pool), budgets, keys)
+	}
+	if mode == app.ModeWorker || mode == app.ModeAll {
+		deps.PurgeExpiredKeys = keys.PurgeExpired
+		deps.RecoverPurchases = financial.Recover
+	}
+	return nil
 }
 
 func schemaVersion(pool *pgxpool.Pool) func(context.Context) (int, error) {

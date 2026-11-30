@@ -41,6 +41,13 @@ type Claim struct {
 	RetryAfter time.Duration
 }
 
+// RecoveryKey identifies a payment whose lease can be acquired by a worker.
+type RecoveryKey struct {
+	AgentID string
+	Key     string
+	Hash    [sha256.Size]byte
+}
+
 // Repository manages durable idempotency keys (D-15).
 type Repository struct {
 	db    *store.Store
@@ -117,13 +124,27 @@ func (r *Repository) begin(ctx context.Context, tx pgx.Tx, agentID, key string, 
 		now = r.clock.Now()
 		if remaining := lockedUntil.Sub(now); remaining > 0 {
 			retryAfter := ((remaining-1)/time.Second + 1) * time.Second
-			return Claim{RetryAfter: retryAfter}, ErrInProgress
+			return Claim{PaymentID: claim.PaymentID, RetryAfter: retryAfter}, ErrInProgress
 		}
 		if err := tx.QueryRow(ctx, takeOver, agentID, key, now.Add(leaseDuration)).Scan(&claim.LeaseToken); err != nil {
 			return Claim{}, fmt.Errorf("renew idempotency lease: %w", err)
 		}
 		return claim, nil
 	}
+}
+
+// ReleaseUnattached lets a client retry a request that failed before a payment existed.
+func (r *Repository) ReleaseUnattached(ctx context.Context, agentID, key, token string) error {
+	return r.db.WithTx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			DELETE FROM idempotency_keys
+			WHERE agent_id = $1 AND key = $2 AND lease_token = $3
+			  AND status = 'in_progress' AND payment_id IS NULL`, agentID, key, token)
+		if err != nil {
+			return fmt.Errorf("release unattached idempotency claim: %w", err)
+		}
+		return nil
+	})
 }
 
 // AttachPayment links a claim to its payment in the transaction that creates the payment.
@@ -140,6 +161,24 @@ func (r *Repository) AttachPayment(ctx context.Context, tx pgx.Tx, agentID, key,
 		return fmt.Errorf("attach idempotency payment: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
+		return ErrClaimNotWritable
+	}
+	return nil
+}
+
+// HoldSubmission fences the signed send on the current lease owner. Extending
+// the lease in the submission transaction keeps recovery from racing the send.
+func (r *Repository) HoldSubmission(ctx context.Context, tx pgx.Tx, agentID, key, token, paymentID string) error {
+	const query = `
+		UPDATE idempotency_keys SET locked_until = $6
+		WHERE agent_id = $1 AND key = $2 AND lease_token = $3 AND payment_id = $4
+		  AND status = 'in_progress' AND locked_until > $5`
+	now := r.clock.Now()
+	tag, err := tx.Exec(ctx, query, agentID, key, token, paymentID, now, now.Add(leaseDuration))
+	if err != nil {
+		return fmt.Errorf("fence purchase submission: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
 		return ErrClaimNotWritable
 	}
 	return nil
@@ -187,4 +226,36 @@ func (r *Repository) PurgeExpired(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return deleted, nil
+}
+
+// Recoverable lists expired leases with work that can still advance. Begin
+// arbitrates the actual lease acquisition with other workers and API retries.
+func (r *Repository) Recoverable(ctx context.Context, limit int) ([]RecoveryKey, error) {
+	var keys []RecoveryKey
+	err := r.db.WithTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT k.agent_id, k.key, k.request_hash
+			FROM idempotency_keys k JOIN payments p ON p.id = k.payment_id
+			WHERE k.status = 'in_progress' AND k.locked_until <= $1
+			  AND p.state IN ('CREATED','RESERVED','SIGNED','SUBMITTED')
+			ORDER BY k.locked_until, k.agent_id, k.key LIMIT $2`, r.clock.Now(), limit)
+		if err != nil {
+			return fmt.Errorf("list recoverable payments: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key RecoveryKey
+			var hash []byte
+			if err := rows.Scan(&key.AgentID, &key.Key, &hash); err != nil {
+				return err
+			}
+			if len(hash) != len(key.Hash) {
+				return errors.New("idempotency: invalid stored request hash")
+			}
+			copy(key.Hash[:], hash)
+			keys = append(keys, key)
+		}
+		return rows.Err()
+	})
+	return keys, err
 }

@@ -353,6 +353,9 @@ func TestHandlerRetainsNonceAfterUpstreamFailureWithoutSettlement(t *testing.T) 
 			if got := res.Header().Get(x402.HeaderPaymentResponse); got != "" {
 				t.Errorf("PAYMENT-RESPONSE = %q, want absent when upstream fails", got)
 			}
+			if got := res.Header().Get(HeaderSettlementSkipped); got != testNonce {
+				t.Errorf("settlement skip nonce = %q, want %q", got, testNonce)
+			}
 
 			replayReq := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
 			replayReq.Header.Set(x402.HeaderPaymentSignature, header)
@@ -360,6 +363,9 @@ func TestHandlerRetainsNonceAfterUpstreamFailureWithoutSettlement(t *testing.T) 
 			router.ServeHTTP(replay, replayReq)
 			if replay.Code != http.StatusPaymentRequired {
 				t.Errorf("replay status = %d, want %d", replay.Code, http.StatusPaymentRequired)
+			}
+			if got := replay.Header().Get(HeaderSettlementSkipped); got != "" {
+				t.Errorf("replay included a definitive no-settlement marker: %q", got)
 			}
 			if upstreamCalls != 1 || fac.verifyCalls != 1 || fac.settleCalls != 0 {
 				t.Errorf("calls after replay = upstream:%d verify:%d settle:%d, want 1:1:0", upstreamCalls, fac.verifyCalls, fac.settleCalls)

@@ -19,6 +19,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/evm"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/signer"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/x402"
 )
@@ -26,6 +27,7 @@ import (
 const (
 	maxGatewayResponseBytes = 1 << 20
 	maxAuthorizationWindow  = 5 * time.Minute
+	defaultBuyerWindow      = 120 * time.Second
 	clockSkewAllowance      = time.Second
 )
 
@@ -66,6 +68,25 @@ func NewX402Processor(
 	}, nil
 }
 
+// errPermanentPurchaseStage identifies a failure that retrying the same
+// purchase cannot fix. Unclassified dependency errors remain recoverable.
+var errPermanentPurchaseStage = errors.New("permanent purchase stage failure")
+
+func permanentPurchaseError(err error) error {
+	return fmt.Errorf("%w: %w", errPermanentPurchaseStage, err)
+}
+
+func classifySignerError(err error) error {
+	switch {
+	case errors.Is(err, signer.ErrKeyNotFound), errors.Is(err, signer.ErrWrongPayer),
+		errors.Is(err, signer.ErrNotAllowlisted), errors.Is(err, signer.ErrEmptyAgentID),
+		errors.Is(err, evm.ErrInvalidAuthorization):
+		return permanentPurchaseError(err)
+	default:
+		return err
+	}
+}
+
 type purchaseCall struct {
 	Method string            `json:"method"`
 	Path   string            `json:"path"`
@@ -73,69 +94,131 @@ type purchaseCall struct {
 	Body   json.RawMessage   `json:"body"`
 }
 
-// Process obtains one x402 challenge and retries once with a signed Base Sepolia authorization.
-// D-14: the caller persists the idempotency claim before this network side effect. Once the
-// signed request is handed to the HTTP client, ambiguous results stay UNKNOWN and retain the claim.
-// Process makes only one HTTP client call with the signed request.
+// PreparedAuthorization carries the exact terms and unsigned authorization that must
+// be persisted before signing (D-14, D-16).
+type PreparedAuthorization struct {
+	Required      x402.PaymentRequired
+	Requirement   x402.PaymentRequirements
+	Authorization evm.Authorization
+}
+
+// Process runs the staged gateway client for the legacy M1 purchase path.
 func (p *X402Processor) Process(ctx context.Context, payment Payment, request json.RawMessage) (Outcome, error) {
+	prepared, err := p.Prepare(ctx, payment, request)
+	if err != nil {
+		return Outcome{}, err
+	}
+	header, err := p.Sign(ctx, payment, prepared)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("sign gateway payment authorization: %w", err)
+	}
+	send, err := p.PrepareSubmission(ctx, payment, request, header)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return send()
+}
+
+func (p *X402Processor) gatewayCall(ctx context.Context, payment Payment, request json.RawMessage) (catalog.Service, purchaseCall, *url.URL, error) {
 	service, err := p.catalog.Get(ctx, payment.ServiceID)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("load purchase service: %w", err)
+		if errors.Is(err, catalog.ErrNotFound) {
+			err = permanentPurchaseError(err)
+		}
+		return catalog.Service{}, purchaseCall{}, nil, fmt.Errorf("load purchase service: %w", err)
 	}
 	if err := matchCatalogPayment(service, payment); err != nil {
-		return Outcome{}, err
+		return catalog.Service{}, purchaseCall{}, nil, permanentPurchaseError(err)
 	}
 	call, err := decodePurchaseCall(request, service.Method)
 	if err != nil {
-		return Outcome{}, err
+		return catalog.Service{}, purchaseCall{}, nil, permanentPurchaseError(err)
 	}
 	endpoint, err := p.endpoint(service.GatewayPath, call.Path, call.Query)
 	if err != nil {
-		return Outcome{}, err
+		return catalog.Service{}, purchaseCall{}, nil, permanentPurchaseError(err)
+	}
+	return service, call, endpoint, nil
+}
+
+// Prepare probes the gateway and allocates a nonce without signing or sending it.
+func (p *X402Processor) Prepare(ctx context.Context, payment Payment, request json.RawMessage) (PreparedAuthorization, error) {
+	service, call, endpoint, err := p.gatewayCall(ctx, payment, request)
+	if err != nil {
+		return PreparedAuthorization{}, err
 	}
 	unsigned, err := p.newGatewayRequest(ctx, call, endpoint)
 	if err != nil {
-		return Outcome{}, err
+		return PreparedAuthorization{}, permanentPurchaseError(err)
 	}
 	challenge, err := p.client.Do(unsigned)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("request gateway payment challenge: %w", err)
+		return PreparedAuthorization{}, fmt.Errorf("request gateway payment challenge: %w", err)
 	}
 	defer func() { _ = challenge.Body.Close() }()
 	if challenge.StatusCode != http.StatusPaymentRequired {
-		return Outcome{}, fmt.Errorf("gateway returned %s without a payment challenge", challenge.Status)
+		err := fmt.Errorf("gateway returned %s without a payment challenge", challenge.Status)
+		switch challenge.StatusCode {
+		case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+			return PreparedAuthorization{}, err
+		}
+		if challenge.StatusCode >= http.StatusInternalServerError {
+			return PreparedAuthorization{}, err
+		}
+		return PreparedAuthorization{}, permanentPurchaseError(err)
 	}
 	requiredHeader := challenge.Header.Get(x402.HeaderPaymentRequired)
 	if requiredHeader == "" {
-		return Outcome{}, errors.New("gateway 402 response is missing PAYMENT-REQUIRED")
+		return PreparedAuthorization{}, permanentPurchaseError(errors.New("gateway 402 response is missing PAYMENT-REQUIRED"))
 	}
 	required, err := x402.DecodeRequired(requiredHeader, service.Asset)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("decode gateway payment requirements: %w", err)
+		return PreparedAuthorization{}, permanentPurchaseError(fmt.Errorf("decode gateway payment requirements: %w", err))
 	}
 	resourceURL, resourceErr := url.Parse(required.Resource.URL)
 	if resourceErr != nil || resourceURL.Host == "" || resourceURL.User != nil ||
 		(resourceURL.Scheme != "http" && resourceURL.Scheme != "https") || resourceURL.Fragment != "" ||
 		resourceURL.Path != endpoint.Path || resourceURL.RawQuery != endpoint.RawQuery {
-		return Outcome{}, errors.New("gateway payment resource does not match requested endpoint")
+		return PreparedAuthorization{}, permanentPurchaseError(errors.New("gateway payment resource does not match requested endpoint"))
 	}
 	requirement, ok := matchingRequirement(required.Accepts, payment)
 	if !ok {
-		return Outcome{}, errors.New("gateway payment requirements do not match the catalog purchase")
+		return PreparedAuthorization{}, permanentPurchaseError(errors.New("gateway payment requirements do not match the catalog purchase"))
 	}
-	payload, payer, err := p.signedPayload(ctx, payment, requirement, required)
+	authorization, err := p.prepareAuthorization(ctx, payment, requirement)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("sign gateway payment authorization: %w", err)
+		return PreparedAuthorization{}, err
 	}
-	signature, err := x402.EncodePayload(payload)
+	return PreparedAuthorization{Required: required, Requirement: requirement, Authorization: authorization}, nil
+}
+
+// PrepareSubmission resolves the endpoint and validates and builds the signed request.
+// It performs no paid HTTP call. Invoke the returned function once, after SUBMITTED commits.
+func (p *X402Processor) PrepareSubmission(ctx context.Context, payment Payment, request json.RawMessage, signature string) (func() (Outcome, error), error) {
+	service, call, endpoint, err := p.gatewayCall(ctx, payment, request)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("encode gateway payment authorization: %w", err)
+		return nil, err
 	}
+	payload, err := x402.DecodePayload(signature, service.Asset)
+	if err != nil {
+		return nil, permanentPurchaseError(fmt.Errorf("decode stored payment authorization: %w", err))
+	}
+	if _, ok := matchingRequirement([]x402.PaymentRequirements{payload.Accepted}, payment); !ok {
+		return nil, permanentPurchaseError(errors.New("stored authorization does not match the catalog purchase"))
+	}
+	payer := common.HexToAddress(payload.Payload.Authorization.From)
+	nonce := payload.Payload.Authorization.Nonce
 	signed, err := p.newGatewayRequest(ctx, call, endpoint)
 	if err != nil {
-		return Outcome{}, err
+		return nil, permanentPurchaseError(err)
 	}
 	signed.Header.Set(x402.HeaderPaymentSignature, signature)
+	return func() (Outcome, error) {
+		return p.sendSigned(signed, payment, payer, nonce)
+	}, nil
+}
+
+func (p *X402Processor) sendSigned(signed *http.Request, payment Payment, payer common.Address, nonce string) (Outcome, error) {
 	response, err := p.client.Do(signed)
 	if err != nil {
 		payerString := payer.Hex()
@@ -153,6 +236,12 @@ func (p *X402Processor) Process(ctx context.Context, payment Payment, request js
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		settlementHeader := response.Header.Get(x402.HeaderPaymentResponse)
+		if settlementHeader == "" && nonce != "" && response.Header.Get(gateway.HeaderSettlementSkipped) == nonce {
+			switch response.StatusCode {
+			case http.StatusPaymentRequired, http.StatusRequestEntityTooLarge, http.StatusBadGateway, http.StatusServiceUnavailable:
+				return Outcome{State: StateFailed, Payer: &payerString}, nil
+			}
+		}
 		// A bare 402 could be a replay rejection after an earlier delivery of this authorization.
 		var transaction string
 		if settlementHeader != "" {
@@ -310,51 +399,60 @@ func matchingRequirement(requirements []x402.PaymentRequirements, payment Paymen
 	return x402.PaymentRequirements{}, false
 }
 
-func (p *X402Processor) signedPayload(
+func (p *X402Processor) prepareAuthorization(
 	ctx context.Context,
 	payment Payment,
 	requirement x402.PaymentRequirements,
-	required x402.PaymentRequired,
-) (x402.PaymentPayload, common.Address, error) {
+) (evm.Authorization, error) {
 	domain := evm.BaseSepoliaUSDCDomain()
 	if requirement.Extra.Name != domain.Name || requirement.Extra.Version != domain.Version {
-		return x402.PaymentPayload{}, common.Address{}, errors.New("gateway offered an unsupported USDC signing domain")
+		return evm.Authorization{}, permanentPurchaseError(errors.New("gateway offered an unsupported USDC signing domain"))
 	}
 	from, err := p.signer.Address(ctx, payment.AgentID)
 	if err != nil {
-		return x402.PaymentPayload{}, common.Address{}, fmt.Errorf("get agent signer address: %w", err)
+		return evm.Authorization{}, fmt.Errorf("get agent signer address: %w", classifySignerError(err))
 	}
 	nonce, err := evm.NewNonce(p.rand)
 	if err != nil {
-		return x402.PaymentPayload{}, common.Address{}, err
+		return evm.Authorization{}, err
 	}
 	now := p.clock.Now().UTC()
 	if requirement.MaxTimeoutSeconds <= 0 || requirement.MaxTimeoutSeconds > int64(maxAuthorizationWindow/time.Second) {
-		return x402.PaymentPayload{}, common.Address{}, errors.New("gateway authorization timeout is outside the 5 minute sandbox limit")
+		return evm.Authorization{}, permanentPurchaseError(errors.New("gateway authorization timeout is outside the 5 minute sandbox limit"))
 	}
-	window := time.Duration(requirement.MaxTimeoutSeconds) * time.Second
+	window := min(defaultBuyerWindow, time.Duration(requirement.MaxTimeoutSeconds)*time.Second)
 	authorization, err := evm.BuildAuthorization(
 		from, common.HexToAddress(requirement.PayTo), requirement.Amount,
 		now.Add(-clockSkewAllowance), now.Add(window), nonce,
 	)
 	if err != nil {
-		return x402.PaymentPayload{}, common.Address{}, fmt.Errorf("build EIP-3009 authorization: %w", err)
+		return evm.Authorization{}, permanentPurchaseError(fmt.Errorf("build EIP-3009 authorization: %w", err))
 	}
+	return authorization, nil
+}
+
+// Sign signs the prepared authorization without generating a new nonce or sending a request.
+func (p *X402Processor) Sign(ctx context.Context, payment Payment, prepared PreparedAuthorization) (string, error) {
+	requirement := prepared.Requirement
+	required := prepared.Required
+	authorization := prepared.Authorization
+	domain := evm.BaseSepoliaUSDCDomain()
+	from := authorization.From
 	asset := common.HexToAddress(requirement.Asset)
 	if asset != domain.VerifyingContract {
-		return x402.PaymentPayload{}, common.Address{}, errors.New("gateway asset does not match Base Sepolia USDC")
+		return "", permanentPurchaseError(errors.New("gateway asset does not match Base Sepolia USDC"))
 	}
 	sig, err := p.signer.SignAuthorization(ctx, payment.AgentID, signer.Request{
 		Network: requirement.Network, Asset: asset, Domain: domain, Authorization: authorization,
 	})
 	if err != nil {
-		return x402.PaymentPayload{}, common.Address{}, err
+		return "", classifySignerError(err)
 	}
 	if len(sig) != 65 || (sig[64] != 27 && sig[64] != 28) {
-		return x402.PaymentPayload{}, common.Address{}, errors.New("signer returned an invalid 65 byte EIP-712 signature")
+		return "", permanentPurchaseError(errors.New("signer returned an invalid 65 byte EIP-712 signature"))
 	}
 	resource := required.Resource
-	return x402.PaymentPayload{
+	header, err := x402.EncodePayload(x402.PaymentPayload{
 		X402Version: x402.Version,
 		Resource:    &resource,
 		Extensions:  required.Extensions,
@@ -367,7 +465,11 @@ func (p *X402Processor) signedPayload(
 				Nonce: "0x" + hex.EncodeToString(authorization.Nonce[:]),
 			},
 		},
-	}, from, nil
+	})
+	if err != nil {
+		return "", permanentPurchaseError(err)
+	}
+	return header, nil
 }
 
 var _ Processor = (*X402Processor)(nil)

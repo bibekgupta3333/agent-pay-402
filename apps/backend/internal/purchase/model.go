@@ -18,6 +18,8 @@ const (
 	StatePending State = "PENDING"
 	StateUnknown State = "UNKNOWN"
 	StateSettled State = "SETTLED"
+	StateDenied  State = "DENIED"
+	StateFailed  State = "FAILED"
 )
 
 // Errors returned by the purchase service and repository.
@@ -27,6 +29,7 @@ var (
 	ErrRequestInProgress   = errors.New("purchase with this idempotency key is still in progress")
 	ErrInvalidRequest      = errors.New("invalid purchase request")
 	ErrPriceExceedsMax     = errors.New("service price exceeds max_amount")
+	ErrPaymentFailed       = errors.New("payment failed before settlement")
 )
 
 // Request is the accepted POST /v1/purchases body.

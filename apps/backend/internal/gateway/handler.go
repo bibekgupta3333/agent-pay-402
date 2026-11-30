@@ -25,6 +25,10 @@ const (
 	upstreamLimit = 20 * time.Second
 )
 
+// HeaderSettlementSkipped is a broker hint. It is sent only after this nonce
+// has been claimed and the gateway exits before making a settle call.
+const HeaderSettlementSkipped = "X-AgentPay-Settlement-Skipped"
+
 // Deps are the gateway's I/O dependencies.
 type Deps struct {
 	Catalog          catalog.Repository
@@ -107,20 +111,19 @@ func (h *Handler) serve(c *gin.Context) {
 		h.required(c, req, "payment_already_used")
 		return
 	}
-	releaseClaim := true
-	defer func() {
-		if releaseClaim {
-			// If the client disconnected, still release a claim when this attempt definitely
-			// did not return a paid response. A failed release is safe: duplicates stay blocked.
-			_ = h.claims.Release(context.WithoutCancel(c.Request.Context()), auth.From, auth.Nonce)
-		}
-	}()
+	// A definitive failure lets the buyer release its budget. Keep the nonce
+	// claimed so any later delivery cannot settle against the released hold.
+	c.Header("Cache-Control", "no-store")
 	verified, err := h.fac.Verify(c.Request.Context(), payload, req)
 	if err != nil {
+		c.Header(HeaderSettlementSkipped, auth.Nonce)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "facilitator_unavailable"})
 		return
 	}
 	if !verified.IsValid || (verified.Payer != "" && !strings.EqualFold(verified.Payer, payload.Payload.Authorization.From)) {
+		if verified.InvalidReason != x402.ReasonNonceAlreadyUsed {
+			c.Header(HeaderSettlementSkipped, auth.Nonce)
+		}
 		reason := verified.InvalidReason
 		if reason == "" {
 			reason = "payment_invalid"
@@ -131,25 +134,19 @@ func (h *Handler) serve(c *gin.Context) {
 
 	body, err := readLimited(c.Request.Body, requestLimit)
 	if err != nil {
+		c.Header(HeaderSettlementSkipped, auth.Nonce)
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodePayloadTooLarge, "request body exceeds 1 MiB"))
 		return
 	}
-	response, upstreamAttempted, err := h.forward(c, svc, body)
+	response, err := h.forward(c, svc, body)
 	if err != nil {
-		// D-14, D-16: once Do is called the upstream may have completed the action,
-		// even if the response is interrupted or cannot be read within the size limit.
-		// Keep the nonce claim so a replay cannot execute that action again.
-		if upstreamAttempted {
-			releaseClaim = false
-		}
+		c.Header(HeaderSettlementSkipped, auth.Nonce)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "upstream_failed"})
 		return
 	}
-	// Once the upstream returned any response it may already have performed a side effect.
-	// Retain the nonce even for explicit non-2xx responses so the authorization cannot replay it.
-	releaseClaim = false
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		_ = response.Body.Close()
+		c.Header(HeaderSettlementSkipped, auth.Nonce)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "upstream_failed"})
 		return
 	}
@@ -228,17 +225,17 @@ func (h *Handler) resource(c *gin.Context) x402.ResourceInfo {
 	}
 }
 
-func (h *Handler) forward(c *gin.Context, svc catalog.Service, body []byte) (*http.Response, bool, error) {
+func (h *Handler) forward(c *gin.Context, svc catalog.Service, body []byte) (*http.Response, error) {
 	target, err := url.Parse(svc.UpstreamURL)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	target.RawQuery = c.Request.URL.RawQuery
 	ctx, cancel := context.WithTimeout(c.Request.Context(), upstreamLimit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, svc.Method, target.String(), bytes.NewReader(body))
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	for _, name := range []string{"Accept", "Content-Type", "X-Request-Id"} {
 		if value := c.GetHeader(name); value != "" {
@@ -248,15 +245,15 @@ func (h *Handler) forward(c *gin.Context, svc catalog.Service, body []byte) (*ht
 	resp, err := h.upstream.Do(req)
 	if err != nil {
 		// Do can return an error after the request was sent, so its outcome is unknown.
-		return nil, true, err
+		return nil, err
 	}
 	limited, err := readLimited(resp.Body, responseLimit)
 	_ = resp.Body.Close()
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(limited))
-	return resp, true, nil
+	return resp, nil
 }
 
 func writeResponse(c *gin.Context, resp *http.Response) {

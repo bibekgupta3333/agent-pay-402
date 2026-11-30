@@ -205,7 +205,7 @@ func KeyValid(key string) bool {
 
 // HTTPStatus maps the durable payment state to its response status.
 func (p Payment) HTTPStatus() int {
-	if p.State == StateSettled {
+	if p.State == StateSettled || p.State == StateDenied || p.State == StateFailed {
 		return 200
 	}
 	return 202

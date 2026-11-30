@@ -63,6 +63,8 @@ func TestMinimalPurchaseMock(t *testing.T) {
 
 	owner := api.createAgent(t, adminToken, "Purchase smoke buyer")
 	other := api.createAgent(t, adminToken, "Purchase smoke reader")
+	api.request(t, http.MethodPost, "/v1/admin/agents/"+owner.Agent.ID+"/fund", adminToken, "purchase-smoke-fund",
+		`{"amount":"1000000"}`, http.StatusOK, nil)
 	var catalog struct {
 		Data []struct {
 			ID    string `json:"id"`
@@ -129,20 +131,27 @@ func TestMinimalPurchaseMock(t *testing.T) {
 		}
 	})
 
-	t.Run("upstream failure", func(t *testing.T) {
+	t.Run("gateway skips settlement after upstream failure", func(t *testing.T) {
 		const key = "market-data-upstream-failure"
 		order := body(`{"ticker":"ETH","fail":"1"}`)
-		var bought purchaseEnvelope
-		api.request(t, http.MethodPost, purchasesPath, owner.APIKey, key, order, http.StatusAccepted, &bought)
-		if bought.Payment.ID == "" || bought.Payment.State != "UNKNOWN" ||
-			bought.Payment.TxHash != "" || bought.Response != nil {
-			t.Fatalf("upstream failure returned an invalid UNKNOWN envelope: %+v", bought)
+		var problem struct {
+			Code string `json:"code"`
 		}
-		api.checkReplay(t, owner.APIKey, key, order, http.StatusAccepted, bought)
-		var fetched purchaseEnvelope
-		api.request(t, http.MethodGet, purchasesPath+"/"+bought.Payment.ID, owner.APIKey, "", "", http.StatusAccepted, &fetched)
-		if !reflect.DeepEqual(fetched, bought) {
-			t.Fatal("owner GET differs from the UNKNOWN purchase")
+		api.request(t, http.MethodPost, purchasesPath, owner.APIKey, key, order, http.StatusBadGateway, &problem)
+		if problem.Code != "payment_failed" {
+			t.Fatalf("request returned problem %q, want payment_failed", problem.Code)
+		}
+		headers := api.request(t, http.MethodPost, purchasesPath, owner.APIKey, key, order, http.StatusBadGateway, &problem)
+		if problem.Code != "payment_failed" || headers.Get("Idempotent-Replayed") != "true" {
+			t.Fatalf("gateway failure did not replay: %s %v", problem.Code, headers)
+		}
+		var funds struct {
+			Spent    string `json:"spent"`
+			Reserved string `json:"reserved"`
+		}
+		api.request(t, http.MethodGet, "/v1/budget", owner.APIKey, "", "", http.StatusOK, &funds)
+		if funds.Reserved != "0" || funds.Spent != "50000" {
+			t.Fatalf("budget after merchant failure = %+v", funds)
 		}
 	})
 }
@@ -153,6 +162,9 @@ type purchaseAPI struct {
 }
 
 type smokeAgent struct {
+	Agent struct {
+		ID string `json:"id"`
+	} `json:"agent"`
 	APIKey        string `json:"api_key"`
 	WalletAddress string `json:"wallet_address"`
 }
@@ -161,7 +173,7 @@ func (api purchaseAPI) createAgent(t *testing.T, adminToken, name string) smokeA
 	t.Helper()
 	var agent smokeAgent
 	api.request(t, http.MethodPost, "/v1/admin/agents", adminToken, "", fmt.Sprintf(`{"name":%q}`, name+" "+rand.Text()), http.StatusCreated, &agent)
-	if agent.APIKey == "" || agent.WalletAddress == "" {
+	if agent.Agent.ID == "" || agent.APIKey == "" || agent.WalletAddress == "" {
 		t.Fatal("agent creation omitted the API key or wallet address")
 	}
 	return agent
