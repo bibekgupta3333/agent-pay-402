@@ -11,9 +11,13 @@ import (
 // Scenario names the mock's behaviour for fault tests (D-35, testing.md §5.1).
 type Scenario string
 
-// ScenarioOK is normal verify and settle. It is the only scenario so far; the faults (verify_5xx, settle_5xx,
-// settle_timeout, settle_lost_response) come with the fault tests in M2.
-const ScenarioOK Scenario = "ok"
+const (
+	ScenarioOK                 Scenario = "ok"
+	ScenarioVerify5xx          Scenario = "verify_5xx"
+	ScenarioSettle5xx          Scenario = "settle_5xx"
+	ScenarioSettleTimeout      Scenario = "settle_timeout"
+	ScenarioSettleLostResponse Scenario = "settle_lost_response"
+)
 
 // ErrUnknownScenario is returned by ParseScenario for a name the mock does not implement.
 var ErrUnknownScenario = errors.New("unknown scenario")
@@ -21,21 +25,20 @@ var ErrUnknownScenario = errors.New("unknown scenario")
 // ParseScenario returns the scenario called name. Pure.
 func ParseScenario(name string) (Scenario, error) {
 	switch s := Scenario(name); s {
-	case ScenarioOK:
+	case ScenarioOK, ScenarioVerify5xx, ScenarioSettle5xx, ScenarioSettleTimeout, ScenarioSettleLostResponse:
 		return s, nil
 	}
-	return "", fmt.Errorf("%w %.32q (known: %s)", ErrUnknownScenario, name, ScenarioOK)
+	return "", fmt.Errorf("%w %.32q", ErrUnknownScenario, name)
 }
 
-// ScenarioRequest is the body of POST /_scenario (testing.md §5.1). Count is how many calls the scenario
-// applies to before reverting to ok; 0 means until changed.
+// ScenarioRequest is the body of POST /_scenario (testing.md §5.1). Count is how many
+// matching calls get the fault before reverting to ok. Zero means until changed.
 type ScenarioRequest struct {
 	Name  string `json:"name"`
 	Count int    `json:"count"`
 }
 
-// SetScenario switches the mock's behaviour. TODO(M2): the fault scenarios consume Count per call and
-// revert to ok; with only ok there is nothing to apply.
+// SetScenario switches the mock's behaviour for subsequent requests.
 func (f *Facilitator) SetScenario(s Scenario, count int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -47,6 +50,25 @@ func (f *Facilitator) Scenario() (Scenario, int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.scenario, f.scenarioCount
+}
+
+// takeScenario atomically consumes one fault for the current endpoint.
+func (f *Facilitator) takeScenario(applicable ...Scenario) Scenario {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, candidate := range applicable {
+		if f.scenario != candidate {
+			continue
+		}
+		if f.scenarioCount > 0 {
+			f.scenarioCount--
+			if f.scenarioCount == 0 {
+				f.scenario = ScenarioOK
+			}
+		}
+		return candidate
+	}
+	return ScenarioOK
 }
 
 // setScenario handles POST /_scenario. Unknown keys, unknown names and negative counts are 400 so a typo

@@ -2,10 +2,12 @@ package mockfac
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -15,6 +17,9 @@ import (
 
 // MaxBodyBytes caps a request body, like the 64 KiB header cap of x402-protocol.md §10.
 const MaxBodyBytes = 64 << 10
+
+// Bound the stall when a scenario caller sends a request without a deadline.
+const maxSettleStall = 2 * time.Minute
 
 // Deps are the router's dependencies. Log, Clock, Ready and Facilitator are required.
 type Deps struct {
@@ -73,6 +78,10 @@ func (h *handler) verify(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, VerifyResponse{InvalidReason: ReasonInvalidPayload, InvalidMessage: err.Error()})
 		return
 	}
+	if h.fac.takeScenario(ScenarioVerify5xx) == ScenarioVerify5xx {
+		c.JSON(http.StatusInternalServerError, VerifyResponse{InvalidReason: "unexpected_verify_error"})
+		return
+	}
 	c.JSON(http.StatusOK, h.fac.Verify(req))
 }
 
@@ -86,7 +95,27 @@ func (h *handler) settle(c *gin.Context) {
 		})
 		return
 	}
-	c.JSON(http.StatusOK, h.fac.Settle(req))
+	fault := h.fac.takeScenario(ScenarioSettle5xx, ScenarioSettleTimeout, ScenarioSettleLostResponse)
+	switch fault {
+	case ScenarioSettle5xx:
+		c.JSON(http.StatusInternalServerError, x402.SettlementResponse{
+			ErrorReason: x402.ReasonUnexpectedSettleError, Network: x402.NetworkBaseSepolia,
+		})
+		return
+	case ScenarioSettleTimeout:
+		ctx, cancel := context.WithTimeout(c.Request.Context(), maxSettleStall)
+		defer cancel()
+		<-ctx.Done()
+		// The fake chain write outlives the client's deadline, like a late settlement.
+		h.fac.Settle(req)
+		panic(http.ErrAbortHandler)
+	}
+	settled := h.fac.Settle(req)
+	if fault == ScenarioSettleLostResponse && settled.Success {
+		// net/http aborts the response without sending headers. The fake chain write is already visible.
+		panic(http.ErrAbortHandler)
+	}
+	c.JSON(http.StatusOK, settled)
 }
 
 // decodeRequest reads a /verify or /settle body.
