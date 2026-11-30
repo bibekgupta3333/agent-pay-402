@@ -89,8 +89,8 @@ down: ## Stop the compose stack (V=1 also deletes volumes)
 migrate: ## Apply database migrations (agentpayd migrate)
 	cd $(BACKEND_DIR) && $(INFRA_ENV) $(DEV_SECRETS_ENV) go run ./cmd/agentpayd migrate
 
-audit: ## Run ledger/budget invariant queries INV-1..INV-6 (stub)
-	@echo "audit: not yet implemented"
+audit: ## Check ledger, budget and payment invariants INV-1..INV-6
+	cd $(BACKEND_DIR) && DATABASE_URL='$(DATABASE_URL)' go run ./cmd/agentpayd audit
 
 agent-venv: $(AGENT_VENV)/.installed ## Create apps/agent/.venv (Python 3.12) with the dev extras
 

@@ -432,7 +432,7 @@ Targets marked *(added in M<n>)* are planned and not in the Makefile yet; `make 
 | `make kind-argocd` | Create kind, install Argo CD (same pinned chart and minimal values as Terraform), `make k8s-secrets`, apply the kind root Application (`REVISION=` to track a rehearsal branch), run `TestArgoWaveOrder` and `TestArgoDriftSelfHeal` (§5.6) *(added in M6)* |
 | `make k8s-secrets` | Create `agentpay-secrets` from `.env` on kind (D-48; on EKS Terraform creates it from SSM) *(added in M6)* |
 | `make eks-up` / `eks-down` | `terraform apply` in `infra/terraform/eks` (cluster, Argo CD, root Application) / the verified teardown order: delete the root Application with cascade, delete leftover PVCs and wait for their EBS volumes, then `terraform destroy` (manual, costs money while up) *(added in M6)* |
-| `make audit` | `agentpayd audit` (INV-1..INV-6); today a stub that prints "not yet implemented" *(real in M2)* |
+| `make audit` | `agentpayd audit` checks INV-1 through INV-6 against a consistent snapshot of the M2 tables |
 | `make demo` | Reset and run the four demo scenarios against a running stack; non-zero exit on any failed check (§10) *(added in M5)* |
 | `make testnet-smoke` | §11 (manual) *(added in M1)* |
 | `make all` | `fmt-check vet lint test build` |

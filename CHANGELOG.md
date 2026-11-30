@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- `agentpayd audit` and `make audit` report ledger, budget, settlement, and payment-history violations.
 - Add the append-only double-entry journal, balanced posting builders, and the pure payment transition table.
   PostgreSQL checks entry balance at commit and provisions ledger accounts when an agent is created.
 - Store budget counters and payment records. Update each payment state and append its history in one transaction.

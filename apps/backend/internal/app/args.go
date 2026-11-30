@@ -8,13 +8,14 @@ import (
 // Mode is what one agentpayd process runs (D-01).
 type Mode string
 
-// The run modes. ModeMigrate is a one-shot subcommand, not a long-running mode (D-44).
+// The run modes and one-shot commands.
 const (
 	ModeAPI     Mode = "api"
 	ModeGateway Mode = "gateway"
 	ModeWorker  Mode = "worker"
 	ModeAll     Mode = "all"
 	ModeMigrate Mode = "migrate"
+	ModeAudit   Mode = "audit"
 )
 
 // Usage is printed to stderr when the command line is wrong.
@@ -26,6 +27,7 @@ modes:
   worker    background loops
   all       api, gateway and worker in one process
   migrate   apply database migrations and exit
+  audit     check ledger and payment invariants and exit
 `
 
 // ErrUsage means the command line is wrong; the caller prints Usage and exits 2.
@@ -52,7 +54,7 @@ func ParseArgs(args []string) (Command, error) {
 		return Command{}, fmt.Errorf("%w: want exactly one mode, got %d arguments", ErrUsage, len(args))
 	}
 	switch m := Mode(args[0]); m {
-	case ModeAPI, ModeGateway, ModeWorker, ModeAll, ModeMigrate:
+	case ModeAPI, ModeGateway, ModeWorker, ModeAll, ModeMigrate, ModeAudit:
 		return Command{Mode: m}, nil
 	default:
 		return Command{}, fmt.Errorf("%w: unknown mode %q", ErrUsage, args[0])

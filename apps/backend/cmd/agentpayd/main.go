@@ -1,5 +1,5 @@
 // Command agentpayd is the AgentPay process: one image, run as api, gateway,
-// worker, all, or the one-shot migrate subcommand (D-01). Logic lives in internal/app;
+// worker, all, or the one-shot migrate and audit subcommands (D-01). Logic lives in internal/app;
 // this file only wires real dependencies.
 package main
 
@@ -46,6 +46,9 @@ func run() int {
 	if cmd.Version {
 		fmt.Println("agentpayd", version.String())
 		return 0
+	}
+	if cmd.Mode == app.ModeAudit {
+		return runAudit()
 	}
 
 	// Config errors never echo secret values (internal/config), so printing them is safe.

@@ -82,7 +82,7 @@ Targets that exist today (`make help`):
 - `make up` / `make down` (`V=1` also deletes volumes): docker compose stack (Postgres, Redis, NATS, `agentpayd`,
   `demo-merchant`, `mockfacilitator`; `web` in M5)
 - `make migrate`: apply migrations (`agentpayd migrate`)
-- `make audit`: run the ledger/budget invariant queries (INV-1..INV-6); a stub until M2
+- `make audit`: check the ledger, budget, and payment tables (INV-1..INV-6)
 - `make clean`: remove `bin/`
 
 Planned targets, not in the Makefile yet:

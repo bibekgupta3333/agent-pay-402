@@ -2,6 +2,12 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Financial invariant audit
+
+- The audit uses a read-only repeatable-read snapshot so concurrent commits cannot make budget counters appear
+  out of sync with the ledger. It replays payment history through the same pure transition table as the store.
+- The command reads `DATABASE_URL` and exits nonzero when it finds a violation or cannot complete the check.
+
 ## Sandbox replay review
 
 - A signed GET can be redelivered by the HTTP transport after a connection failure. A bare gateway `402` can
