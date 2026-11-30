@@ -21,6 +21,7 @@ jobs:
       backend: ${{ steps.filter.outputs.backend }}
       agent: ${{ steps.filter.outputs.agent }}
       web: ${{ steps.filter.outputs.web }}
+      charts: ${{ steps.filter.outputs.charts }}
       agent_project: ${{ steps.projects.outputs.agent }}
       web_project: ${{ steps.projects.outputs.web }}
     steps:
@@ -42,6 +43,11 @@ jobs:
               - '.github/workflows/pr.yml'
             web:
               - 'apps/web/**'
+              - '.github/workflows/pr.yml'
+            charts:
+              - 'infra/helm/**'
+              - 'infra/gitops/**'
+              - '.github/scripts/check-helm.py'
               - '.github/workflows/pr.yml'
       # Python and web jobs skip cleanly until their apps have a real project file.
       - id: projects
@@ -154,3 +160,37 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  charts:
+    needs: changes
+    if: needs.changes.outputs.charts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned Helm and kubeconform
+        shell: bash
+        run: |
+          tools="$RUNNER_TEMP/chart-tools"
+          mkdir -p "$tools/bin"
+          cd "$tools"
+          curl --fail --silent --show-error --location --retry 3 --max-time 90 \
+            https://get.helm.sh/helm-v4.2.0-linux-amd64.tar.gz --output helm.tar.gz
+          curl --fail --silent --show-error --location --retry 3 --max-time 90 \
+            https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz --output kubeconform.tar.gz
+          sha256sum --check <<'EOF'
+          97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096  helm.tar.gz
+          9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform.tar.gz
+          EOF
+          tar -xzf helm.tar.gz -C bin --strip-components=1 linux-amd64/helm
+          tar -xzf kubeconform.tar.gz -C bin kubeconform
+          echo "$tools/bin" >> "$GITHUB_PATH"
+      - name: Lint and validate Helm and GitOps
+        run: |
+          python -m pip install --disable-pip-version-check PyYAML==6.0.3
+          python .github/scripts/check-helm.py

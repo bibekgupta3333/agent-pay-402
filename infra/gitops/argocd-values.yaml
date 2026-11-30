@@ -1,0 +1,70 @@
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+redis-ha:
+  enabled: false
+redis:
+  enabled: true
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {cpu: 100m, memory: 64Mi}
+controller:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+repoServer:
+  replicas: 1
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+server:
+  replicas: 1
+  service:
+    type: ClusterIP
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 256Mi}
+configs:
+  params:
+    server.insecure: true
+  cm:
+    admin.enabled: true
+    timeout.reconciliation: 180s
+    resource.customizations.health.argoproj.io_Application: |
+      local status = obj.status or {}
+      local health = status.health or {}
+      local healthStatus = health.status or "Progressing"
+      if healthStatus ~= "Healthy" then
+        return { status = healthStatus, message = health.message or "Waiting for child Application health" }
+      end
+
+      local sync = status.sync or {}
+      if sync.status ~= "Synced" then
+        return { status = "Progressing", message = "Waiting for child Application sync" }
+      end
+
+      -- A chart pin can change before the controller refreshes a previously healthy child.
+      for index, source in ipairs(obj.spec.sources or {}) do
+        if source.chart and (not sync.revisions or sync.revisions[index] ~= source.targetRevision) then
+          return { status = "Progressing", message = "Waiting for the pinned chart revision" }
+        end
+      end
+
+      local phase = (status.operationState or {}).phase
+      if phase == "Failed" or phase == "Error" then
+        return { status = "Degraded", message = "Child Application sync operation failed" }
+      end
+      if obj.operation or (phase and phase ~= "Succeeded") then
+        return { status = "Progressing", message = "Waiting for child Application hooks" }
+      end
+      return { status = "Healthy", message = health.message or "" }
+  repositories:
+    ghcr-charts:
+      url: ghcr.io/bibekgupta3333/charts
+      name: ghcr-charts
+      type: helm
+      enableOCI: "true"
