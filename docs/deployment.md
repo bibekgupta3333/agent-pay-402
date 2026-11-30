@@ -742,7 +742,7 @@ alarm emails you long before that.
 Run `make kind-argocd` from a pushed branch. It uses a dedicated `kind-agentpay-argocd` cluster, installs
 the pinned Argo CD chart with the shared values, applies the sandbox Secret, and applies the kind root Application.
 Set `BRANCH` to select another pushed branch. The pinned OCI artifacts must be public before the Applications can sync.
-The app chart uses its demo setting for the worker and mock scenarios. The web container reads the same setting at runtime.
+The app chart's demo setting controls the admin demo routes, the internal mock scenarios, and the web entry at runtime.
 
 `infra/gitops/kind/apps/` mirrors `eks/apps/`: same multi-source Applications, same pinned GHCR chart versions,
 same waves, but `$values/infra/helm/<chart>/values-kind.yaml`, with `image.pullPolicy: IfNotPresent` set in the
@@ -822,7 +822,7 @@ affected interval. The commands preserve event ids and consumer deduplication re
 
 `agentpayd report 2026-11-29` compares a completed UTC day of buyer payments with confirmed USDC transfers.
 Set `DATABASE_URL` and `CHAIN_RPC_URL` for the same sandbox. Omitting the date uses the previous UTC day.
-The report prints exact unit totals and records any mismatches in PostgreSQL.
+The report prints exact unit totals and records any mismatches in PostgreSQL. The [public report evidence](evidence/base-sepolia-daily-report.json) uses confirmed Base Sepolia blocks and a fresh ledger containing zero agents and payments. [Base Sepolia RPC details](https://docs.base.org/get-started/connect-to-base)
 
 ## 10. Make targets
 

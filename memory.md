@@ -5,7 +5,7 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 ## Sandbox recovery commands
 
 - `agentpayd relay --republish-since` replays previously acknowledged outbox events with their original ids. In a local broker wipe-and-replay test, all three consumers retained exactly one effect.
-- `agentpayd report [YYYY-MM-DD]` compares a completed UTC day's buyer settlements with confirmed sandbox transfers. The exact totals and discrepancies persist together. Unit, local RPC and PostgreSQL fixtures passed. Public report evidence is pending.
+- `agentpayd report [YYYY-MM-DD]` compares a completed UTC day's buyer settlements with confirmed sandbox transfers. The exact totals and discrepancies persist together. Unit, local RPC and PostgreSQL fixtures passed. A read-only Base Sepolia report verified the confirmed day against an empty disposable ledger.
 
 ## Personal deployment and local fault rehearsals
 

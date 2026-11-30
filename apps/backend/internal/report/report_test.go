@@ -64,8 +64,20 @@ type fixtureChain struct {
 	t            *testing.T
 	genesis      time.Time
 	tip, chainID uint64
+	minBlock     uint64
 	logs         []chainLog
 	logCalls     int
+}
+
+func TestRecentReportDoesNotReadAncientHeaders(t *testing.T) {
+	genesis := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	fixture := &fixtureChain{t: t, genesis: genesis, tip: 1500, chainID: evm.BaseSepoliaChainID, minBlock: 800}
+	chain := newTestChain(t, fixture)
+	target := genesis.Add(1000 * 5 * time.Minute)
+	block, err := chain.firstAtOrAfter(t.Context(), target, fixture.tip-2)
+	if err != nil || block != 1000 {
+		t.Fatalf("range start = %d, %v, want 1000", block, err)
+	}
 }
 
 func (f *fixtureChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +99,7 @@ func (f *fixtureChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "eth_getBlockByNumber":
 		var block hexutil.Uint64
 		if len(request.Params) != 2 || json.Unmarshal(request.Params[0], &block) != nil ||
-			string(request.Params[1]) != "false" || uint64(block) > f.tip-2 {
+			string(request.Params[1]) != "false" || uint64(block) > f.tip-2 || uint64(block) < f.minBlock {
 			f.t.Fatalf("unconfirmed or malformed block request: %s", request.Params)
 		}
 		timestamp := f.genesis.Add(time.Duration(block) * 5 * time.Minute).Unix()

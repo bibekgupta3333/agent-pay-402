@@ -1,0 +1,18 @@
+{
+  "id": "cc1c6e37-e71d-4832-b388-0ebe0f5af5fa",
+  "day": "2026-11-29",
+  "confirmed_block": 65435346,
+  "from_block": 64942656,
+  "until_block_exclusive": 65374656,
+  "totals": [
+    {
+      "pay_to": "0x9A1b3C00000000000000000000000000000077E0",
+      "ledger_payments": 0,
+      "chain_transfers": 0,
+      "ledger_amount": "0",
+      "chain_amount": "0",
+      "delta": "0"
+    }
+  ],
+  "mismatches": []
+}

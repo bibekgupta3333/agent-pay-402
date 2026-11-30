@@ -81,10 +81,23 @@ func (c *Chain) dayRange(ctx context.Context, start, end time.Time) (reconcile.B
 	return head, BlockRange{from, until}, nil
 }
 
-// firstAtOrAfter searches headers by timestamp. The caller has already verified
-// that the confirmed block at high is at or after the target.
+// firstAtOrAfter brackets recent days from a confirmed head before doing a binary search.
+// This avoids asking a non-archive provider for ancient headers to report a recent day.
+// The caller has verified that the head timestamp is at or after the target.
 func (c *Chain) firstAtOrAfter(ctx context.Context, target time.Time, high uint64) (uint64, error) {
-	var low uint64
+	low := high
+	for step := uint64(1); low > 0; step *= 2 {
+		low -= min(low, step)
+		timestamp, err := c.blockTime(ctx, low)
+		if err != nil {
+			return 0, err
+		}
+		if timestamp.Before(target) {
+			low++
+			break
+		}
+		high = low
+	}
 	for low < high {
 		mid := low + (high-low)/2
 		timestamp, err := c.blockTime(ctx, mid)
