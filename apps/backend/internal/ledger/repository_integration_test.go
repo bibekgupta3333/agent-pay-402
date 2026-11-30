@@ -93,12 +93,11 @@ func TestLedgerPostPaymentReference(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO agents (id, name) VALUES ($1, 'Ledger test')", agentID); err != nil {
 		t.Fatal(err)
 	}
-	// Supply any missing account fixtures when testing the original 0008 migration.
 	if _, err := pool.Exec(ctx, `
-INSERT INTO accounts (code, kind, agent_id)
-SELECT 'agent:' || $1::text || ':' || suffix, 'agent_' || suffix, $1::text::uuid
-FROM (VALUES ('available'), ('reserved')) AS kinds(suffix)
-ON CONFLICT (code) DO NOTHING`, agentID); err != nil {
+INSERT INTO payments (id, agent_id, service_id, idempotency_key, state, request, amount, network, asset, pay_to, payer)
+SELECT $1, $2, id, 'ledger-reserve', 'RESERVED', '{}', $3, network, asset, pay_to,
+       '0x0000000000000000000000000000000000000001'
+FROM services WHERE gateway_path = '/paid/market-data'`, paymentID, agentID, int64(money.Unit)); err != nil {
 		t.Fatal(err)
 	}
 	entry, err := ledger.ReserveEntry(paymentID, agentID, money.Unit)
