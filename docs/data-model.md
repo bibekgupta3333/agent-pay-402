@@ -45,9 +45,10 @@ embedded versions are applied.
 | `0006_purchase_unknown.sql` | M1 | Distinguishes durable in-flight `PENDING` from processor outcome `UNKNOWN` |
 | `0007_gateway_nonce_claims.sql` | M1 | `gateway_nonce_claims`, keyed by `(payer, nonce)`, for durable seller gateway replay protection |
 | `NNNN_gateway_sales.sql` | M1 | `gateway_sales` (seller side) |
-| `NNNN_payments.sql` | M2 | `payments`, `payment_events`, `idempotency_keys` |
 | `0008_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings`, deferred balance check and agent account creation trigger |
-| `NNNN_budgets.sql` | M2 | Planned budget counters |
+| `0009_budgets.sql` | M2 | Per-agent budget counters with a backfill and a trigger for new agents |
+| `0010_payments.sql` | M2 | Buyer payments and append-only payment events |
+| `NNNN_idempotency.sql` | M2 | Planned generic idempotency keys |
 | `NNNN_policy_recon.sql` | M3 | `policies`, reconciler columns on `payments`, `reconciliation_runs`, `reconciliation_results` |
 | `NNNN_outbox.sql` | M4 | `outbox_events` |
 

@@ -62,10 +62,6 @@ CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings
 
 INSERT INTO accounts (code, kind) VALUES ('treasury', 'treasury'), ('chain:inbound', 'external');
 
-INSERT INTO accounts (code, kind, agent_id)
-  SELECT 'agent:' || a.id || ':' || v.kind, 'agent_' || v.kind, a.id
-  FROM agents a CROSS JOIN (VALUES ('available'), ('reserved'), ('spent')) v(kind);
-
 INSERT INTO accounts (code, kind, merchant_id)
   SELECT 'merchant:' || id || ':revenue', 'merchant_revenue', id FROM merchants;
 
@@ -83,3 +79,8 @@ END $$;
 
 CREATE TRIGGER agents_create_ledger_accounts AFTER INSERT ON agents
   FOR EACH ROW EXECUTE FUNCTION create_agent_ledger_accounts();
+
+-- Install the trigger first so concurrent agent inserts cannot slip past the backfill.
+INSERT INTO accounts (code, kind, agent_id)
+  SELECT 'agent:' || a.id || ':' || v.kind, 'agent_' || v.kind, a.id
+  FROM agents a CROSS JOIN (VALUES ('available'), ('reserved'), ('spent')) v(kind);

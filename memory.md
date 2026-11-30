@@ -15,8 +15,10 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   entry that receives postings at commit. The Go builder rejects empty journals before persistence.
 - Migration `0008` backfills ledger accounts. New agent accounts are created in the same transaction as the agent,
   so a rollback removes both.
-- The payment table is still separate work. The pure transition table can already be checked exhaustively,
-  including final states and reconciler-only exits from `UNKNOWN`.
+- Install agent creation triggers before backfilling accounts and budgets. PostgreSQL holds the table lock until
+  commit, so concurrent inserts are covered.
+- The payment store checks the expected state and version and appends the transition event atomically. The
+  purchase orchestrator still uses the M1 flow until budget and payment wiring lands.
 
 ## M1 sandbox acceptance
 
