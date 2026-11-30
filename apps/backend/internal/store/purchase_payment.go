@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -182,6 +183,28 @@ func MarkPurchasePaymentSigned(ctx context.Context, tx pgx.Tx, id string, versio
 	tag, err := tx.Exec(ctx, query, id, version, signed.Payer, signed.Nonce[:],
 		signed.ValidAfter, signed.ValidBefore, signed.Payload)
 	return checkPurchasePaymentUpdate(tag, err, id, payment.StateReserved, version)
+}
+
+// MarkPurchasePaymentSubmitted records the submission transition and its optional
+// chain lower bound in tx. The caller commits tx before sending the authorization.
+func MarkPurchasePaymentSubmitted(ctx context.Context, tx pgx.Tx, id string, version int, block *uint64) error {
+	var hint int64
+	if block != nil {
+		number := *block
+		if number > math.MaxInt64 {
+			return fmt.Errorf("submit payment %s: block number exceeds bigint", id)
+		}
+		hint = int64(number)
+	}
+	if _, err := Transition(ctx, tx, id, payment.StateSigned, version, payment.EventSubmit); err != nil {
+		return err
+	}
+	if block != nil {
+		if _, err := tx.Exec(ctx, "UPDATE payments SET submitted_block_hint = $2 WHERE id = $1", id, hint); err != nil {
+			return fmt.Errorf("record submission block for payment %s: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // MarkPurchasePaymentUnknown records an ambiguous SUBMITTED outcome and keeps its hold.

@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Resolve ambiguous sandbox settlements using confirmed Base Sepolia authorization evidence. The local mock exercises the same reconciliation path.
+
 - Enforce sandbox spending policy before reservation. Admins can read and replace an agent's purchase and daily caps.
 - Add the app Helm chart, non-root standalone web image, worker health listener, migration hooks and sandbox payment smoke job.
 

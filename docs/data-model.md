@@ -52,7 +52,7 @@ embedded versions are applied.
 | `0012_payment_runtime.sql` | M2 | Stored authorization preparation and upstream response independent of key retention |
 | `0013_policy.sql` | M3 | Per-agent rules, default policy creation, and backfill |
 | `0014_policy_reservation_fence.sql` | M3 | Transaction-local writer fence for new approval and reservation transitions |
-| `NNNN_reconciliation.sql` | M3 | Planned reconciliation scheduling and results |
+| `0015_reconciliation.sql` | M3 | Submission block hint, reconciliation scheduling and latest attempt |
 | `NNNN_outbox.sql` | M4 | `outbox_events` |
 
 Rows after `0003` take the next free number when they merge (the runner refuses gaps and duplicates), in the
@@ -386,12 +386,15 @@ worker returns. New reservations require a policy-aware binary throughout the ro
 
 ```sql
 ALTER TABLE payments
+  ADD COLUMN submitted_block_hint BIGINT CHECK (submitted_block_hint >= 0),
   ADD COLUMN recon_attempts       INT NOT NULL DEFAULT 0,      -- D-18
   ADD COLUMN recon_last_checked_at TIMESTAMPTZ,
   ADD COLUMN recon_auth_state     BOOLEAN,     -- last authorizationState(payer, nonce) result
   ADD COLUMN recon_last_error     TEXT,
   ADD COLUMN recon_next_check_at  TIMESTAMPTZ;
-CREATE INDEX payments_unknown_due ON payments (recon_next_check_at) WHERE state = 'UNKNOWN';
+CREATE INDEX payments_unknown_due
+  ON payments (recon_next_check_at NULLS FIRST, updated_at, id)
+  WHERE state = 'UNKNOWN';
 
 CREATE TABLE reconciliation_runs (
   id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),

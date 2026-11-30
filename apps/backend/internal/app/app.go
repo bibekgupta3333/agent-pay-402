@@ -52,7 +52,9 @@ type Deps struct {
 	PurgeExpiredKeys func(context.Context) (int64, error)
 	// RecoverPurchases advances abandoned purchase leases (D-14, D-17).
 	RecoverPurchases func(context.Context) error
-	// ReadinessCheck runs on each /readyz; main passes
+	// Reconciler independently polls UNKNOWN payments in worker and all mode.
+	Reconciler runner
+	// ReadinessCheck runs on each /readyz. Main passes
 	// the D-44 schema check (SchemaCheck). nil means readiness only tracks draining.
 	ReadinessCheck httpapi.ReadinessCheck
 	// Registry holds every Prometheus metric of the process (D-34); nil means
@@ -171,17 +173,20 @@ func (a *App) Run(ctx context.Context, mode Mode) error {
 	case ModeGateway:
 		return runAll(ctx, a.gatewayServer())
 	case ModeWorker:
-		return runAll(ctx, a.worker(), a.workerServer())
+		return a.runWithWorker(ctx)
 	case ModeAll:
-		return runAll(ctx,
-			a.apiServer(),
-			a.gatewayServer(),
-			a.worker(),
-			a.workerServer(),
-		)
+		return a.runWithWorker(ctx, a.apiServer(), a.gatewayServer())
 	default:
 		return fmt.Errorf("%w: unknown mode %q", ErrUsage, mode)
 	}
+}
+
+func (a *App) runWithWorker(ctx context.Context, runners ...runner) error {
+	runners = append(runners, a.worker(), a.workerServer())
+	if a.deps.Reconciler != nil {
+		runners = append(runners, a.deps.Reconciler)
+	}
+	return runAll(ctx, runners...)
 }
 
 func (a *App) migrate(ctx context.Context) error {

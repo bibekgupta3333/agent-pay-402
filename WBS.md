@@ -52,12 +52,12 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
-| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 10/20 | 0.5 | In progress | `v0.3.0` |
+| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 14/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 5/25 | 1 | In progress | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 5/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **87/173** | **6.5** | | |
+| **Total** | | **91/173** | **6.5** | | |
 
 ---
 
@@ -178,10 +178,10 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [x] 3.1.5 Admin pause/resume and budget top-up endpoints (wireframes Agents screen); a paused agent is denied by the status rule; agents never touch each other's accounts → `TestPausedAgentDenied`, `TestAgentsIsolated` (3 agents in parallel) (#30)
   - [x] 3.1.6 Planted failure: drop the per-purchase rule or swap the two rules → `TestEvaluateOrder` and `TestRulePerPurchaseMax` fail; noted in testing.md §7 (#30)
 - [ ] **3.2 Reconciler (internal/reconcile, D-18)**
-  - [ ] 3.2.1 `AuthorizationReader` interface: real `authorizationState(payer, nonce)` via go-ethereum RPC, fake backed by mockfacilitator's used-nonce set → `TestAuthorizationStateRPC` (recorded response), fake unit tests
-  - [ ] 3.2.2 Reconciler goroutine (in the `worker` mode): used → `SETTLED`; unused and `validBefore` passed (block timestamp) → `FAILED` + release; unused and still valid → recheck later → `TestReconcileBranches` table with fake reader and fake clock
-  - [ ] 3.2.3 Best-effort tx hash from the `AuthorizationUsed` log or the stored settle response → `TestFindTxHashFromLog` with a recorded log fixture
-  - [ ] 3.2.4 `TestSettleLostResponseReconcilesToSettled`: `settle_lost_response` → `UNKNOWN` → reconciler → `SETTLED`, exactly one settlement, `make audit` clean
+  - [x] 3.2.1 `AuthorizationReader` interface: real `authorizationState(payer, nonce)` via go-ethereum RPC, fake backed by mockfacilitator's used-nonce set → `TestAuthorizationStateRPC` (recorded response), fake unit tests (#33)
+  - [x] 3.2.2 Reconciler goroutine (in the `worker` mode): used → `SETTLED`; unused and `validBefore` passed (block timestamp) → `FAILED` + release; unused and still valid → recheck later → `TestReconcileBranches` table with fake reader and fake clock (#33)
+  - [x] 3.2.3 Best-effort tx hash from the `AuthorizationUsed` log or the stored settle response → `TestFindTxHashFromLog` with a recorded log fixture (#33)
+  - [x] 3.2.4 `TestSettleLostResponseReconcilesToSettled`: `settle_lost_response` → `UNKNOWN` → reconciler → `SETTLED`, exactly one settlement, `make audit` clean (#33)
   - [ ] 3.2.5 Daily report (`agentpayd report`): settled payments vs on-chain USDC transfers to each `payTo` for the day; mismatches stored and printed → `TestDailyReportFlagsMismatch` with fixtures; one real report against Base Sepolia saved as evidence
 - [ ] **3.3 Fault and crash suite (test/faults, nightly)**
   - [ ] 3.3.1 Fault scenarios end to end: `verify_5xx`, `settle_timeout`, `settle_lost_response`, slow upstream (demo-merchant `delay_ms` past the gateway timeout), plus a retry storm (50 concurrent retries of one key with random disconnects) → `TestFaultVerify5xx`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse`, `TestFaultSlowUpstreamNoSettle`, `TestRetryStormNoDuplicateSettlement`; `make audit` clean after each

@@ -34,6 +34,8 @@ type FinancialRecord struct {
 	Prepared *PreparedAuthorization
 	Signed   string
 	Response *UpstreamResponse
+	// SubmissionBlock is the confirmed lower bound captured for the next send.
+	SubmissionBlock *uint64
 }
 
 // FinancialStore commits each change before returning so the service can safely
@@ -69,10 +71,18 @@ type FinancialService struct {
 	gateway stagedGateway
 	clock   clock.Clock
 	rand    io.Reader
+
+	submissionBlock func(context.Context) (uint64, error)
 }
 
 func NewFinancialService(store FinancialStore, keys keyStore, legacy Repository, services catalog.Repository, gateway stagedGateway, c clock.Clock, rnd io.Reader) *FinancialService {
 	return &FinancialService{store: store, keys: keys, legacy: legacy, catalog: services, gateway: gateway, clock: c, rand: rnd}
+}
+
+// SetSubmissionBlockReader supplies the chain lower bound used before each paid send.
+// Set it before serving purchases or recovering signed payments.
+func (s *FinancialService) SetSubmissionBlockReader(read func(context.Context) (uint64, error)) {
+	s.submissionBlock = read
 }
 
 // Create preserves the behavior of keys created by the M1 API before claiming a new key.
@@ -98,8 +108,10 @@ func (s *FinancialService) Create(ctx context.Context, agentID, key string, req 
 			if loadErr != nil {
 				return Payment{}, nil, false, loadErr
 			}
-			if record.State == StateUnknown {
-				return record.Payment, record.Response, true, nil
+			switch record.State {
+			case StateUnknown, StateSettled, StateFailed, StateDenied:
+				// Reconciliation may commit between checking the lease and loading the payment.
+				return financialReply(record.Payment, record.Response, true)
 			}
 		}
 		return Payment{}, nil, false, ErrRequestInProgress
@@ -247,6 +259,13 @@ func (s *FinancialService) submitSigned(ctx context.Context, record FinancialRec
 	send, err := s.gateway.PrepareSubmission(ctx, record.Payment, record.Request, record.Signed)
 	if err != nil {
 		return s.handlePreSubmissionError(ctx, record, err, key, token)
+	}
+	if s.submissionBlock != nil {
+		block, err := s.submissionBlock(ctx)
+		if err != nil {
+			return s.handlePreSubmissionError(ctx, record, fmt.Errorf("capture submission block: %w", err), key, token)
+		}
+		record.SubmissionBlock = &block
 	}
 	if err := ctx.Err(); err != nil {
 		return FinancialRecord{}, err

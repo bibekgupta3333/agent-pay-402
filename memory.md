@@ -2,6 +2,12 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Settlement reconciliation
+
+- Persist a confirmed-block lower bound before transmitting a signed authorization. The worker polls due unknown payments every ten seconds using `CHAIN_RPC_URL`.
+- An `AuthorizationUsed` event is required to settle. An unused authorization can only release its hold after the confirmed block time reaches expiry. The terminal outcome and same-key replay commit together.
+- A Compose run lost the response after settlement. The same payment advanced from `UNKNOWN` to `SETTLED`, with one chain event, one settlement journal entry and a clean audit.
+
 ## Spending policy
 
 - Check agent status, per-purchase cap, and UTC daily cap in that order inside the reservation transaction.

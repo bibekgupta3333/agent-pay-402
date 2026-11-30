@@ -298,26 +298,19 @@ for p in payments where state in (CREATED, RESERVED, SIGNED, SUBMITTED)
 // 30 s = seller timeout (20 s) + margin: too little time left to submit and settle safely.
 ```
 
-### 6.2 Resolving `UNKNOWN` (every 10 s, plus on `payment.unknown` via the `reconcile-trigger` consumer, §9)
+### 6.2 Resolving `UNKNOWN`
 
-`transferWithAuthorization` reverts once `block.timestamp ≥ validBefore`, so "unused at a block past `validBefore`" is
-proof that the transfer can never happen.
+The worker checks due payments at startup and every ten seconds with `CHAIN_RPC_URL`. It checks the chain ID and
+uses the block two behind the Base Sepolia tip. The API records a confirmed block hint before submitting an
+authorization so the worker can search for its event even if the settle response is lost.
 
-```text
-for p in payments where state = UNKNOWN order by updated_at limit 100:
-  head := evm.HeaderByNumber(latest - confirmations)      // confirmations = 2, absorbs RPC lag
-  used := evm.AuthorizationState(usdc, p.payer, p.nonce, at=head.Number)
-  switch Resolve(used, head.Time, p.validBefore):          // pure
-    case chain_used:
-      tx := evm.FindAuthorizationUsed(p.payer, p.nonce, fromBlock=p.submitted_block_hint)  // may be nil
-      store.WithTx: Next(UNKNOWN, chain_used); SettleEntry; budgets; tx_hash=tx;
-                    outbox payment.settled                 // UPDATE ... WHERE state='UNKNOWN'
-    case chain_expired_unused:                            // !used && head.Time >= validBefore
-      store.WithTx: Next(UNKNOWN, chain_expired_unused); ReleaseEntry; budgets; outbox payment.failed
-    default:                                              // !used && still valid
-      p.next_check_at = now + 10s
-  on RPC error: log, metric reconcile_rpc_errors_total, try next tick
-```
+- **Used with an `AuthorizationUsed` event.** Find the transaction in the stored receipt or search from the
+  submission hint. Commit `SETTLED`, spend the hold, and complete the same-key replay atomically.
+- **Unused at or after expiry.** Commit `FAILED`, release the hold, and complete the same-key replay atomically.
+- **Inconclusive.** Keep the hold and schedule another check. A cancellation can set
+  `authorizationState` too, so a true result alone cannot prove settlement.
+
+Reconciliation never submits a payment. The row version guards each result against concurrent updates.
 
 ### 6.3 Daily report (00:10 UTC)
 

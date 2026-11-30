@@ -123,8 +123,7 @@ func (r *FinancialPostgres) MarkSubmitted(ctx context.Context, row FinancialReco
 		if err := r.keys.HoldSubmission(ctx, tx, row.AgentID, key, token, row.ID); err != nil {
 			return err
 		}
-		_, err := store.Transition(ctx, tx, row.ID, payment.StateSigned, row.Version, payment.EventSubmit)
-		return err
+		return store.MarkPurchasePaymentSubmitted(ctx, tx, row.ID, row.Version, row.SubmissionBlock)
 	})
 }
 
@@ -163,20 +162,41 @@ func (r *FinancialPostgres) FinishPayment(ctx context.Context, row FinancialReco
 		if err != nil {
 			return err
 		}
-		data, err := json.Marshal(Envelope{Payment: result.Payment, Response: result.Response})
+		reply, err := terminalReplay(result)
 		if err != nil {
 			return err
 		}
-		status := http.StatusOK
-		switch result.State {
-		case StateDenied:
-			status = http.StatusUnprocessableEntity
-		case StateFailed:
-			status = http.StatusBadGateway
-		}
-		return r.keys.Complete(ctx, tx, row.AgentID, key, token, idempotency.Response{StatusCode: status, Body: data})
+		return r.keys.Complete(ctx, tx, row.AgentID, key, token, reply)
 	})
 	return result, err
+}
+
+// TerminalReplay encodes a stored terminal payment in the purchase replay format.
+func TerminalReplay(p store.PurchasePayment) (idempotency.Response, error) {
+	record, err := fromStoredPayment(p)
+	if err != nil {
+		return idempotency.Response{}, err
+	}
+	return terminalReplay(record)
+}
+
+func terminalReplay(record FinancialRecord) (idempotency.Response, error) {
+	var status int
+	switch record.State {
+	case StateSettled:
+		status = http.StatusOK
+	case StateDenied:
+		status = http.StatusUnprocessableEntity
+	case StateFailed:
+		status = http.StatusBadGateway
+	default:
+		return idempotency.Response{}, fmt.Errorf("cannot encode terminal replay for payment in %s", record.State)
+	}
+	body, err := json.Marshal(Envelope{Payment: record.Payment, Response: record.Response})
+	if err != nil {
+		return idempotency.Response{}, err
+	}
+	return idempotency.Response{StatusCode: status, Body: body}, nil
 }
 
 func (r *FinancialPostgres) change(ctx context.Context, id string, write func(pgx.Tx) error) (FinancialRecord, error) {
