@@ -89,8 +89,7 @@ func (h *Handler) serve(c *gin.Context) {
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodeInvalidRequest, "invalid PAYMENT-SIGNATURE"))
 		return
 	}
-	resource := h.resource(c)
-	if payload.Resource == nil || payload.Resource.URL != resource.URL {
+	if payload.Resource != nil && payload.Resource.URL != h.resource(c).URL {
 		h.required(c, req, "payment resource does not match this request")
 		return
 	}
@@ -183,6 +182,7 @@ func (h *Handler) serve(c *gin.Context) {
 		return
 	}
 	c.Header(x402.HeaderPaymentResponse, header)
+	c.Header("Cache-Control", "no-store")
 	writeResponse(c, response)
 }
 

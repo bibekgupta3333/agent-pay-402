@@ -79,9 +79,8 @@ Catalog addresses and admin agent wallet addresses are lowercase hex. The purcha
 - When processing returns without proof of settlement, the row moves to `UNKNOWN`; the original response and retries
   get `202` with that payment, plus `Idempotent-Replayed: true` on retries. No retry calls the processor again (D-17).
 - On a processor error before signed submission, the API removes the `PENDING` claim so the same key can retry.
-  It does the same when the paid request gets a `402` without `PAYMENT-RESPONSE`, which the broker treats as a
-  gateway rejection before forwarding. Both paths return `500 internal`. Ambiguous outcomes after submission
-  remain `UNKNOWN`, with the payer and transaction hash recorded when available.
+  A `402` received after signed submission can follow a transport replay, so the purchase remains `UNKNOWN`.
+  The API records the payer and transaction hash when available.
 - Same key + different body ⇒ `409 idempotency_conflict`.
 - M1 implements the minimal buyer vertical slice: the agent requests a purchase, the gateway returns 402, the
   buyer matches the catalog requirements, signs, retries with `PAYMENT-SIGNATURE`, then receives the upstream
@@ -490,9 +489,10 @@ An unpaid request returns `402` with `Cache-Control: no-store`, a JSON body of `
 }
 ```
 
-The paid retry sends `PAYMENT-SIGNATURE` and echoes `resource.url` exactly, including the query string.
+The built-in buyer sends `PAYMENT-SIGNATURE` with the exact challenge `resource.url`, including the query string.
+The gateway checks the URL when a client supplies this optional field.
 On confirmed settlement the gateway sends the upstream `2xx` status, body and `Content-Type` if present,
-plus a successful `PAYMENT-RESPONSE` header.
+plus a successful `PAYMENT-RESPONSE` header and `Cache-Control: no-store`.
 
 | Case | Gateway reply |
 |------|---------------|

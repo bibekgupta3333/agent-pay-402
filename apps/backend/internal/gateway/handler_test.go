@@ -208,6 +208,9 @@ func TestHandlerVerifiesForwardsAndSettlesSuccessfulUpstream(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body=%s", res.Code, http.StatusOK, res.Body.String())
 	}
+	if got := res.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 	if gotMethod != http.MethodGet || gotPath != "/market-data" || gotQuery != "symbol=ETH" {
 		t.Errorf("forwarded request = %s %s?%s, want GET /market-data?symbol=ETH", gotMethod, gotPath, gotQuery)
 	}
@@ -232,13 +235,15 @@ func TestHandlerVerifiesForwardsAndSettlesSuccessfulUpstream(t *testing.T) {
 	}
 }
 
-func TestHandlerRequiresPayloadResourceToMatchRequest(t *testing.T) {
+func TestHandlerChecksOptionalResourceURL(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		resource *x402.ResourceInfo
+		status   int
+		calls    int
 	}{
-		{name: "missing resource"},
-		{name: "different resource", resource: &x402.ResourceInfo{URL: testGatewayURL + "/paid/premium-report"}},
+		{name: "omitted resource", status: http.StatusOK, calls: 1},
+		{name: "different resource", resource: &x402.ResourceInfo{URL: testGatewayURL + "/paid/premium-report"}, status: http.StatusPaymentRequired},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var upstreamCalls atomic.Int32
@@ -246,18 +251,23 @@ func TestHandlerRequiresPayloadResourceToMatchRequest(t *testing.T) {
 				upstreamCalls.Add(1)
 				return gatewayResponse(req, http.StatusOK, "application/json", `{}`), nil
 			})}
-			fac := &gatewayFacilitator{verifyResult: facilitator.VerifyResult{IsValid: true, Payer: testPayer}}
+			fac := &gatewayFacilitator{
+				verifyResult: facilitator.VerifyResult{IsValid: true, Payer: testPayer},
+				settlement: x402.SettlementResponse{
+					Success: true, Transaction: testTx, Network: x402.NetworkBaseSepolia,
+				},
+			}
 			payload := paymentPayload(t)
 			payload.Resource = tt.resource
 			req := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
 			req.Header.Set(x402.HeaderPaymentSignature, encodePayload(t, payload))
 			res := httptest.NewRecorder()
 			newGatewayRouter(t, fac, client).ServeHTTP(res, req)
-			if res.Code != http.StatusPaymentRequired {
-				t.Fatalf("status = %d, want %d", res.Code, http.StatusPaymentRequired)
+			if res.Code != tt.status {
+				t.Fatalf("status = %d, want %d", res.Code, tt.status)
 			}
-			if upstreamCalls.Load() != 0 || fac.verifyCalls != 0 || fac.settleCalls != 0 {
-				t.Fatalf("calls = upstream:%d verify:%d settle:%d, want 0:0:0", upstreamCalls.Load(), fac.verifyCalls, fac.settleCalls)
+			if int(upstreamCalls.Load()) != tt.calls || fac.verifyCalls != tt.calls || fac.settleCalls != tt.calls {
+				t.Fatalf("calls = upstream:%d verify:%d settle:%d, want %d each", upstreamCalls.Load(), fac.verifyCalls, fac.settleCalls, tt.calls)
 			}
 		})
 	}

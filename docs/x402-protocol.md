@@ -102,7 +102,7 @@ All amounts and timestamps are **decimal strings**. `x402Version` and `maxTimeou
 | Field | Type | Req | Notes |
 |---|---|---|---|
 | `x402Version` | number | ✓ | `2` |
-| `resource` | `ResourceInfo` | – in SPEC | AgentPay’s gateway requires the echoed `resource.url` to exactly match the challenge URL, including the query string |
+| `resource` | `ResourceInfo` | – in SPEC | Optional. When supplied, the gateway checks that `resource.url` matches the challenge URL including the query string |
 | `accepted` | `PaymentRequirements` | ✓ | the chosen `accepts[i]`, echoed |
 | `payload` | object | ✓ | exact/EVM: `{ signature, authorization }` |
 | `extensions` | object | – | must echo the server's extension info (may append, may not remove) |
