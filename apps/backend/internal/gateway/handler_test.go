@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -294,6 +295,83 @@ func TestHandlerUpstreamFailureDoesNotSettle(t *testing.T) {
 	}
 	if got := res.Header().Get(x402.HeaderPaymentResponse); got != "" {
 		t.Errorf("PAYMENT-RESPONSE = %q, want absent when upstream fails", got)
+	}
+
+	replayReq := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
+	replayReq.Header.Set(x402.HeaderPaymentSignature, encodePayload(t, paymentPayload(t)))
+	replay := httptest.NewRecorder()
+	router.ServeHTTP(replay, replayReq)
+	if replay.Code != http.StatusServiceUnavailable {
+		t.Errorf("replay after explicit upstream failure status = %d, want %d", replay.Code, http.StatusServiceUnavailable)
+	}
+	if upstreamCalls != 2 || fac.verifyCalls != 2 || fac.settleCalls != 0 {
+		t.Errorf("calls after explicit upstream failure replay = upstream:%d verify:%d settle:%d, want 2:2:0", upstreamCalls, fac.verifyCalls, fac.settleCalls)
+	}
+}
+
+type gatewayReaderFunc func([]byte) (int, error)
+
+func (f gatewayReaderFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestHandlerRetainsNonceWhenUpstreamResponseCannotBeRead(t *testing.T) {
+	tests := []struct {
+		name string
+		body func() io.ReadCloser
+	}{
+		{
+			name: "oversized response",
+			body: func() io.ReadCloser {
+				return io.NopCloser(strings.NewReader(strings.Repeat("x", responseLimit+1)))
+			},
+		},
+		{
+			name: "interrupted response",
+			body: func() io.ReadCloser {
+				return io.NopCloser(gatewayReaderFunc(func(p []byte) (int, error) {
+					return copy(p, "partial response"), errors.New("upstream read interrupted")
+				}))
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var upstreamCalls atomic.Int32
+			client := &http.Client{Transport: gatewayRoundTrip(func(req *http.Request) (*http.Response, error) {
+				upstreamCalls.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       tt.body(),
+					Request:    req,
+				}, nil
+			})}
+			fac := &gatewayFacilitator{verifyResult: facilitator.VerifyResult{IsValid: true, Payer: testPayer}}
+			router := newGatewayRouter(t, fac, client)
+			header := encodePayload(t, paymentPayload(t))
+
+			firstReq := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
+			firstReq.Header.Set(x402.HeaderPaymentSignature, header)
+			first := httptest.NewRecorder()
+			router.ServeHTTP(first, firstReq)
+			if first.Code != http.StatusBadGateway {
+				t.Fatalf("first status = %d, want %d; body=%s", first.Code, http.StatusBadGateway, first.Body.String())
+			}
+
+			replayReq := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
+			replayReq.Header.Set(x402.HeaderPaymentSignature, header)
+			replay := httptest.NewRecorder()
+			router.ServeHTTP(replay, replayReq)
+			if replay.Code != http.StatusPaymentRequired {
+				t.Errorf("replay status = %d, want %d; body=%s", replay.Code, http.StatusPaymentRequired, replay.Body.String())
+			}
+			if got := upstreamCalls.Load(); got != 1 {
+				t.Errorf("upstream calls = %d, want 1 after replay", got)
+			}
+			if fac.verifyCalls != 1 || fac.settleCalls != 0 {
+				t.Errorf("facilitator calls = verify:%d settle:%d, want 1:0", fac.verifyCalls, fac.settleCalls)
+			}
+		})
 	}
 }
 

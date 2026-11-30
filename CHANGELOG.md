@@ -116,6 +116,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Changed
 
 - Update indirect OpenTelemetry Go API modules to 1.47.0, including the trace dependency tracked in #20.
+- Gateway retains a payer/nonce claim when the upstream request may have reached the merchant but its response cannot
+  be read (including oversized or interrupted bodies). Explicit non-2xx responses still release the claim.
+
 - D-36: the row now lists the M1 compose app services and their host ports (18080 api, 18081 gateway, 19001
   demo-merchant; `mockfacilitator` once it serves HTTP); architecture §5.1 updated to match.
 - D-40: large changes are split into logical commits; PRs merge by fast-forwarding `main` locally (no GitHub

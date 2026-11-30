@@ -130,8 +130,14 @@ func (h *Handler) serve(c *gin.Context) {
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodePayloadTooLarge, "request body exceeds 1 MiB"))
 		return
 	}
-	response, err := h.forward(c, svc, body)
+	response, upstreamAttempted, err := h.forward(c, svc, body)
 	if err != nil {
+		// D-14, D-16: once Do is called the upstream may have completed the action,
+		// even if the response is interrupted or cannot be read within the size limit.
+		// Keep the nonce claim so a replay cannot execute that action again.
+		if upstreamAttempted {
+			releaseClaim = false
+		}
 		c.JSON(http.StatusBadGateway, gin.H{"error": "upstream_failed"})
 		return
 	}
@@ -209,17 +215,17 @@ func (h *Handler) required(c *gin.Context, req x402.PaymentRequirements, reason 
 	_, _ = io.WriteString(c.Writer, "{}\n")
 }
 
-func (h *Handler) forward(c *gin.Context, svc catalog.Service, body []byte) (*http.Response, error) {
+func (h *Handler) forward(c *gin.Context, svc catalog.Service, body []byte) (*http.Response, bool, error) {
 	target, err := url.Parse(svc.UpstreamURL)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	target.RawQuery = c.Request.URL.RawQuery
 	ctx, cancel := context.WithTimeout(c.Request.Context(), upstreamLimit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, svc.Method, target.String(), bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, name := range []string{"Accept", "Content-Type", "X-Request-Id"} {
 		if value := c.GetHeader(name); value != "" {
@@ -228,15 +234,16 @@ func (h *Handler) forward(c *gin.Context, svc catalog.Service, body []byte) (*ht
 	}
 	resp, err := h.upstream.Do(req)
 	if err != nil {
-		return nil, err
+		// Do can return an error after the request was sent, so its outcome is unknown.
+		return nil, true, err
 	}
 	limited, err := readLimited(resp.Body, responseLimit)
 	_ = resp.Body.Close()
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(limited))
-	return resp, nil
+	return resp, true, nil
 }
 
 func writeResponse(c *gin.Context, resp *http.Response) {

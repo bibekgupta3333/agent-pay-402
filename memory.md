@@ -32,6 +32,12 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   confirmed but the paid response body cannot be read or exceeds the limit, keep the purchase `SETTLED` with no body.
 - **Request hashing normalizes JSON object key order and whitespace before hashing.** Retries that encode the same
   logical request differently replay; a changed service, request or max amount conflicts.
+## 2026-11-29 — Gateway keeps claims after uncertain upstream responses
+
+- `http.Client.Do` can succeed and the merchant action can complete before reading its response fails or exceeds the
+  body cap. Retain the payer/nonce claim for that request so a replay cannot execute the action twice. A `Do` error
+  is also treated as potentially sent; failures before calling `Do` are safe to release. An explicit non-2xx response
+  remains the contract's proof that the paid action did not succeed, so its claim is released.
 
 ## 2026-11-29 — Mock facilitator
 
