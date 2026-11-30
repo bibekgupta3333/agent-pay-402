@@ -2,6 +2,12 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Operator shell
+
+- The operator UI uses Next.js and local components. Amount formatting and SVG chart scaling use BigInt.
+- The API client accepts the admin token from the caller and maps problem responses to an error with request ID.
+  The shell routes are navigation entry points while the live screens are built.
+
 ## Financial invariant audit
 
 - The audit uses a read-only repeatable-read snapshot so concurrent commits cannot make budget counters appear

@@ -1,0 +1,110 @@
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.brand {
+  font-weight: 750;
+}
+
+.badge {
+  padding: 0.125rem 0.625rem;
+  border: 1px dashed var(--muted);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+}
+
+.layout {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 12rem minmax(0, 1fr);
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.5rem;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.nav a {
+  display: block;
+  min-height: 44px;
+  padding: 0.6875rem 0.625rem;
+  border-radius: 0.375rem;
+  color: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.nav a:hover,
+.nav a[aria-current] {
+  background: var(--fill);
+}
+
+.nav a[aria-current] {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.main {
+  min-width: 0;
+  padding: 1.5rem clamp(1rem, 3vw, 2rem);
+}
+
+.placeholder {
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.skipLink {
+  position: absolute;
+  z-index: 1;
+  top: 0.5rem;
+  left: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.skipLink:not(:focus) {
+  clip-path: inset(50%);
+}
+
+@media (max-width: 640px) {
+  .layout {
+    grid-template: auto 1fr / minmax(0, 1fr);
+  }
+
+  .nav {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .main {
+    padding: 1rem;
+  }
+}

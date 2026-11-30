@@ -1,0 +1,80 @@
+.figure {
+  display: grid;
+  gap: 0.625rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.caption {
+  font-weight: 650;
+}
+
+.chartScroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.chart,
+.track {
+  display: block;
+}
+
+.axis {
+  stroke: var(--muted);
+}
+
+.volumeBar {
+  fill: var(--fill);
+  stroke: var(--muted);
+  stroke-dasharray: 3 2;
+}
+
+.date {
+  fill: var(--muted);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dailyValues,
+.empty,
+.legend {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.dailyValues summary {
+  cursor: pointer;
+}
+
+.dailyValues ul {
+  margin: 0.5rem 0 0;
+  padding-inline-start: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget {
+  min-width: 0;
+}
+
+.track {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--fill);
+}
+
+.spent {
+  fill: var(--ink);
+}
+
+.hatch {
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+.legend {
+  margin-block-start: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
