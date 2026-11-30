@@ -15,6 +15,8 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 )
 
@@ -56,6 +58,11 @@ type Deps struct {
 	// Catalog serves GET /v1/services and /v1/admin/services on the api server (D-24).
 	// nil leaves those routes unmounted (404).
 	Catalog catalog.Repository
+	// Facilitator verifies and settles x402 payments on the gateway server.
+	// nil leaves paid routes unmounted (used by API-only deployments and tests).
+	Facilitator facilitator.Facilitator
+	// GatewayNonceClaims persist payer/nonce replay protection before forwarding paid requests.
+	GatewayNonceClaims gateway.NonceClaims
 
 	// Optional; zero means the default above.
 	DrainDelay      time.Duration
@@ -196,7 +203,15 @@ func (a *App) apiServer() *Server {
 // gatewayServer has no /v1 groups: x402 payment is its only auth (D-03). It still
 // serves health and /metrics.
 func (a *App) gatewayServer() *Server {
-	return a.server("gateway", a.deps.Config.GatewayAddr, nil, func(*httpapi.Router) {})
+	return a.server("gateway", a.deps.Config.GatewayAddr, nil, func(rt *httpapi.Router) {
+		if a.deps.Catalog != nil && a.deps.Facilitator != nil && a.deps.GatewayNonceClaims != nil {
+			gateway.NewHandler(gateway.Deps{
+				Catalog: a.deps.Catalog, Facilitator: a.deps.Facilitator, Clock: a.deps.Clock,
+				NonceClaims:      a.deps.GatewayNonceClaims,
+				GatewayPublicURL: a.deps.Config.GatewayPublicURL,
+			}).Register(rt.Engine)
+		}
+	})
 }
 
 // server builds one listener; mount adds the mode's handlers to the router.

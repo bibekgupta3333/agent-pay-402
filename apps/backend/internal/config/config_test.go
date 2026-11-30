@@ -40,6 +40,7 @@ func TestConfigDefaults(t *testing.T) {
 		{"NATSURL", c.NATSURL, DefaultNATSURL},
 		{"APIAddr", c.APIAddr, ":8080"},
 		{"GatewayAddr", c.GatewayAddr, ":8081"},
+		{"GatewayInternalURL", c.GatewayInternalURL, DefaultGatewayInternalURL},
 		{"GatewayPublicURL", c.GatewayPublicURL, "http://localhost:8081"},
 		{"Network", c.Network, "eip155:84532"},
 		{"Facilitator", string(c.Facilitator), "mock"},
@@ -134,6 +135,22 @@ func TestConfigGatewayPublicURL(t *testing.T) {
 		_, err := Load(env(map[string]string{"GATEWAY_PUBLIC_URL": bad}))
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "GATEWAY_PUBLIC_URL") {
 			t.Errorf("GATEWAY_PUBLIC_URL=%q: err = %v", bad, err)
+		}
+	}
+}
+
+func TestConfigGatewayInternalURL(t *testing.T) {
+	c, err := Load(env(map[string]string{"GATEWAY_INTERNAL_URL": "http://gateway:8081/"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.GatewayInternalURL != "http://gateway:8081" {
+		t.Errorf("trailing slash kept: %q", c.GatewayInternalURL)
+	}
+	for _, bad := range []string{"localhost:8081", "ftp://gw", "http://", "http://u:p@gw", "http://gw?x=1", "http://gw#f"} {
+		_, err := Load(env(map[string]string{"GATEWAY_INTERNAL_URL": bad}))
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "GATEWAY_INTERNAL_URL") {
+			t.Errorf("GATEWAY_INTERNAL_URL=%q: err = %v", bad, err)
 		}
 	}
 }

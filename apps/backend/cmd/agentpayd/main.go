@@ -21,6 +21,8 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/version"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/migrations"
@@ -70,6 +72,14 @@ func run() int {
 		After:     time.After,
 		Registry:  app.NewRegistry(), // D-34: one non-global registry per process
 	}
+	if cmd.Mode == app.ModeGateway || cmd.Mode == app.ModeAll {
+		pay, err := facilitator.NewHTTPClient(cfg.FacilitatorURL, facilitator.HTTPClientOptions{Logger: log})
+		if err != nil {
+			log.ErrorContext(ctx, "facilitator client", "err", err)
+			return 1
+		}
+		deps.Facilitator = pay
+	}
 	if needsDB(cmd.Mode) {
 		pool, err := store.NewPool(ctx, cfg.DatabaseURL)
 		if err != nil {
@@ -85,6 +95,9 @@ func run() int {
 		}
 		deps.Migrator = migrator
 		deps.Catalog = catalog.NewPostgresRepository(pool) // D-24: read-only, seeded by migration
+		if cmd.Mode == app.ModeGateway || cmd.Mode == app.ModeAll {
+			deps.GatewayNonceClaims = gateway.NewPostgresNonceClaims(pool)
+		}
 		agents := agent.NewPostgresRepository(pool)
 		deps.AgentKeys = agents // D-20: agent keys are looked up by sha256(key)
 		deps.Agents, err = agent.NewService(agent.ServiceDeps{

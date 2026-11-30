@@ -369,3 +369,14 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   give every safety check a planted failure, prove each injected fault actually happened, and re-read docs against
   code at every milestone exit.
 - **Open:** which public facilitator supports `eip155:84532` without auth (validate in M1, WBS 1.x); license (D-41).
+# 2026-11-29: Keep internal gateway calls separate from public payment URLs
+
+The purchase processor runs inside `agentpayd`, so `GATEWAY_PUBLIC_URL` (for example, `http://localhost:18081`
+from the host) cannot also be used for internal calls. `GATEWAY_INTERNAL_URL` is configured independently; Compose
+points it at the `agentpayd` service, and Kubernetes can point it at the gateway Service. This keeps catalog URLs
+usable by the Python agent while letting the API reach the gateway within the stack.
+
+The gateway must claim `(payer, nonce)` durably before verification or an upstream call. A Postgres unique constraint
+closes both the concurrent-request race and the restart/multiple-instance gap. Keep the row after a 2xx upstream result,
+including an unknown settlement; delete it only when the request is known not to have returned a successful resource.
+If Postgres cannot establish the claim, fail closed before forwarding.

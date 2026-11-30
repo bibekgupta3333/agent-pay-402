@@ -22,6 +22,7 @@ x-agentpayd-env: &agentpayd-env
   AGENTPAY_ADMIN_TOKEN: dev-admin-token
   API_ADDR: ":8080"
   GATEWAY_ADDR: ":8081"
+  GATEWAY_INTERNAL_URL: http://agentpayd:8081
   NETWORK: eip155:84532
   FACILITATOR: mock
   DEMO_MODE: "false"

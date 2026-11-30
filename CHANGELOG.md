@@ -12,6 +12,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- `GATEWAY_INTERNAL_URL` separates API-to-gateway traffic from public service URLs, allowing the purchase processor
+  to call the gateway through the container or Kubernetes network.
+- Seller gateway claims each `(payer, nonce)` durably before verification and rejects concurrent or completed replays
+  before forwarding a second paid API request, including after restarts and across gateway instances.
+
 - `cmd/mockfacilitator` and `internal/mockfac` (D-04, D-35): a Gin mock x402 facilitator on `MOCKFAC_ADDR` (`:9002`).
   `/supported` lists v2 `exact` on `eip155:84532`; `/verify` runs the real checks (x402 shape, `Match`: exact amount,
   recipient, window with the 6 s margin; the Base Sepolia USDC EIP-712 domain; the signature recovering to
