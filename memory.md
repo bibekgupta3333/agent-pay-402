@@ -2,6 +2,11 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Local kind workflow
+
+- `make kind-up`, `make k8s-secrets`, and `make deploy-kind` ran in a fresh namespace on a disposable kind cluster. Helm readiness and the worker audit passed.
+- The Secret target copied exactly four keys. Applying the same file again preserved the Kubernetes resource version.
+
 ## GitOps manifests
 
 - Kind and EKS pin both OCI charts to 0.6.0. Their root Applications follow main for configuration. Child status gates the platform before the app.

@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Add repeatable local kind targets to build and load images, apply the sandbox Secret, and install both Helm releases.
+
 - Add pinned Argo CD Applications for kind and EKS and strict chart and GitOps validation in CI.
 
 - Connect the sandbox operator dashboard to agent, budget, payment history, ledger, and statistics APIs.
