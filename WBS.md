@@ -51,13 +51,13 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 |-----------|-------|---------------|------------|--------|-----|
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
-| M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 14/28 | 1 | In progress | `v0.2.0` |
+| M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 15/28 | 1 | In progress | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **54/173** | **6.5** | | |
+| **Total** | | **55/173** | **6.5** | | |
 
 ---
 
@@ -161,7 +161,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 2.6.4 Restart recovery sweep (runs in the `worker` mode, D-01): `SUBMITTED` → `UNKNOWN`; never-sent `RESERVED`/`SIGNED` resumed or abandoned per D-13/D-17 (D-14) → `TestStartupRecoverySweep` (seeds rows, restarts the service)
   - [ ] 2.6.5 Failpoint hook compiled only with `-tags failpoint`: `AGENTPAY_FAILPOINT=<name>` makes the process `SIGKILL` itself at that point → `TestFailpointDisabledWithoutTag`, one manual kill run noted in memory.md
 - [ ] **2.7 Invariant audit**
-  - [ ] 2.7.1 `agentpayd audit` + `make audit`: runs INV-1..INV-6 (testing.md §6), prints violating rows, exits non-zero → `TestAuditDetectsPlantedViolations` (one fixture per invariant)
+  - [x] 2.7.1 `agentpayd audit` + `make audit`: runs INV-1..INV-6 (testing.md §6), prints violating rows, exits non-zero → `TestAuditDetectsPlantedViolations` (one fixture per invariant) (#26)
 - [ ] **2.8 Docs sync and exit review**
   - [ ] 2.8.1 Re-read data-model.md (ledger, budgets, payments, idempotency tables) and system-design.md (state machine, transaction boundaries, crash points) against the code → diff reviewed
   - [ ] 2.8.2 M2 exit review: link evidence, update CHANGELOG.md and memory.md (reservation SQL, UNKNOWN rules), tag `v0.2.0` → all criteria linked, tag exists
