@@ -2,12 +2,12 @@ package facilitator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -17,7 +17,8 @@ import (
 const (
 	settledBody = `{"success":true,"transaction":"` + fixtureTx + `","network":"eip155:84532","payer":"` + fixturePayer + `"}`
 	pendingBody = `{"success":false,"errorReason":"settlement_pending","transaction":"` + fixtureTx + `","network":"eip155:84532"}`
-	failedBody  = `{"success":false,"errorReason":"invalid_exact_evm_nonce_already_used","transaction":"","network":"eip155:84532"}`
+	failedBody  = `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:84532"}`
+	replayBody  = `{"success":false,"errorReason":"invalid_exact_evm_nonce_already_used","transaction":"","network":"eip155:84532"}`
 	openBody    = `{"success":false,"errorReason":"unexpected_settle_error","transaction":"","network":"eip155:84532"}`
 )
 
@@ -81,11 +82,25 @@ func TestFacilitatorClientSettle(t *testing.T) {
 		}
 	})
 
+	t.Run("consumed nonce requires reconciliation", func(t *testing.T) {
+		c := newClient(t, reply(400, replayBody), HTTPClientOptions{})
+		res, err := c.Settle(ctx, fixturePayload(), fixtureRequirements())
+		if err != nil || res.Success || res.Definite() || res.ErrorReason != "invalid_exact_evm_nonce_already_used" {
+			t.Fatalf("Settle = %+v (definite %v), %v", res, res.Definite(), err)
+		}
+	})
+
+	t.Run("malformed settlement stays unknown", func(t *testing.T) {
+		c := newClient(t, reply(400, `{"success":false,"network":"eip155:84532"}`), HTTPClientOptions{})
+		_, err := c.Settle(ctx, fixturePayload(), fixtureRequirements())
+		wantUnknown(t, err, ErrBadResponse)
+	})
+
 	t.Run("definite failure is a value", func(t *testing.T) {
 		for _, status := range []int{200, 400} {
 			c := newClient(t, reply(status, failedBody), HTTPClientOptions{})
 			res, err := c.Settle(ctx, fixturePayload(), fixtureRequirements())
-			if err != nil || res.Success || res.ErrorReason != "invalid_exact_evm_nonce_already_used" || !res.Definite() {
+			if err != nil || res.Success || res.ErrorReason != "insufficient_funds" || !res.Definite() {
 				t.Fatalf("HTTP %d: Settle = %+v, %v", status, res, err)
 			}
 		}
@@ -193,45 +208,47 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// failingTransport fails every request with err, after reporting a connection if connected.
-func failingTransport(connected bool, err error) *http.Client {
-	return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if connected {
-			if tr := httptrace.ContextClientTrace(r.Context()); tr != nil && tr.GotConn != nil {
-				tr.GotConn(httptrace.GotConnInfo{})
+func TestSettleCustomTransportErrorIsUnknown(t *testing.T) {
+	var sent atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Store(r.Method == http.MethodPost && r.URL.Path == "/settle")
+		reply(200, settledBody)(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	transport := server.Client().Transport
+	dialErr := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	c := newClientFor(t, server.URL, HTTPClientOptions{HTTP: &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			// An injected transport may send using a context without the client's trace.
+			res, err := transport.RoundTrip(r.WithContext(context.Background()))
+			if err != nil {
+				return nil, err
 			}
-		}
-		return nil, err
-	})}
+			_ = res.Body.Close()
+			return nil, dialErr
+		}),
+	}})
+	_, err := c.Settle(context.Background(), fixturePayload(), fixtureRequirements())
+	wantUnknown(t, err, dialErr)
+	if !sent.Load() {
+		t.Fatal("facilitator did not receive the settle request")
+	}
 }
 
-// TestSettleNotSentMustBeProven: only a connection-setup error with no connection proves that
-// the facilitator never saw the request (D-17). Every other failure is an unknown outcome.
-func TestSettleNotSentMustBeProven(t *testing.T) {
-	dial := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
-	tests := []struct {
-		name      string
-		connected bool
-		err       error
-		notSent   bool
-	}{
-		{"dial error, no connection", false, dial, true},
-		{"DNS error, no connection", false, &net.DNSError{Err: "no such host", Name: "x402.invalid", IsNotFound: true}, true},
-		{"dial error after a connection", true, dial, false},
-		{"read error, no connection reported", false, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}, false},
-		{"write error after a connection", true, &net.OpError{Op: "write", Net: "tcp", Err: syscall.EPIPE}, false},
-		{"unexpected EOF after sending", true, io.ErrUnexpectedEOF, false},
-		{"unclassified error, no connection reported", false, errors.New("transport exploded"), false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			c := newClientFor(t, "http://facilitator.test", HTTPClientOptions{HTTP: failingTransport(tc.connected, tc.err)})
-			_, err := c.Settle(context.Background(), fixturePayload(), fixtureRequirements())
-			if tc.notSent {
-				wantNotSent(t, err)
-			} else {
-				wantUnknown(t, err)
-			}
-		})
+func TestSettleEncodingFailureIsNotSent(t *testing.T) {
+	c := newClientFor(t, "http://facilitator.test", HTTPClientOptions{HTTP: &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			t.Fatal("transport called for an unencodable request")
+			return nil, nil
+		}),
+	}})
+	payload := fixturePayload()
+	payload.Extensions = map[string]json.RawMessage{"bad": json.RawMessage("{")}
+	_, err := c.Settle(context.Background(), payload, fixtureRequirements())
+	wantNotSent(t, err)
+	var marshalErr *json.MarshalerError
+	if !errors.As(err, &marshalErr) {
+		t.Fatalf("error = %v, want a json.MarshalerError in the chain", err)
 	}
 }

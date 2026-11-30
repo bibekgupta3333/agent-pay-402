@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
 )
 
 // MaxHeaderBytes caps an encoded header before it is decoded (x402-protocol.md §10: about 64 KiB).
@@ -67,11 +69,12 @@ func DecodePayload(header, expectedAsset string) (PaymentPayload, error) {
 // DecodeSettlement parses a PAYMENT-RESPONSE header. The network must be eip155:84532, and a
 // success or settlement_pending response must carry a transaction hash (x402-protocol.md §3.3).
 func DecodeSettlement(header string) (SettlementResponse, error) {
-	var s SettlementResponse
-	if err := decode(header, &s); err != nil {
+	body, err := decodeHeader(header)
+	if err != nil {
 		return SettlementResponse{}, err
 	}
-	if err := checkSettlement(s); err != nil {
+	s, err := parseSettlement(body)
+	if err != nil {
 		return SettlementResponse{}, fmt.Errorf("decode %s: %w", HeaderPaymentResponse, err)
 	}
 	return s, nil
@@ -92,12 +95,50 @@ func CheckPayload(p PaymentPayload, expectedAsset string) error {
 // ParseSettlement parses a facilitator /settle response body (plain JSON, not base64) with the
 // checks of DecodeSettlement, so a body the gateway will echo in PAYMENT-RESPONSE is valid there.
 func ParseSettlement(body []byte) (SettlementResponse, error) {
-	var s SettlementResponse
-	if err := DecodeJSON(body, &s); err != nil {
+	s, err := parseSettlement(body)
+	if err != nil {
+		return SettlementResponse{}, fmt.Errorf("parse settlement: %w", err)
+	}
+	return s, nil
+}
+
+// settlementWire distinguishes missing or null required fields from explicit false and "".
+type settlementWire struct {
+	Success      *bool                      `json:"success"`
+	ErrorReason  string                     `json:"errorReason"`
+	ErrorMessage string                     `json:"errorMessage"`
+	Payer        string                     `json:"payer"`
+	Transaction  *string                    `json:"transaction"`
+	Network      string                     `json:"network"`
+	Amount       *money.Amount              `json:"amount"`
+	Extensions   map[string]json.RawMessage `json:"extensions"`
+}
+
+func parseSettlement(body []byte) (SettlementResponse, error) {
+	var w settlementWire
+	if err := DecodeJSON(body, &w); err != nil {
 		return SettlementResponse{}, err
 	}
+	switch {
+	case w.Success == nil:
+		return SettlementResponse{}, fmt.Errorf("%w: success must be a boolean", ErrInvalid)
+	case w.Transaction == nil:
+		return SettlementResponse{}, fmt.Errorf("%w: transaction must be a string", ErrInvalid)
+	case *w.Success && w.ErrorReason != "":
+		return SettlementResponse{}, fmt.Errorf("%w: success cannot carry an errorReason", ErrInvalid)
+	}
+	s := SettlementResponse{
+		Success:      *w.Success,
+		ErrorReason:  w.ErrorReason,
+		ErrorMessage: w.ErrorMessage,
+		Payer:        w.Payer,
+		Transaction:  *w.Transaction,
+		Network:      w.Network,
+		Amount:       w.Amount,
+		Extensions:   w.Extensions,
+	}
 	if err := checkSettlement(s); err != nil {
-		return SettlementResponse{}, fmt.Errorf("parse settlement: %w", err)
+		return SettlementResponse{}, err
 	}
 	return s, nil
 }
@@ -120,8 +161,16 @@ var decodings = [...]*base64.Encoding{
 
 // decode reverses encode into v, bounded by MaxHeaderBytes.
 func decode(header string, v any) error {
+	raw, err := decodeHeader(header)
+	if err != nil {
+		return err
+	}
+	return DecodeJSON(raw, v)
+}
+
+func decodeHeader(header string) ([]byte, error) {
 	if len(header) > MaxHeaderBytes {
-		return fmt.Errorf("%w: %d bytes", ErrHeaderTooLarge, len(header))
+		return nil, fmt.Errorf("%w: %d bytes", ErrHeaderTooLarge, len(header))
 	}
 	var raw []byte
 	err := errors.New("empty header")
@@ -131,9 +180,9 @@ func decode(header string, v any) error {
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("%w: base64: %v", ErrMalformed, err)
+		return nil, fmt.Errorf("%w: base64: %v", ErrMalformed, err)
 	}
-	return DecodeJSON(raw, v)
+	return raw, nil
 }
 
 // DecodeJSON parses one JSON document into v (a pointer) with the rules the header decoders use:
@@ -238,7 +287,7 @@ func checkSettlement(s SettlementResponse) error {
 	switch {
 	case s.Network != NetworkBaseSepolia:
 		return fmt.Errorf("%w: %.32q", ErrNetwork, s.Network)
-	case (s.Success || s.ErrorReason == "settlement_pending") && !isHex(s.Transaction, 32):
+	case (s.Success || s.ErrorReason == ReasonSettlementPending) && !isHex(s.Transaction, 32):
 		return fmt.Errorf("%w: transaction must be 0x + 64 hex", ErrInvalid)
 	case s.Payer != "" && !isAddress(s.Payer):
 		return fmt.Errorf("%w: payer %.64q", ErrInvalid, s.Payer)

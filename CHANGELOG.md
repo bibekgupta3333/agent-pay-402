@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep settlements with a consumed nonce unresolved for reconciliation. Reject malformed settlement responses and
+  require evidence from the built-in HTTP transport before treating connection errors as proof of no submission.
+
 ### Added
 
 - `cmd/mockfacilitator` and `internal/mockfac` (D-04, D-35): a Gin mock x402 facilitator on `MOCKFAC_ADDR` (`:9002`).

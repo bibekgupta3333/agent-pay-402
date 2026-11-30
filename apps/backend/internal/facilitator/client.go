@@ -37,7 +37,8 @@ type HTTPClientOptions struct {
 	// HTTP is the client used for every call. It is copied: its Transport, Jar and Timeout are
 	// kept (a Timeout shorter than the per-call deadline wins), but CheckRedirect is replaced
 	// because a facilitator answer is never a redirect. Default: dial and TLS handshake capped
-	// at 5 s, no Jar, no client Timeout.
+	// at 5 s, no Jar, no client Timeout. A supplied client's transport errors leave
+	// settlement outcomes unknown because its transport may omit connection trace events.
 	HTTP             *http.Client
 	VerifyTimeout    time.Duration
 	SettleTimeout    time.Duration
@@ -50,6 +51,7 @@ type HTTPClientOptions struct {
 type HTTPClient struct {
 	base             string
 	http             *http.Client
+	ownsTransport    bool
 	verifyTimeout    time.Duration
 	settleTimeout    time.Duration
 	supportedTimeout time.Duration
@@ -62,8 +64,10 @@ func NewHTTPClient(baseURL string, opts HTTPClientOptions) (*HTTPClient, error) 
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("facilitator: base URL %q: want http(s)://host[/path]", baseURL)
 	}
-	hc := defaultHTTP()
-	if opts.HTTP != nil {
+	var hc *http.Client
+	if opts.HTTP == nil {
+		hc = defaultHTTP()
+	} else {
 		c := *opts.HTTP
 		hc = &c
 	}
@@ -71,6 +75,7 @@ func NewHTTPClient(baseURL string, opts HTTPClientOptions) (*HTTPClient, error) 
 	c := &HTTPClient{
 		base:             strings.TrimRight(baseURL, "/"),
 		http:             hc,
+		ownsTransport:    opts.HTTP == nil,
 		verifyTimeout:    orDefault(opts.VerifyTimeout, DefaultVerifyTimeout),
 		settleTimeout:    orDefault(opts.SettleTimeout, DefaultSettleTimeout),
 		supportedTimeout: orDefault(opts.SupportedTimeout, DefaultSupportedTimeout),
@@ -83,10 +88,16 @@ func NewHTTPClient(baseURL string, opts HTTPClientOptions) (*HTTPClient, error) 
 }
 
 func defaultHTTP() *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	t.TLSHandshakeTimeout = 5 * time.Second
-	t.MaxIdleConnsPerHost = 4
+	t := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
 	return &http.Client{Transport: t}
 }
 
@@ -194,7 +205,7 @@ func (e exchange) statusUsable() error {
 func (c *HTTPClient) post(ctx context.Context, path string, p x402.PaymentPayload, r x402.PaymentRequirements, timeout time.Duration) (exchange, error) {
 	body, err := json.Marshal(Request{X402Version: x402.Version, PaymentPayload: p, PaymentRequirements: r})
 	if err != nil {
-		return exchange{}, fmt.Errorf("encode request: %w", err)
+		return exchange{}, fmt.Errorf("encode request: %w: %w", errNotSent, err)
 	}
 	return c.do(ctx, http.MethodPost, path, body, timeout)
 }
@@ -224,10 +235,9 @@ func (c *HTTPClient) do(ctx context.Context, method, path string, body []byte, t
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		// D-17: "not sent" must be proven. Only a failure to set up the connection (no GotConn,
-		// and a dial, DNS or TLS-handshake error) proves it; anything else may have reached
-		// the facilitator.
-		return exchange{}, &transportError{err: err, notSent: !connected.Load() && isConnectError(err)}
+		// D-17: a connection error without GotConn is evidence only with our own transport.
+		notSent := c.ownsTransport && !connected.Load() && isConnectError(err)
+		return exchange{}, &transportError{err: err, notSent: notSent}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
@@ -245,8 +255,8 @@ func (c *HTTPClient) do(ctx context.Context, method, path string, body []byte, t
 var errNotSent = errors.New("request not sent")
 
 // NotSent reports whether err proves the request never reached the facilitator: the caller's
-// context was already done, the connection could not be set up (dial, DNS, TLS handshake), or
-// the request could not even be built. It is the one test a caller may use before releasing a
+// context was already done, the built-in transport could not set up a connection, or
+// the request could not be encoded or built. It is the one test a caller may use before releasing a
 // reservation after a failed Settle (D-17); every other Settle error is ErrOutcomeUnknown.
 func NotSent(err error) bool { return errors.Is(err, errNotSent) }
 

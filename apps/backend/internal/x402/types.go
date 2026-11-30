@@ -160,15 +160,19 @@ type SettlementResponse struct {
 const (
 	ReasonSettlementPending     = "settlement_pending"
 	ReasonUnexpectedSettleError = "unexpected_settle_error"
+	// ReasonNonceAlreadyUsed may reflect an earlier settlement of this same authorization.
+	ReasonNonceAlreadyUsed = "invalid_exact_evm_nonce_already_used"
 )
 
-// Definite reports whether s is a final answer. A success is final. A failure is final only when
-// nothing was broadcast (empty Transaction) and the reason does not leave the outcome open
-// (settlement_pending, unexpected_settle_error). Anything else stays UNKNOWN until the
-// reconciler decides (D-17, D-18). Pure.
+// Definite reports whether a validated response is final. A failure with a transaction hash
+// or an ambiguous reason stays UNKNOWN until the reconciler decides (D-17, D-18).
 func (s SettlementResponse) Definite() bool {
 	if s.Success {
 		return true
 	}
-	return s.Transaction == "" && s.ErrorReason != ReasonSettlementPending && s.ErrorReason != ReasonUnexpectedSettleError
+	switch s.ErrorReason {
+	case ReasonSettlementPending, ReasonUnexpectedSettleError, ReasonNonceAlreadyUsed:
+		return false
+	}
+	return s.Transaction == ""
 }

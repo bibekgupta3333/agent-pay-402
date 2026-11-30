@@ -1,6 +1,7 @@
 package x402
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -30,6 +31,11 @@ func TestParseSettlementRejects(t *testing.T) {
 		name, body string
 		want       error
 	}{
+		{"missing success", `{"transaction":"","network":"eip155:84532"}`, ErrInvalid},
+		{"null success", `{"success":null,"transaction":"","network":"eip155:84532"}`, ErrInvalid},
+		{"missing transaction", `{"success":false,"network":"eip155:84532"}`, ErrInvalid},
+		{"null transaction", `{"success":false,"transaction":null,"network":"eip155:84532"}`, ErrInvalid},
+		{"success with pending reason", `{"success":true,` + tx + `,"network":"eip155:84532","errorReason":"settlement_pending"}`, ErrInvalid},
 		{"wrong network", `{"success":true,` + tx + `,"network":"eip155:8453"}`, ErrNetwork},
 		{"success without tx", `{"success":true,"transaction":"","network":"eip155:84532"}`, ErrInvalid},
 		{"repeated key", `{"success":false,"success":true,` + tx + `,"network":"eip155:84532"}`, ErrAmbiguousKey},
@@ -41,7 +47,11 @@ func TestParseSettlementRejects(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := ParseSettlement([]byte(tc.body)); !errors.Is(err, tc.want) {
-				t.Fatalf("err = %v, want %v", err, tc.want)
+				t.Errorf("ParseSettlement error = %v, want %v", err, tc.want)
+			}
+			header := base64.StdEncoding.EncodeToString([]byte(tc.body))
+			if _, err := DecodeSettlement(header); !errors.Is(err, tc.want) {
+				t.Errorf("DecodeSettlement error = %v, want %v", err, tc.want)
 			}
 		})
 	}
@@ -59,6 +69,7 @@ func TestSettlementDefinite(t *testing.T) {
 		{"failure without reason", SettlementResponse{}, true},
 		{"settlement_pending", SettlementResponse{ErrorReason: ReasonSettlementPending, Transaction: fixtureTx}, false},
 		{"settlement_pending without tx", SettlementResponse{ErrorReason: ReasonSettlementPending}, false},
+		{"consumed nonce", SettlementResponse{ErrorReason: ReasonNonceAlreadyUsed}, false},
 		{"unexpected_settle_error", SettlementResponse{ErrorReason: ReasonUnexpectedSettleError}, false},
 		{"failure with a tx hash", SettlementResponse{ErrorReason: "invalid_exact_evm_transaction_failed", Transaction: fixtureTx}, false},
 	}

@@ -2,6 +2,13 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Facilitator settlement review
+
+- A consumed nonce can follow a successful transfer. Keep that response unresolved until reconciliation.
+- A custom HTTP transport can send a request without invoking `httptrace`, so its connection errors cannot prove
+  that no request was sent. Local serialization errors occur before transport and can be classified immediately.
+- Require concrete `success` and `transaction` fields and reject a failure reason on a success response.
+
 ## 2026-11-29 — Mock facilitator
 
 - **`/_scenario` is guarded by not existing.** It is bound only when `MOCKFAC_SCENARIOS=true` (compose sets it).

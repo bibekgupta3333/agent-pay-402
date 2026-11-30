@@ -13,10 +13,10 @@ import (
 //
 // An answer from the facilitator is a value: a VerifyResult (IsValid false is a definite
 // rejection) or an x402.SettlementResponse. A settlement is a definite answer only when
-// SettlementResponse.Definite() is true: success=false with a transaction hash, or with reason
-// settlement_pending or unexpected_settle_error, leaves the outcome open (D-17, D-18). An error
-// means there was no usable answer; see ErrUnavailable, ErrTimeout, ErrCanceled, ErrBadResponse,
-// ErrOutcomeUnknown and NotSent.
+// SettlementResponse.Definite() is true. Failed responses with a transaction hash or a reason
+// such as settlement_pending, unexpected_settle_error, or a consumed nonce leave the outcome
+// open (D-17, D-18). An error means there was no usable answer. See ErrUnavailable, ErrTimeout,
+// ErrCanceled, ErrBadResponse, ErrOutcomeUnknown and NotSent.
 type Facilitator interface {
 	// Verify asks whether p pays r. It is read-only (x402-protocol.md §5), so it is safe to retry.
 	Verify(ctx context.Context, p x402.PaymentPayload, r x402.PaymentRequirements) (VerifyResult, error)

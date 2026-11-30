@@ -27,7 +27,7 @@ func (c *HTTPClient) settle(ctx context.Context, p x402.PaymentPayload, r x402.P
 	ex, err := c.post(ctx, "/settle", p, r, c.settleTimeout)
 	switch {
 	case err != nil && NotSent(err):
-		return x402.SettlementResponse{}, fmt.Errorf("settle: %w", unavailable(err))
+		return x402.SettlementResponse{}, fmt.Errorf("settle: %w: %w", ErrUnavailable, err)
 	case err != nil:
 		// The chain keeps ErrTimeout/ErrCanceled but not ErrUnavailable: a caller testing
 		// ErrUnavailable must not read "nothing happened" here.
