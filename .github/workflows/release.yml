@@ -1,0 +1,190 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/bibekgupta3333
+  HELM_VERSION: v4.2.0
+
+jobs:
+  version:
+    if: >-
+      github.repository == 'bibekgupta3333/agent-pay-402' &&
+      github.ref_type == 'tag' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Validate release tag
+        id: tag
+        run: |
+          python -m pip install --disable-pip-version-check PyYAML==6.0.3
+          version=$(python .github/scripts/release.py version "$GITHUB_REF_NAME")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  images:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        binary: [agentpayd, demo-merchant, mockfacilitator, web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Publish multi-arch image
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BINARY: ${{ matrix.binary }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          context=apps/backend
+          args=(--build-arg "CMD=$BINARY" --build-arg "VERSION=$VERSION" --build-arg "COMMIT=$GITHUB_SHA")
+          if [[ "$BINARY" == web ]]; then
+            context=apps/web
+            args=()
+          fi
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --tag "$REGISTRY/agentpay-$BINARY:$VERSION" "${args[@]}" "$context"
+
+  charts:
+    needs: [version, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Package and publish both OCI charts
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          helm repo add nats https://nats-io.github.io/k8s/helm/charts/
+          helm dependency build infra/helm/agentpay-platform
+          packages=$(mktemp -d)
+          for chart in agentpay-platform agentpay; do
+            helm lint --strict "infra/helm/$chart"
+            helm package "infra/helm/$chart" --version "$VERSION" --app-version "$VERSION" --destination "$packages"
+          done
+          printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for chart in agentpay-platform agentpay; do
+            helm push "$packages/$chart-$VERSION.tgz" "oci://$REGISTRY/charts"
+          done
+
+  bump:
+    needs: [version, charts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Verify public packages
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          scratch=$(mktemp -d)
+          export DOCKER_CONFIG="$scratch"
+          export HELM_REGISTRY_CONFIG="$scratch/helm-registry.json"
+          for chart in agentpay-platform agentpay; do
+            if ! helm show chart "oci://$REGISTRY/charts/$chart" --version "$VERSION"; then
+              echo "::error::Cannot read $chart anonymously. Check GHCR visibility and rerun the failed job."
+              exit 1
+            fi
+          done
+          for binary in agentpayd demo-merchant mockfacilitator web; do
+            image="$REGISTRY/agentpay-$binary:$VERSION"
+            if ! docker buildx imagetools inspect --raw "$image" | jq -e '
+              [.manifests[] | select(.platform.os == "linux") | .platform.architecture]
+              | (index("amd64") != null and index("arm64") != null)
+            '; then
+              echo "::error::Cannot read a public AMD64/ARM64 manifest for $image."
+              exit 1
+            fi
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check PyYAML==6.0.3
+      - name: Open version bump PR against main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python .github/scripts/release.py bump "v$VERSION" --write
+          git diff --check
+          if git diff --quiet; then
+            echo "GitOps already pins $VERSION."
+            exit 0
+          fi
+
+          branch="release/gitops-v$VERSION"
+          existing=$(gh pr list --base main --head "$branch" --state open --json url --jq '.[0].url // empty')
+          if [[ -n "$existing" ]]; then
+            echo "$existing"
+            exit 0
+          fi
+          if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+            # Recover a branch pushed before a failed PR creation.
+            remote="refs/remotes/origin/$branch"
+            [[ "$(git rev-parse "$remote^")" == "$(git rev-parse HEAD)" ]]
+            git diff --exit-code "$remote" --
+          else
+            git config user.name bibekgupta3333
+            git config user.email bibekgupta3333@gmail.com
+            git add -- infra/gitops/{kind,eks}/apps/{agentpay-platform,agentpay}.yaml
+            git commit -m "chore(gitops): bump AgentPay to $VERSION"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          gh pr create --base main --head "$branch" --title "chore(gitops): bump AgentPay to $VERSION" \
+            --body "Pin the kind and EKS chart revisions and AgentPay image tags to $VERSION."

@@ -2,6 +2,12 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Personal deployment and local fault rehearsals
+
+- The tag workflow builds and verifies images and OCI charts before proposing exact GitOps version changes. The first real package publication and version-bump PR are pending.
+- Both Terraform roots passed formatting and backend-disabled validation. The local guard rejected a Bamboo profile before invoking the AWS CLI and rejected a stubbed mismatched account.
+- All four demo scenarios and the audit passed with Redis down in Compose and after replacing the worker pod in kind. The Helm demo flag enables the mock scenario endpoint and the dashboard at runtime.
+
 ## Fault rehearsal and migration compatibility
 
 - Five mock fault scenarios and five SIGKILL recovery cases passed with the race detector. Each crash ended in a terminal state with at most one settlement and a clean audit. The two worker-specific kill hooks are tracked separately.

@@ -7,6 +7,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- Wire the Helm demo setting through to the website and the internal mock facilitator.
+
 - Refresh all three dashboard time ranges after worker events and give broker integration tests isolated JetStream accounts.
 
 - Preserve the purchase claim on ambiguous replies after a signed request and persist its outcome after client
@@ -15,6 +17,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   require evidence from the built-in HTTP transport before treating connection errors as proof of no submission.
 
 ### Added
+
+- Add the personal EKS Terraform source, local Argo CD bootstrap, and a tag-driven GHCR release workflow.
 
 - Add the payment fault and crash suite, nightly job, and forward migration compatibility checks.
 

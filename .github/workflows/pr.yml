@@ -49,6 +49,7 @@ jobs:
               - 'infra/helm/**'
               - 'infra/gitops/**'
               - '.github/scripts/check-helm.py'
+              - '.github/scripts/release.py'
               - '.github/workflows/pr.yml'
       # Python and web jobs skip cleanly until their apps have a real project file.
       - id: projects

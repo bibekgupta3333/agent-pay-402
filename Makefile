@@ -45,7 +45,7 @@ DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 	AGENTPAY_ADMIN_TOKEN='dev-admin-token'
 
 .PHONY: help all fmt fmt-check lint vet test test-integration race build up down migrate audit clean \
-	agent-venv agent-fmt agent-lint agent-test agent-demo testnet-smoke kind-up k8s-secrets deploy-kind demo
+	agent-venv agent-fmt agent-lint agent-test agent-demo testnet-smoke kind-up k8s-secrets deploy-kind demo kind-argocd release-verify eks-up
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -116,6 +116,16 @@ deploy-kind: ## Install and test both sandbox Helm releases on the selected kind
 
 k8s-secrets: ## Create or update the sandbox Secret on the selected local kind cluster
 	@bash infra/kind/apply-secrets.sh "$(KIND_CLUSTER)" "$(K8S_NAMESPACE)" "$(K8S_ENV_FILE)"
+
+kind-argocd: ## Bootstrap local Argo CD against the current branch or BRANCH override
+	@bash infra/kind/bootstrap-argocd.sh "$(K8S_ENV_FILE)"
+
+release-verify: ## Lint the release workflow and verify local GitOps version bumps
+	actionlint .github/workflows/release.yml
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) .github/scripts/test-release.py
+
+eks-up: ## Apply the EKS root using only the configured personal AWS account
+	@bash infra/terraform/eks-up.sh
 
 migrate: ## Apply database migrations (agentpayd migrate)
 	cd $(BACKEND_DIR) && $(INFRA_ENV) $(DEV_SECRETS_ENV) go run ./cmd/agentpayd migrate

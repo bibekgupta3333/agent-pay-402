@@ -1,8 +1,6 @@
 import type { AdminApi } from "./api";
 import type { Agent, DemoRun, DemoScenario, Page } from "./api-types";
 
-export const demoEnabled = process.env.NEXT_PUBLIC_AGENTPAY_DEMO_MODE === "true";
-
 export const scenarios = [
   { name: "research-agent", description: "Buy market data, news and sentiment. Policy must deny the premium report." },
   { name: "duplicate-retry", description: "Repeat the same purchase with one idempotency key and verify a single charge." },

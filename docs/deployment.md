@@ -663,7 +663,7 @@ flowchart LR
 
 ```bash
 terraform -chdir=infra/terraform/bootstrap init && terraform -chdir=infra/terraform/bootstrap apply   # once per account
-make eks-up             # terraform -chdir=infra/terraform/eks init/apply; aws eks update-kubeconfig --name agentpay
+AGENTPAY_AWS_ACCOUNT_ID=<personal-account> make eks-up  # terraform -chdir=infra/terraform/eks init/apply; aws eks update-kubeconfig --name agentpay
 make argocd-password    # prints the initial admin password
 make argocd-ui          # port-forward https://localhost:8443; watch root → platform → agentpay go Synced/Healthy
 kubectl -n agentpay port-forward svc/agentpay-web 3000:3000      # dashboard
@@ -739,13 +739,10 @@ alarm emails you long before that.
 
 ## 7. kind rehearsal (`make kind-argocd`)
 
-Same GitOps layout, no AWS. `make kind-argocd`:
-
-1. `make kind-up` (cluster) and `make k8s-secrets` (Secret from `.env`, D-48).
-2. `helm upgrade --install argocd argo/argo-cd --version $(ARGOCD_CHART_VERSION) -n argocd --create-namespace -f infra/gitops/argocd-values.yaml --wait`
-   (the same values and version as Terraform).
-3. `kubectl apply -f infra/gitops/kind/root.yaml` with `targetRevision` set to `$(BRANCH)` (default: the current
-   branch, which must be pushed: Argo CD clones from GitHub, not from your working tree).
+Run `make kind-argocd` from a pushed branch. It uses a dedicated `kind-agentpay-argocd` cluster, installs
+the pinned Argo CD chart with the shared values, applies the sandbox Secret, and applies the kind root Application.
+Set `BRANCH` to select another pushed branch. The pinned OCI artifacts must be public before the Applications can sync.
+The app chart uses its demo setting for the worker and mock scenarios. The web container reads the same setting at runtime.
 
 `infra/gitops/kind/apps/` mirrors `eks/apps/`: same multi-source Applications, same pinned GHCR chart versions,
 same waves, but `$values/infra/helm/<chart>/values-kind.yaml`, with `image.pullPolicy: IfNotPresent` set in the

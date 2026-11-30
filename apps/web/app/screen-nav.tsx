@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { demoEnabled } from "../lib/demo";
 import styles from "./shell.module.css";
 
 const screens = [
@@ -12,7 +11,7 @@ const screens = [
   { href: "/demo", label: "Demo" },
 ] as const;
 
-export function ScreenNav() {
+export function ScreenNav({ demoEnabled }: { demoEnabled: boolean }) {
   const pathname = usePathname();
 
   return (

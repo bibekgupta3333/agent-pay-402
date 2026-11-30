@@ -56,8 +56,8 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 6/10 | 0.5 | In progress | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 21/25 | 1 | In progress | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 9/35 | 1.5 | In progress | `v0.6.0` |
-| M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **118/173** | **6.5** | | |
+| M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 1/12 | 0.5 | In progress | `v1.0.0` |
+| **Total** | | **119/173** | **6.5** | | |
 
 ---
 
@@ -309,7 +309,7 @@ down the same day (7.3).
 
 - [ ] **7.1 Script, rehearsal and the real payment (local)**
   - [ ] 7.1.1 `docs/demo.md` demo script (setup, the four scenarios and the invariant each proves, the live failures, the real testnet payment, teardown) and a README walkthrough (quick start `make up` + `make demo`, Demo screen, kind and EKS paths linked to deployment.md, known limitations) → the script followed end to end on a clean clone
-  - [ ] 7.1.2 Rehearse the live failures on compose and kind: Redis stopped while `make demo` runs (rate limit fails open, every check still passes) and `kubectl delete pod` on the `worker` mid-run (outbox backlog drains, reconciler resumes, every check passes) → `make demo` exit 0 and `make audit` clean in both runs, output saved
+  - [x] 7.1.2 Rehearse the live failures on compose and kind: Redis stopped while `make demo` runs (rate limit fails open, every check still passes) and `kubectl delete pod` on the `worker` mid-run (outbox backlog drains, reconciler resumes, every check passes) → `make demo` exit 0 and `make audit` clean in both runs, output saved (#40, [evidence](docs/evidence/local-demo-faults.md))
   - [ ] 7.1.3 One real Base Sepolia payment locally on the release candidate: `FACILITATOR=public`, `make testnet-smoke` (D-51) → tx hash recorded in CHANGELOG.md and the roadmap M7 evidence; basescan shows the transfer
   - [ ] 7.1.4 Final docs pass: architecture.md, system-design.md, api-design.md, data-model.md, x402-protocol.md, testing.md, wireframes.md, deployment.md and demo.md match v1.0 → diffs reviewed
 - [ ] **7.2 Demo day on EKS (D-46, D-50, D-51)**
