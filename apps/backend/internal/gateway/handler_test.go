@@ -303,41 +303,51 @@ func TestHandlerRejectsConcurrentReplayBeforeSecondUpstreamCall(t *testing.T) {
 }
 
 func TestHandlerRetainsNonceAfterUpstreamFailureWithoutSettlement(t *testing.T) {
-	upstreamCalls := 0
-	client := &http.Client{Transport: gatewayRoundTrip(func(req *http.Request) (*http.Response, error) {
-		upstreamCalls++
-		return gatewayResponse(req, http.StatusServiceUnavailable, "text/plain; charset=utf-8", "upstream unavailable\n"), nil
-	})}
+	for _, tt := range []struct {
+		name   string
+		status int
+	}{
+		{name: "upstream 402", status: http.StatusPaymentRequired},
+		{name: "upstream 503", status: http.StatusServiceUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			upstreamCalls := 0
+			client := &http.Client{Transport: gatewayRoundTrip(func(req *http.Request) (*http.Response, error) {
+				upstreamCalls++
+				return gatewayResponse(req, tt.status, "text/plain; charset=utf-8", "upstream failure\n"), nil
+			})}
+			fac := &gatewayFacilitator{verifyResult: facilitator.VerifyResult{IsValid: true, Payer: testPayer}}
+			router := newGatewayRouter(t, fac, client)
+			header := encodePayload(t, paymentPayload(t))
+			req := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
+			req.Header.Set(x402.HeaderPaymentSignature, header)
+			res := httptest.NewRecorder()
+			router.ServeHTTP(res, req)
 
-	fac := &gatewayFacilitator{verifyResult: facilitator.VerifyResult{IsValid: true, Payer: testPayer}}
-	router := newGatewayRouter(t, fac, client)
-	req := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
-	req.Header.Set(x402.HeaderPaymentSignature, encodePayload(t, paymentPayload(t)))
-	res := httptest.NewRecorder()
-	router.ServeHTTP(res, req)
+			if res.Code != http.StatusBadGateway {
+				t.Errorf("status = %d, want %d", res.Code, http.StatusBadGateway)
+			}
+			if !strings.Contains(res.Body.String(), "upstream_failed") || strings.Contains(res.Body.String(), "upstream failure") {
+				t.Errorf("response body = %q, want generic upstream_failed", res.Body.String())
+			}
+			if upstreamCalls != 1 || fac.verifyCalls != 1 || fac.settleCalls != 0 {
+				t.Errorf("calls = upstream:%d verify:%d settle:%d, want 1:1:0", upstreamCalls, fac.verifyCalls, fac.settleCalls)
+			}
+			if got := res.Header().Get(x402.HeaderPaymentResponse); got != "" {
+				t.Errorf("PAYMENT-RESPONSE = %q, want absent when upstream fails", got)
+			}
 
-	if res.Code != http.StatusServiceUnavailable {
-		t.Errorf("status = %d, want %d", res.Code, http.StatusServiceUnavailable)
-	}
-	if !strings.Contains(res.Body.String(), "upstream unavailable") {
-		t.Errorf("upstream response body was not forwarded: %q", res.Body.String())
-	}
-	if upstreamCalls != 1 || fac.verifyCalls != 1 || fac.settleCalls != 0 {
-		t.Errorf("calls = upstream:%d verify:%d settle:%d, want 1:1:0", upstreamCalls, fac.verifyCalls, fac.settleCalls)
-	}
-	if got := res.Header().Get(x402.HeaderPaymentResponse); got != "" {
-		t.Errorf("PAYMENT-RESPONSE = %q, want absent when upstream fails", got)
-	}
-
-	replayReq := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
-	replayReq.Header.Set(x402.HeaderPaymentSignature, encodePayload(t, paymentPayload(t)))
-	replay := httptest.NewRecorder()
-	router.ServeHTTP(replay, replayReq)
-	if replay.Code != http.StatusPaymentRequired {
-		t.Errorf("replay after explicit upstream failure status = %d, want %d", replay.Code, http.StatusPaymentRequired)
-	}
-	if upstreamCalls != 1 || fac.verifyCalls != 1 || fac.settleCalls != 0 {
-		t.Errorf("calls after explicit upstream failure replay = upstream:%d verify:%d settle:%d, want 1:1:0", upstreamCalls, fac.verifyCalls, fac.settleCalls)
+			replayReq := httptest.NewRequest(http.MethodGet, "/paid/market-data", nil)
+			replayReq.Header.Set(x402.HeaderPaymentSignature, header)
+			replay := httptest.NewRecorder()
+			router.ServeHTTP(replay, replayReq)
+			if replay.Code != http.StatusPaymentRequired {
+				t.Errorf("replay status = %d, want %d", replay.Code, http.StatusPaymentRequired)
+			}
+			if upstreamCalls != 1 || fac.verifyCalls != 1 || fac.settleCalls != 0 {
+				t.Errorf("calls after replay = upstream:%d verify:%d settle:%d, want 1:1:0", upstreamCalls, fac.verifyCalls, fac.settleCalls)
+			}
+		})
 	}
 }
 

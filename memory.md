@@ -416,4 +416,5 @@ and process restarts reject replay before upstream forwarding. Settlement respon
 transaction hashes before those values can be stored on an `UNKNOWN` purchase. Before verification, the gateway
 also requires the optional x402 V2 `resource.url` to match the canonical public URL of the requested path and query.
 Once a request may have reached the merchant, keep its payer/nonce claim even if the merchant returns non-2xx or
-the response cannot be read; that response can follow a partial side effect.
+the response cannot be read; that response can follow a partial side effect. Map upstream non-2xx to 502 so the buyer
+cannot mistake an upstream 402 for a gateway rejection before forwarding; it records `UNKNOWN` without retrying.

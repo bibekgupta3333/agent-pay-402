@@ -150,7 +150,8 @@ func (h *Handler) serve(c *gin.Context) {
 	// Retain the nonce even for explicit non-2xx responses so the authorization cannot replay it.
 	releaseClaim = false
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		writeResponse(c, response)
+		_ = response.Body.Close()
+		c.JSON(http.StatusBadGateway, gin.H{"error": "upstream_failed"})
 		return
 	}
 	// D-14, D-16: retain the durable payer/nonce claim after the resource succeeds, even when
