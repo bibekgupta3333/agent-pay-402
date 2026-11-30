@@ -64,7 +64,7 @@ func fakeClock() *clock.Fake { return clock.NewFake(time.Unix(1_700_000_000, 0))
 
 // randomPorts listens on loopback ports picked by the OS.
 func randomPorts() config.Config {
-	return config.Config{APIAddr: "127.0.0.1:0", GatewayAddr: "127.0.0.1:0"}
+	return config.Config{APIAddr: "127.0.0.1:0", GatewayAddr: "127.0.0.1:0", WorkerAddr: "127.0.0.1:0"}
 }
 
 // manualTicker only ticks when the test sends on ch.
@@ -105,11 +105,11 @@ func newApp(t *testing.T, ticker *manualTicker, onListen func(name, addr string)
 }
 
 // TestAllGracefulShutdown starts api + gateway + worker on random ports, checks /livez
-// on both, cancels the context (as SIGTERM would) and asserts Run returns promptly.
+// on all three, cancels the context (as SIGTERM would) and asserts Run returns promptly.
 func TestAllGracefulShutdown(t *testing.T) {
 	var mu sync.Mutex
 	addrs := map[string]string{}
-	listening := make(chan struct{}, 2)
+	listening := make(chan struct{}, 3)
 	ticker := &manualTicker{ch: make(chan time.Time)}
 	a := newApp(t, ticker, func(name, addr string) {
 		mu.Lock()
@@ -122,7 +122,7 @@ func TestAllGracefulShutdown(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx, app.ModeAll) }()
 
-	for range 2 {
+	for range 3 {
 		select {
 		case <-listening:
 		case err := <-done:
@@ -134,7 +134,7 @@ func TestAllGracefulShutdown(t *testing.T) {
 	ticker.ch <- time.Unix(0, 0) // the worker loop is running and consumes a tick
 
 	mu.Lock()
-	for _, name := range []string{"api", "gateway"} {
+	for _, name := range []string{"api", "gateway", "worker"} {
 		for _, path := range []string{"/livez", "/readyz"} {
 			resp, err := http.Get("http://" + addrs[name] + path)
 			if err != nil {
@@ -305,7 +305,7 @@ func TestRunFailsWhenPortTaken(t *testing.T) {
 	})
 
 	b, err := app.New(app.Deps{
-		Config:       config.Config{APIAddr: taken, GatewayAddr: "127.0.0.1:0"},
+		Config:       config.Config{APIAddr: taken, GatewayAddr: "127.0.0.1:0", WorkerAddr: "127.0.0.1:0"},
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Clock:        fakeClock(),
 		NewTicker:    func(time.Duration) app.Ticker { return &manualTicker{ch: make(chan time.Time)} },

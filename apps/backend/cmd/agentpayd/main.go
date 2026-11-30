@@ -127,14 +127,15 @@ func run() int {
 		log.ErrorContext(ctx, "configure purchases", "err", err)
 		return 1
 	}
+	migrator := store.NewMigrator(pool, migrations.FS, log)
+	latest, err := migrator.LatestVersion()
+	if err != nil {
+		log.ErrorContext(ctx, "read embedded migrations", "err", err)
+		return 1
+	}
+	deps.Migrator = migrator
+	deps.ReadinessCheck = app.SchemaCheck(schemaVersion(pool), latest)
 	if cmd.Mode != app.ModeWorker {
-		migrator := store.NewMigrator(pool, migrations.FS, log)
-		latest, err := migrator.LatestVersion()
-		if err != nil {
-			log.ErrorContext(ctx, "read embedded migrations", "err", err)
-			return 1
-		}
-		deps.Migrator = migrator
 		if cmd.Mode == app.ModeGateway || cmd.Mode == app.ModeAll {
 			deps.GatewayNonceClaims = gateway.NewPostgresNonceClaims(pool)
 		}
@@ -148,8 +149,6 @@ func run() int {
 			log.ErrorContext(ctx, "agent service", "err", err)
 			return 1
 		}
-		// D-44: api and gateway are ready only once the schema has caught up with this binary.
-		deps.ReadinessCheck = app.SchemaCheck(schemaVersion(pool), latest)
 	}
 
 	a, err := app.New(deps)

@@ -1,0 +1,76 @@
+{{- if not .Values.postgres.external.enabled -}}
+{{- $name := include "agentpay-platform.name" "postgres" -}}
+{{- $postgresLabels := dict "root" . "component" "postgres" -}}
+{{- $backupLabels := dict "root" . "component" "pgdump" -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "agentpay-platform.name" "pgdump" }}
+  labels:
+    {{- include "agentpay-platform.labels" $backupLabels | nindent 4 }}
+spec:
+  schedule: {{ .Values.postgres.backup.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            {{- include "agentpay-platform.labels" $backupLabels | nindent 12 }}
+        spec:
+          {{- include "agentpay-platform.podSpec" 70 | nindent 10 }}
+          restartPolicy: Never
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- include "agentpay-platform.selectorLabels" $postgresLabels | nindent 22 }}
+          containers:
+            - name: pg-dump
+              {{- include "agentpay-platform.containerSpec" (dict "image" .Values.postgres.image "resources" .Values.postgres.backup.resources) | nindent 14 }}
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  umask 077
+                  backup_dir=/backup-volume/backups
+                  mkdir -p "$backup_dir"
+                  temp=$(mktemp "$backup_dir/.pgdump-XXXXXXXX")
+                  trap 'rm -f "$temp"' EXIT
+                  trap 'exit 1' HUP INT TERM
+                  pg_dump --no-password --format=custom --file="$temp"
+                  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+                  mv "$temp" "$backup_dir/agentpay-$stamp-${temp##*-}.dump"
+                  # C collation sorts the UTC timestamped names from oldest to newest.
+                  export LC_ALL=C
+                  set -- "$backup_dir"/agentpay-*.dump
+                  while [ "$#" -gt "$BACKUP_KEEP" ]; do
+                    rm -- "$1"
+                    shift
+                  done
+              env:
+                - name: PGHOST
+                  value: {{ $name }}
+                - name: PGDATABASE
+                  value: {{ .Values.postgres.database | quote }}
+                - name: PGUSER
+                  value: {{ .Values.postgres.user | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    {{- include "agentpay-platform.postgresPassword" . | nindent 20 }}
+                - name: BACKUP_KEEP
+                  value: {{ .Values.postgres.backup.keep | quote }}
+              volumeMounts:
+                - name: data
+                  mountPath: /backup-volume
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-{{ $name }}-0
+{{- end }}

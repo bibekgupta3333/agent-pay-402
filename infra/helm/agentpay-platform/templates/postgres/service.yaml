@@ -1,0 +1,33 @@
+{{- if not .Values.postgres.external.enabled -}}
+{{- $labels := dict "root" . "component" "postgres" -}}
+{{- $name := include "agentpay-platform.name" "postgres" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "agentpay-platform.labels" $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "agentpay-platform.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-headless
+  labels:
+    {{- include "agentpay-platform.labels" $labels | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "agentpay-platform.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+{{- end }}

@@ -1,0 +1,1 @@
+{{- include "agentpay.deployment" (dict "root" . "component" "demo-merchant" "settings" .Values.demoMerchant "port" 9001 "probes" (dict "live" "/livez" "ready" "/readyz") "env" (dict "LOG_LEVEL" .Values.logLevel "MERCHANT_ADDR" ":9001")) -}}

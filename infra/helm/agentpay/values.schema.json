@@ -1,0 +1,155 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "image", "secrets", "platform", "gatewayPublicURL", "facilitator", "demo", "logLevel",
+    "rateLimit", "api", "gateway", "worker", "web", "demoMerchant", "mockfacilitator",
+    "migrate", "smoke", "ingress"
+  ],
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registry", "tag", "pullPolicy"],
+      "properties": {
+        "registry": {"type": "string", "pattern": "^([a-z0-9][a-z0-9.:-]*(/[a-z0-9][a-z0-9._-]*)*)?$"},
+        "tag": {
+          "type": "string",
+          "description": "Empty uses the chart appVersion",
+          "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$"
+        },
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {"name": {"$ref": "#/definitions/dnsName"}}
+    },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["redisURL", "natsURL"],
+      "properties": {
+        "redisURL": {"type": "string", "pattern": "^rediss?://[^/@?#\\s]+(/[0-9]+)?$"},
+        "natsURL": {"type": "string", "pattern": "^nats://[^/@?#\\s]+$"}
+      }
+    },
+    "gatewayPublicURL": {"$ref": "#/definitions/httpURL"},
+    "facilitator": {"enum": ["mock"]},
+    "demo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {"enabled": {"type": "boolean"}}
+    },
+    "logLevel": {"enum": ["debug", "info", "warn", "error"]},
+    "rateLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rate", "burst"],
+      "properties": {
+        "rate": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "burst": {"type": "integer", "minimum": 1, "maximum": 4294967295}
+      }
+    },
+    "api": {"$ref": "#/definitions/deployment"},
+    "gateway": {"$ref": "#/definitions/deployment"},
+    "worker": {
+      "allOf": [
+        {"$ref": "#/definitions/deployment"},
+        {"properties": {"replicas": {"const": 1}}}
+      ]
+    },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["replicas", "resources", "cachePath"],
+      "properties": {
+        "replicas": {"$ref": "#/definitions/replicas"},
+        "resources": {"$ref": "#/definitions/resources"},
+        "cachePath": {"type": "string", "pattern": "^/[^\\s]+$"}
+      }
+    },
+    "demoMerchant": {"$ref": "#/definitions/deployment"},
+    "mockfacilitator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "url", "replicas", "resources"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "url": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/httpURL"}]},
+        "replicas": {"type": "integer", "const": 1},
+        "resources": {"$ref": "#/definitions/resources"}
+      },
+      "if": {"properties": {"enabled": {"const": true}}},
+      "then": {"properties": {"url": {"const": ""}}}
+    },
+    "migrate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resources"],
+      "properties": {"resources": {"$ref": "#/definitions/resources"}}
+    },
+    "smoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "resources"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "resources": {"$ref": "#/definitions/resources"}
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "className", "host"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "className": {"$ref": "#/definitions/dnsName"},
+        "host": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/dnsName"}]}
+      },
+      "if": {"properties": {"enabled": {"const": true}}},
+      "then": {"properties": {"host": {"$ref": "#/definitions/dnsName"}}}
+    }
+  },
+  "definitions": {
+    "dnsName": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"
+    },
+    "httpURL": {"type": "string", "pattern": "^https?://[^/@?#\\s]+(/[^?#\\s]*)?$"},
+    "replicas": {"type": "integer", "minimum": 1},
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["replicas", "resources"],
+      "properties": {
+        "replicas": {"$ref": "#/definitions/replicas"},
+        "resources": {"$ref": "#/definitions/resources"}
+      }
+    },
+    "quantity": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+|[numkMGTPE]|[KMGTPE]i)?$"},
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": {"$ref": "#/definitions/resourcePair"},
+        "limits": {"$ref": "#/definitions/resourcePair"}
+      }
+    },
+    "resourcePair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu", "memory"],
+      "properties": {
+        "cpu": {"$ref": "#/definitions/quantity"},
+        "memory": {"$ref": "#/definitions/quantity"}
+      }
+    }
+  }
+}

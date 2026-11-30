@@ -15,6 +15,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Added
 
 - Enforce sandbox spending policy before reservation. Admins can read and replace an agent's purchase and daily caps.
+- Add the app Helm chart, non-root standalone web image, worker health listener, migration hooks and sandbox payment smoke job.
+
+- Add a Helm chart for sandbox PostgreSQL and Redis, pinned NATS JetStream, and rotating PostgreSQL dumps.
+
 - Add Redis purchase throttling and a 60-second cache for the agent's catalog list. During a Redis outage, the
   gateway and Postgres budget continue to enforce purchases.
 - Add the Next.js operator shell, shared status and money components, and charts for sandbox data.

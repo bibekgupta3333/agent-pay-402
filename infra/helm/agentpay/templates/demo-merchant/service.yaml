@@ -1,0 +1,2 @@
+{{- /* The seeded catalog uses demo-merchant:9001 in its upstream URLs. */ -}}
+{{- include "agentpay.service" (dict "root" . "component" "demo-merchant" "port" 9001) -}}

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: agentpay-platform
+description: PostgreSQL, Redis, and NATS JetStream for AgentPay
+type: application
+version: 0.6.0
+appVersion: "0.6.0"
+dependencies:
+  - name: nats
+    version: 1.2.6
+    repository: https://nats-io.github.io/k8s/helm/charts/

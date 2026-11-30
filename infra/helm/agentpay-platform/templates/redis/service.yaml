@@ -1,0 +1,15 @@
+{{- $labels := dict "root" . "component" "redis" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "agentpay-platform.name" "redis" }}
+  labels:
+    {{- include "agentpay-platform.labels" $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "agentpay-platform.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis

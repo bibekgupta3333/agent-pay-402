@@ -1,0 +1,172 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["secrets", "postgres", "redis", "nats", "smoke"],
+  "properties": {
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"}
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["external", "replicas", "image", "database", "user", "storage", "resources", "backup"],
+      "properties": {
+        "external": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {"enabled": {"type": "boolean"}}
+        },
+        "replicas": {"type": "integer", "const": 1},
+        "image": {
+          "allOf": [
+            {"$ref": "#/definitions/image"},
+            {"properties": {"repository": {"const": "postgres"}}}
+          ]
+        },
+        "database": {"type": "string", "minLength": 1},
+        "user": {"type": "string", "minLength": 1},
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["size", "storageClassName"],
+          "properties": {
+            "size": {"$ref": "#/definitions/quantity"},
+            "storageClassName": {"type": "string"}
+          }
+        },
+        "resources": {"$ref": "#/definitions/resources"},
+        "backup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schedule", "keep", "resources"],
+          "properties": {
+            "schedule": {"type": "string", "minLength": 1},
+            "keep": {"type": "integer", "minimum": 1},
+            "resources": {"$ref": "#/definitions/resources"}
+          }
+        }
+      }
+    },
+    "redis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["replicas", "image", "resources"],
+      "properties": {
+        "replicas": {"type": "integer", "const": 1},
+        "image": {
+          "allOf": [
+            {"$ref": "#/definitions/image"},
+            {"properties": {"repository": {"const": "redis"}}}
+          ]
+        },
+        "resources": {"$ref": "#/definitions/resources"}
+      }
+    },
+    "nats": {
+      "type": "object",
+      "required": ["fullnameOverride", "config", "container"],
+      "properties": {
+        "fullnameOverride": {"const": "agentpay-nats"},
+        "config": {
+          "type": "object",
+          "required": ["cluster", "monitor", "jetstream"],
+          "properties": {
+            "cluster": {"type": "object", "properties": {"enabled": {"const": false}}},
+            "monitor": {"type": "object", "properties": {"enabled": {"const": true}, "port": {"const": 8222}}},
+            "jetstream": {
+              "type": "object",
+              "properties": {
+                "enabled": {"const": true},
+                "fileStore": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {"const": true},
+                    "pvc": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {"const": true},
+                        "size": {"$ref": "#/definitions/quantity"},
+                        "storageClassName": {"type": "string"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "container": {
+          "type": "object",
+          "required": ["image", "merge"],
+          "properties": {
+            "image": {
+              "type": "object",
+              "required": ["repository", "tag", "pullPolicy"],
+              "properties": {
+                "repository": {"const": "nats"},
+                "tag": {"$ref": "#/definitions/imageTag"},
+                "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+              }
+            },
+            "merge": {
+              "type": "object",
+              "required": ["resources"],
+              "properties": {"resources": {"$ref": "#/definitions/resources"}}
+            }
+          }
+        },
+        "reloader": {"type": "object", "properties": {"enabled": {"const": false}}},
+        "natsBox": {"type": "object", "properties": {"enabled": {"const": false}}},
+        "promExporter": {"type": "object", "properties": {"enabled": {"const": false}}}
+      }
+    },
+    "smoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "resources"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "resources": {"$ref": "#/definitions/resources"}
+      }
+    }
+  },
+  "definitions": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "pullPolicy"],
+      "properties": {
+        "repository": {"type": "string"},
+        "tag": {"$ref": "#/definitions/imageTag"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imageTag": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"},
+    "quantity": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+|[numkMGTPE]|[KMGTPE]i)?$"},
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": {"$ref": "#/definitions/resourcePair"},
+        "limits": {"$ref": "#/definitions/resourcePair"}
+      }
+    },
+    "resourcePair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu", "memory"],
+      "properties": {
+        "cpu": {"$ref": "#/definitions/quantity"},
+        "memory": {"$ref": "#/definitions/quantity"}
+      }
+    }
+  }
+}

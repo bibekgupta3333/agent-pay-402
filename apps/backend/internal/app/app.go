@@ -52,7 +52,7 @@ type Deps struct {
 	PurgeExpiredKeys func(context.Context) (int64, error)
 	// RecoverPurchases advances abandoned purchase leases (D-14, D-17).
 	RecoverPurchases func(context.Context) error
-	// ReadinessCheck runs on each /readyz of the api and gateway servers; main passes
+	// ReadinessCheck runs on each /readyz; main passes
 	// the D-44 schema check (SchemaCheck). nil means readiness only tracks draining.
 	ReadinessCheck httpapi.ReadinessCheck
 	// Registry holds every Prometheus metric of the process (D-34); nil means
@@ -171,12 +171,13 @@ func (a *App) Run(ctx context.Context, mode Mode) error {
 	case ModeGateway:
 		return runAll(ctx, a.gatewayServer())
 	case ModeWorker:
-		return runAll(ctx, a.worker())
+		return runAll(ctx, a.worker(), a.workerServer())
 	case ModeAll:
 		return runAll(ctx,
 			a.apiServer(),
 			a.gatewayServer(),
 			a.worker(),
+			a.workerServer(),
 		)
 	default:
 		return fmt.Errorf("%w: unknown mode %q", ErrUsage, mode)
@@ -241,6 +242,11 @@ func (a *App) gatewayServer() *Server {
 	})
 }
 
+// workerServer exposes probes and metrics alongside background processing.
+func (a *App) workerServer() *Server {
+	return a.server("worker", a.deps.Config.WorkerAddr, nil, nil)
+}
+
 // server builds one listener; mount adds the mode's handlers to the router.
 func (a *App) server(name, addr string, auth *httpapi.Authenticator, mount func(*httpapi.Router)) *Server {
 	ready := httpapi.NewReadiness()
@@ -254,7 +260,9 @@ func (a *App) server(name, addr string, auth *httpapi.Authenticator, mount func(
 		Metrics: a.metrics,
 		Auth:    auth,
 	})
-	mount(rt)
+	if mount != nil {
+		mount(rt)
+	}
 	return &Server{
 		name:            name,
 		addr:            addr,

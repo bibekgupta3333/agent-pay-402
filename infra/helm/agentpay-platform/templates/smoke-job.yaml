@@ -1,0 +1,53 @@
+{{- if .Values.smoke.enabled -}}
+{{- $labels := dict "root" . "component" "platform-smoke" -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "agentpay-platform.name" "platform-smoke" }}
+  labels:
+    {{- include "agentpay-platform.labels" $labels | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  activeDeadlineSeconds: 120
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "agentpay-platform.labels" $labels | nindent 8 }}
+    spec:
+      {{- include "agentpay-platform.podSpec" 70 | nindent 6 }}
+      restartPolicy: Never
+      {{- if not .Values.postgres.external.enabled }}
+      initContainers:
+        - name: postgres
+          {{- include "agentpay-platform.containerSpec" (dict "image" .Values.postgres.image "resources" .Values.smoke.resources) | nindent 10 }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              until pg_isready -h {{ include "agentpay-platform.name" "postgres" }} -U "$PGUSER" -d "$PGDATABASE" -t 2; do
+                sleep 2
+              done
+          env:
+            - name: PGUSER
+              value: {{ .Values.postgres.user | quote }}
+            - name: PGDATABASE
+              value: {{ .Values.postgres.database | quote }}
+      {{- end }}
+      containers:
+        - name: redis-nats
+          {{- include "agentpay-platform.containerSpec" (dict "image" .Values.redis.image "resources" .Values.smoke.resources) | nindent 10 }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              until timeout 2 redis-cli -h {{ include "agentpay-platform.name" "redis" }} ping | grep -qx PONG; do
+                sleep 2
+              done
+              until wget -q -T 2 -O /dev/null 'http://agentpay-nats:8222/healthz?js-enabled-only=true'; do
+                sleep 2
+              done
+              echo "Redis and NATS JetStream are ready"
+{{- end }}
