@@ -52,12 +52,12 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
-| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
+| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 4/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 5/25 | 1 | In progress | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **72/173** | **6.5** | | |
+| **Total** | | **76/173** | **6.5** | | |
 
 ---
 
@@ -188,10 +188,10 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 3.3.2 Process-kill suite: for each failpoint in testing.md §5.2, start `agentpayd` with it, purchase, let it die, restart, wait for the reconciler → `TestKillAtEachCrashPoint` (table): every payment terminal, ≤ 1 settlement per nonce, `make audit` clean
   - [ ] 3.3.3 `nightly.yml`: fault suite, kill suite and `TestConcurrentReservationsNeverOverspend -count=20` → first nightly green
 - [ ] **3.4 Redis: rate limiting and catalog cache (internal/ratelimit, internal/cache, D-42)**
-  - [ ] 3.4.1 `ratelimit.Limiter` interface with an in-memory fake, and a Redis token bucket in **one Lua script** (per agent; rate and burst from config; `now` passed in as an argument so tests control time) → `TestTokenBucketLua` (integration, compose Redis): burst allowed, next request denied, refill after the passed-in time advances
-  - [ ] 3.4.2 Limiter middleware on `POST /v1/purchases`: over the limit → `429 rate_limited` problem+json with `Retry-After`; checked before any payment row is written → `TestRateLimited429NoPaymentRow`
-  - [ ] 3.4.3 Fail-open: any Redis error allows the request, logs `ratelimit_fail_open` and increments `agentpay_ratelimit_fail_open_total`; the D-12 budget still caps spend → `TestLimiterFailsOpen` (unit, failing client), `TestPurchaseSucceedsWhenRedisDown` (integration, Redis container stopped)
-  - [ ] 3.4.4 `cache.Cache` interface + Redis impl; `GET /v1/services` cached 60 s (the catalog only changes by migration, D-24); Redis down falls through to Postgres → `TestCatalogCacheHit`, `TestCatalogFallsThroughWhenRedisDown`
+  - [x] 3.4.1 `ratelimit.Limiter` interface with an in-memory fake, and a Redis token bucket in **one Lua script** (per agent; rate and burst from config; `now` passed in as an argument so tests control time) → `TestTokenBucketLua` (integration, compose Redis): burst allowed, next request denied, refill after the passed-in time advances (#29)
+  - [x] 3.4.2 Limiter middleware on `POST /v1/purchases`: over the limit → `429 rate_limited` problem+json with `Retry-After`; checked before any payment row is written → `TestRateLimited429NoPaymentRow` (#29)
+  - [x] 3.4.3 Fail-open: any Redis error allows the request, logs `ratelimit_fail_open` and increments `agentpay_ratelimit_fail_open_total`; the D-12 budget still caps spend → `TestLimiterFailsOpen` (unit, failing client), `TestPurchaseSucceedsWhenRedisDown` (integration, Redis container stopped) (#29)
+  - [x] 3.4.4 `cache.Cache` interface + Redis impl; `GET /v1/services` cached 60 s (the catalog only changes by migration, D-24); Redis down falls through to Postgres → `TestCatalogCacheHit`, `TestCatalogFallsThroughWhenRedisDown` (#29)
 - [ ] **3.5 Docs sync and exit review**
   - [ ] 3.5.1 Re-read api-design.md (policy, pause/resume, top-up, `429 rate_limited`), data-model.md (policies, reconciliation report) and system-design.md (reconciler loop, Redis jobs and fail-open) against the code → diff reviewed
   - [ ] 3.5.2 M3 exit review: link evidence, update CHANGELOG.md and memory.md (rule order, reconciler timing, Lua token bucket notes), tag `v0.3.0` → all criteria linked, tag exists
