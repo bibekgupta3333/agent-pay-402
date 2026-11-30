@@ -70,7 +70,8 @@ type Repository interface {
 	FindByKey(ctx context.Context, agentID, key string) (Payment, *UpstreamResponse, [32]byte, bool, error)
 	Create(ctx context.Context, p Payment, key string, requestHash [32]byte, request json.RawMessage) (Payment, *UpstreamResponse, bool, error)
 	Complete(ctx context.Context, agentID, id string, state State, response *UpstreamResponse, payer, txHash *string, settledAt *time.Time) (Payment, error)
-	MarkUnknown(ctx context.Context, agentID, id string, updatedAt time.Time) (Payment, error)
+	MarkUnknown(ctx context.Context, agentID, id string, payer, txHash *string, updatedAt time.Time) (Payment, error)
+	Abort(ctx context.Context, agentID, id string) error
 	Get(ctx context.Context, agentID, id string) (Payment, *UpstreamResponse, error)
 }
 

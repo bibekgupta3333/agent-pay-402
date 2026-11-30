@@ -169,7 +169,7 @@ func TestX402ProcessorDoesNotRetryUncertainSignedRequest(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "outcome is unknown") {
 		t.Fatalf("Process error = %v, want unknown outcome", err)
 	}
-	if outcome.State != StatePending || calls != 2 {
+	if outcome.State != StateUnknown || outcome.Payer == nil || calls != 2 {
 		t.Fatalf("outcome = %+v; calls = %d", outcome, calls)
 	}
 }
@@ -225,8 +225,78 @@ func TestX402ProcessorDoesNotFollowRedirectWithSignature(t *testing.T) {
 	})
 	processor := newTestX402Processor(t, processorSigner{key}, transport)
 	outcome, err := processor.Process(context.Background(), processorPayment(), processorRequest())
-	if err == nil || outcome.State != StatePending || calls != 2 {
+	if err == nil || outcome.State != StateUnknown || outcome.Payer == nil || calls != 2 {
 		t.Fatalf("outcome = %+v, err = %v, calls = %d", outcome, err, calls)
+	}
+}
+
+func TestX402ProcessorPreservesTransactionForPendingSettlement(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenge := encodeChallenge(t, processorRequirement(), "https://gateway.example/paid/market-data?ticker=ETH")
+	transaction := "0x" + strings.Repeat("cd", 32)
+	payer := crypto.PubkeyToAddress(key.PublicKey).Hex()
+	settlement, err := x402.EncodeSettlement(x402.SettlementResponse{
+		Success: false, ErrorReason: "settlement_pending", Payer: payer, Transaction: transaction,
+		Network: x402.NetworkBaseSepolia,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return processorResponse(http.StatusPaymentRequired, map[string]string{
+				x402.HeaderPaymentRequired: challenge,
+			}, ""), nil
+		}
+		return processorResponse(http.StatusPaymentRequired, map[string]string{
+			x402.HeaderPaymentResponse: settlement,
+		}, ""), nil
+	})
+	processor := newTestX402Processor(t, processorSigner{key}, transport)
+	outcome, err := processor.Process(context.Background(), processorPayment(), processorRequest())
+	if err == nil || outcome.State != StateUnknown || outcome.Payer == nil || *outcome.Payer != payer ||
+		outcome.TxHash == nil || *outcome.TxHash != transaction {
+		t.Fatalf("outcome = %+v err=%v", outcome, err)
+	}
+}
+
+func TestX402ProcessorKeepsSettlementWhenPaidBodyIsTooLarge(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payer := crypto.PubkeyToAddress(key.PublicKey)
+	challenge := encodeChallenge(t, processorRequirement(), "https://gateway.example/paid/market-data?ticker=ETH")
+	settlement, err := x402.EncodeSettlement(x402.SettlementResponse{
+		Success: true, Payer: payer.Hex(), Transaction: "0x" + strings.Repeat("ef", 32),
+		Network: x402.NetworkBaseSepolia,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return processorResponse(http.StatusPaymentRequired, map[string]string{
+				x402.HeaderPaymentRequired: challenge,
+			}, ""), nil
+		}
+		return processorResponse(http.StatusOK, map[string]string{
+			x402.HeaderPaymentResponse: settlement,
+			"Content-Type":             "application/json",
+		}, strings.Repeat("x", maxGatewayResponseBytes+1)), nil
+	})
+	processor := newTestX402Processor(t, processorSigner{key}, transport)
+	outcome, err := processor.Process(context.Background(), processorPayment(), processorRequest())
+	if err != nil || outcome.State != StateSettled || outcome.Response == nil || len(outcome.Response.Body) != 0 ||
+		outcome.Payer == nil || *outcome.Payer != payer.Hex() || outcome.TxHash == nil {
+		t.Fatalf("outcome = %+v err=%v", outcome, err)
 	}
 }
 

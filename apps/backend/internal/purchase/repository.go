@@ -112,10 +112,11 @@ WHERE agent_id = $1 AND id = $2 AND state = 'PENDING' RETURNING ` + purchaseColu
 
 // MarkUnknown persists that processing returned without proof of settlement. While the
 // processor runs, PENDING means in-flight; after this transition retries return 202 UNKNOWN.
-func (r *PostgresRepository) MarkUnknown(ctx context.Context, agentID, id string, updatedAt time.Time) (Payment, error) {
-	const query = `UPDATE purchase_requests SET state = 'UNKNOWN', updated_at = $3
+func (r *PostgresRepository) MarkUnknown(ctx context.Context, agentID, id string, payer, txHash *string, updatedAt time.Time) (Payment, error) {
+	const query = `UPDATE purchase_requests SET state = 'UNKNOWN', payer = COALESCE($3, payer),
+tx_hash = COALESCE($4, tx_hash), updated_at = $5
 WHERE agent_id = $1 AND id = $2 AND state = 'PENDING' RETURNING ` + purchaseColumns
-	p, _, err := scanPurchase(r.pool.QueryRow(ctx, query, agentID, id, updatedAt))
+	p, _, err := scanPurchase(r.pool.QueryRow(ctx, query, agentID, id, payer, txHash, updatedAt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Payment{}, ErrNotFound
 	}
@@ -123,6 +124,19 @@ WHERE agent_id = $1 AND id = $2 AND state = 'PENDING' RETURNING ` + purchaseColu
 		return Payment{}, fmt.Errorf("mark purchase unknown: %w", err)
 	}
 	return p, nil
+}
+
+// Abort removes a claimed request only when processing proved no signed payment was submitted.
+func (r *PostgresRepository) Abort(ctx context.Context, agentID, id string) error {
+	const query = `DELETE FROM purchase_requests WHERE agent_id = $1 AND id = $2 AND state = 'PENDING'`
+	tag, err := r.pool.Exec(ctx, query, agentID, id)
+	if err != nil {
+		return fmt.Errorf("abort unsubmitted purchase: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // Get finds one purchase belonging to the requesting agent.

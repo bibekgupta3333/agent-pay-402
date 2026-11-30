@@ -73,7 +73,7 @@ func (r *fakePurchaseRepo) Create(_ context.Context, p Payment, key string, hash
 	return p, nil, false, nil
 }
 
-func (r *fakePurchaseRepo) MarkUnknown(_ context.Context, owner, id string, _ time.Time) (Payment, error) {
+func (r *fakePurchaseRepo) MarkUnknown(_ context.Context, owner, id string, payer, txHash *string, _ time.Time) (Payment, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	row, ok := r.byID[id]
@@ -81,6 +81,7 @@ func (r *fakePurchaseRepo) MarkUnknown(_ context.Context, owner, id string, _ ti
 		return Payment{}, ErrNotFound
 	}
 	row.payment.State = StateUnknown
+	row.payment.Payer, row.payment.TxHash = payer, txHash
 	r.byID[id] = row
 	for key, old := range r.byKey {
 		if old.payment.ID == id {
@@ -88,6 +89,22 @@ func (r *fakePurchaseRepo) MarkUnknown(_ context.Context, owner, id string, _ ti
 		}
 	}
 	return row.payment, nil
+}
+
+func (r *fakePurchaseRepo) Abort(_ context.Context, owner, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row, ok := r.byID[id]
+	if !ok || row.payment.AgentID != owner || row.payment.State != StatePending {
+		return ErrNotFound
+	}
+	delete(r.byID, id)
+	for key, existing := range r.byKey {
+		if existing.payment.ID == id {
+			delete(r.byKey, key)
+		}
+	}
+	return nil
 }
 
 func (r *fakePurchaseRepo) Complete(_ context.Context, owner, id string, state State, response *UpstreamResponse, payer, txHash *string, settledAt *time.Time) (Payment, error) {
@@ -309,11 +326,56 @@ func TestPurchaseSettledResultAndOwnerScopedGet(t *testing.T) {
 }
 
 func TestPurchaseProcessorErrorStaysUnknown(t *testing.T) {
-	processor := &countingProcessor{err: errors.New("facilitator timeout")}
+	processor := &countingProcessor{outcome: Outcome{State: StateUnknown}, err: errors.New("facilitator timeout")}
 	rt := purchaseRouter(t, processor)
 	rec := purchaseRequest(rt, http.MethodPost, "/v1/purchases", goodPurchaseKey, "research-3", validBody)
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"state":"UNKNOWN"`) {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestPreSubmissionFailureReleasesIdempotencyClaim(t *testing.T) {
+	repo := newFakePurchaseRepo()
+	processor := &countingProcessor{err: errors.New("could not fetch payment challenge")}
+	service := NewService(repo, fakePurchaseCatalog{}, processor, clock.NewFake(time.Unix(1_700_000_000, 0)), rand.Reader)
+	request := Request{ServiceID: serviceID}
+	if _, _, _, err := service.Create(context.Background(), agentID, "retry-same-key", request); err == nil {
+		t.Fatal("pre-submission failure returned no error")
+	}
+	if _, _, _, found, err := repo.FindByKey(context.Background(), agentID, "retry-same-key"); err != nil || found {
+		t.Fatalf("pre-submission failure left idempotency claim: found=%v err=%v", found, err)
+	}
+	processor.err = nil
+	processor.outcome = Outcome{State: StateSettled}
+	payment, _, replayed, err := service.Create(context.Background(), agentID, "retry-same-key", request)
+	if err != nil || replayed || payment.State != StateSettled {
+		t.Fatalf("retry = state %s replayed=%v err=%v", payment.State, replayed, err)
+	}
+	if got := processor.callCount(); got != 2 {
+		t.Fatalf("processor calls = %d, want two attempts", got)
+	}
+}
+
+func TestUnknownPurchasePersistsKnownSettlementDetails(t *testing.T) {
+	payer, txHash := "0x1111111111111111111111111111111111111111", "0x"+strings.Repeat("ab", 32)
+	processor := &countingProcessor{outcome: Outcome{State: StateUnknown, Payer: &payer, TxHash: &txHash}}
+	repo := newFakePurchaseRepo()
+	service := NewService(repo, fakePurchaseCatalog{}, processor, clock.NewFake(time.Unix(1_700_000_000, 0)), rand.Reader)
+	payment, _, _, err := service.Create(context.Background(), agentID, "unknown-hash", Request{ServiceID: serviceID})
+	if err != nil || payment.State != StateUnknown || payment.Payer == nil || *payment.Payer != payer || payment.TxHash == nil || *payment.TxHash != txHash {
+		t.Fatalf("unknown payment = %+v err=%v", payment, err)
+	}
+}
+
+func TestConfirmedSettlementRemainsSettledWithoutReadableResponse(t *testing.T) {
+	payer, txHash := "0x1111111111111111111111111111111111111111", "0x"+strings.Repeat("ab", 32)
+	processor := &countingProcessor{outcome: Outcome{State: StateSettled, Payer: &payer, TxHash: &txHash}}
+	service := NewService(newFakePurchaseRepo(), fakePurchaseCatalog{}, processor,
+		clock.NewFake(time.Unix(1_700_000_000, 0)), rand.Reader)
+	payment, response, _, err := service.Create(context.Background(), agentID, "settled-no-body", Request{ServiceID: serviceID})
+	if err != nil || response != nil || payment.State != StateSettled || payment.Payer == nil || *payment.Payer != payer ||
+		payment.TxHash == nil || *payment.TxHash != txHash {
+		t.Fatalf("purchase = %+v response=%+v err=%v", payment, response, err)
 	}
 }
 

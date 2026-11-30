@@ -138,37 +138,57 @@ func (p *X402Processor) Process(ctx context.Context, payment Payment, request js
 	signed.Header.Set(x402.HeaderPaymentSignature, signature)
 	response, err := p.client.Do(signed)
 	if err != nil {
-		return Outcome{State: StatePending}, fmt.Errorf("signed gateway request outcome is unknown: %w", err)
+		payerString := payer.Hex()
+		return Outcome{State: StateUnknown, Payer: &payerString}, fmt.Errorf("signed gateway request outcome is unknown: %w", err)
 	}
 	defer response.Body.Close()
+	payerString := payer.Hex()
+	unknown := func(err error, transaction string) (Outcome, error) {
+		outcome := Outcome{State: StateUnknown, Payer: &payerString}
+		if transaction != "" {
+			txHash := strings.ToLower(transaction)
+			outcome.TxHash = &txHash
+		}
+		return outcome, err
+	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return Outcome{State: StatePending}, fmt.Errorf("signed gateway request returned %s", response.Status)
+		settlementHeader := response.Header.Get(x402.HeaderPaymentResponse)
+		if response.StatusCode == http.StatusPaymentRequired && settlementHeader == "" {
+			return Outcome{}, fmt.Errorf("gateway rejected the signed request before forwarding: %s", response.Status)
+		}
+		var transaction string
+		if settlementHeader != "" {
+			if settlement, decodeErr := x402.DecodeSettlement(settlementHeader); decodeErr == nil {
+				transaction = settlement.Transaction
+			}
+		}
+		return unknown(fmt.Errorf("signed gateway request returned %s", response.Status), transaction)
 	}
 	settlementHeader := response.Header.Get(x402.HeaderPaymentResponse)
 	if settlementHeader == "" {
-		return Outcome{State: StatePending}, errors.New("signed gateway response is missing PAYMENT-RESPONSE")
+		return unknown(errors.New("signed gateway response is missing PAYMENT-RESPONSE"), "")
 	}
 	settlement, err := x402.DecodeSettlement(settlementHeader)
 	if err != nil {
-		return Outcome{State: StatePending}, fmt.Errorf("decode gateway payment response: %w", err)
+		return unknown(fmt.Errorf("decode gateway payment response: %w", err), "")
 	}
 	if !settlement.Success {
-		return Outcome{State: StatePending}, fmt.Errorf("gateway did not confirm payment settlement: %s", settlement.ErrorReason)
+		return unknown(fmt.Errorf("gateway did not confirm payment settlement: %s", settlement.ErrorReason), settlement.Transaction)
 	}
 	if settlement.Amount != nil && *settlement.Amount != payment.Amount {
-		return Outcome{State: StatePending}, errors.New("gateway payment response amount does not match purchase")
+		return unknown(errors.New("gateway payment response amount does not match purchase"), settlement.Transaction)
 	}
 	if settlement.Payer != "" {
 		if !common.IsHexAddress(settlement.Payer) || common.HexToAddress(settlement.Payer) != payer {
-			return Outcome{State: StatePending}, errors.New("gateway payment response payer does not match signer")
+			return unknown(errors.New("gateway payment response payer does not match signer"), settlement.Transaction)
 		}
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxGatewayResponseBytes+1))
 	if err != nil {
-		return Outcome{State: StatePending}, fmt.Errorf("read paid gateway response: %w", err)
+		body = nil
 	}
 	if len(body) > maxGatewayResponseBytes {
-		return Outcome{State: StatePending}, errors.New("paid gateway response exceeds 1 MiB")
+		body = nil
 	}
 	if len(body) > 0 && !json.Valid(body) {
 		body, err = json.Marshal(string(body))
@@ -181,7 +201,6 @@ func (p *X402Processor) Process(ctx context.Context, payment Payment, request js
 		responseHeaders["content-type"] = contentType
 	}
 	result := &UpstreamResponse{Status: response.StatusCode, Headers: responseHeaders, Body: body}
-	payerString := payer.Hex()
 	txHash := strings.ToLower(settlement.Transaction)
 	return Outcome{
 		State: StateSettled, Response: result, Payer: &payerString, TxHash: &txHash,

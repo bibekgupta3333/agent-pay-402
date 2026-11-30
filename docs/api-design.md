@@ -77,6 +77,9 @@ stored in Postgres. Clients and the broker compare addresses case-insensitively 
   and `Retry-After: 1`. It never calls the processor.
 - When processing returns without proof of settlement, the row moves to `UNKNOWN`; the original response and retries
   get `202` with that payment, plus `Idempotent-Replayed: true` on retries. No retry calls the processor again (D-17).
+- A failure before the signed `PAYMENT-SIGNATURE` request is sent proves no payment was submitted; the API removes
+  that `PENDING` claim and returns the error so the same key can retry. After the signed request is sent, ambiguous
+  results remain `UNKNOWN`; any known payer or transaction hash is stored for reconciliation.
 - Same key + different body ⇒ `409 idempotency_conflict`.
 - M1 implements the minimal buyer vertical slice: the agent requests a purchase, the gateway returns 402, the
   buyer matches the catalog requirements, signs, retries with `PAYMENT-SIGNATURE`, then receives the upstream

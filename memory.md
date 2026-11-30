@@ -24,7 +24,12 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   processor again for an `UNKNOWN` key. Migration 0006 adds `UNKNOWN` without editing shipped migrations.
 - **The default injected processor is a no-op pending fake.** Local API work cannot imply a real USDC transfer. Tests
   inject settled, blocked, and uncertain outcomes to exercise response persistence without contacting a facilitator
-  or chain. The API contract itself does not contact a facilitator or chain.
+  or chain. Production wiring uses the x402 processor, which contacts the seller gateway; the facilitator remains
+  behind that gateway.
+- **Only an ambiguous signed request becomes `UNKNOWN`.** If challenge retrieval, validation, or signing fails before
+  the `PAYMENT-SIGNATURE` request is sent, delete the `PENDING` purchase claim so the same idempotency key can retry.
+  Once the signed request is sent, retain `UNKNOWN` and persist any known payer and transaction hash. If settlement is
+  confirmed but the paid response body cannot be read or exceeds the limit, keep the purchase `SETTLED` with no body.
 - **Request hashing normalizes JSON object key order and whitespace before hashing.** Retries that encode the same
   logical request differently replay; a changed service, request or max amount conflicts.
 

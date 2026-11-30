@@ -22,6 +22,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   and an injectable processor. `PENDING` marks active processing (`409 request_in_progress` + `Retry-After` on
   replay); uncertain completion is persisted as `UNKNOWN` and returns/replays `202` without invoking the processor
   again. Migration `0006_purchase_unknown.sql` enforces the states.
+- Base Sepolia sandbox buyer now calls the internal seller gateway, validates x402 V2 requirements, signs one
+  EIP-3009 authorization with the agent's encrypted wallet, and sends one signed retry. It records a purchase as
+  settled only after validating `PAYMENT-RESPONSE`; uncertain outcomes retain known payer/transaction details, while
+  failures before a signed request is sent release the idempotency claim for a safe retry.
 - `cmd/mockfacilitator` and `internal/mockfac` (D-04, D-35): a Gin mock x402 facilitator on `MOCKFAC_ADDR` (`:9002`).
   `/supported` lists v2 `exact` on `eip155:84532`; `/verify` runs the real checks (x402 shape, `Match`: exact amount,
   recipient, window with the 6 s margin; the Base Sepolia USDC EIP-712 domain; the signature recovering to
