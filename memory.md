@@ -12,6 +12,12 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 
 - Reapplied #20 under the project owner identity. The Go dependency graph brings in the matching OpenTelemetry API,
   metric, and log modules with the trace bump.
+## 2026-11-29 — Base Sepolia faucet setup
+
+- The [faucet runbook](docs/testnet-setup.md) uses the EOA created by the AgentPay admin API. Preserve the local
+  Postgres volume so the signer keeps the wallet that receives the faucet USDC. The public facilitator pays gas.
+- The runbook's sources were checked without requesting funds. Faucet transfer and balance evidence are pending.
+
 ## 2026-11-29 — Purchase API slice
 
 - **Replay before revalidating catalog price.** Hash and canonicalize the request, look up `(agent_id, key)`, compare

@@ -395,7 +395,7 @@ The demo never runs on testnet: the real Base Sepolia payment is shown separatel
 
 ## 11. Testnet smoke test (manual)
 
-- `make testnet-smoke` with `FACILITATOR=public` and a funded agent EOA (faucet runbook in `memory.md`): the research
+- `make testnet-smoke` with `FACILITATOR=public` and a funded agent EOA ([faucet runbook](testnet-setup.md)): the research
   agent buys market data ($0.05).
 - **Evidence = the tx hash.** Paste it into the milestone's exit evidence and CHANGELOG; sepolia.basescan.org must show
   a 50,000-unit USDC transfer from the agent's address to the service's `payTo`.

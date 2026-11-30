@@ -12,6 +12,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Base Sepolia faucet runbook for creating an AgentPay payer, requesting testnet USDC, and verifying its balance.
+
 - `GATEWAY_INTERNAL_URL` separates API-to-gateway traffic from public service URLs, allowing the purchase processor
   to call the gateway through the container or Kubernetes network.
 - Seller gateway claims each `(payer, nonce)` durably before verification and rejects concurrent or completed replays

@@ -119,7 +119,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [ ] 1.6.2 `research_agent.py` scripted mode: for a ticker, buys market data, news and sentiment, prints a short report with total spend; `make agent-demo` runs it against the local stack → `test_research_agent_smoke` (marked `integration`, runs against compose)
   - [x] 1.6.3 `pyproject.toml` (Python 3.12), `ruff` and `pytest` in `pr.yml` → Python job green (#13)
 - [ ] **1.7 First real testnet payment**
-  - [ ] 1.7.1 Faucet runbook: create the agent EOA, fund it with Base Sepolia USDC (D-06), check balance → runbook in memory.md, balance visible on sepolia.basescan.org
+  - [ ] 1.7.1 Faucet runbook: create the agent EOA, fund it with Base Sepolia USDC (D-06), check balance → runbook in [docs/testnet-setup.md](docs/testnet-setup.md), balance visible on sepolia.basescan.org
   - [ ] 1.7.2 `make testnet-smoke`: with `FACILITATOR=public`, the research agent buys market data ($0.05) → tx hash recorded in CHANGELOG.md and the roadmap M1 evidence; basescan shows a 50000-unit USDC transfer to `payTo`
 - [ ] **1.8 Docs sync and exit review**
   - [ ] 1.8.1 Re-read x402-protocol.md (headers, field names, EIP-712 domain, facilitator URL) and api-design.md (agents, services, purchases, errors, health endpoints) against the code; fix whichever is wrong → diff reviewed

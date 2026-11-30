@@ -11,8 +11,8 @@ the facilitator or a pod misbehaves.** Every scenario below proves one engineeri
 
 - Docker (compose), Go 1.26, Python 3.12, Node 22, `make` (D-39).
 - A `.env` copied from `.env.example` (admin token, master key; never committed, D-48).
-- For the real testnet payment (§5): one agent wallet funded with faucet USDC on Base Sepolia (see the faucet
-  runbook in `memory.md`). No ETH is needed: EIP-3009 transfers are submitted by the facilitator.
+- For the real testnet payment (§5): one agent wallet funded with faucet USDC on Base Sepolia. Follow the
+  [faucet runbook](testnet-setup.md). No ETH is needed: EIP-3009 transfers are submitted by the facilitator.
 - For the Python agent's LLM mode only: `ANTHROPIC_API_KEY` (optional; the scripted mode needs nothing).
 - For EKS (§7): AWS credentials, Terraform, `kubectl`, the `argocd` CLI, and `bootstrap/` applied once (D-46).
 - Screen layout for recording: browser on the left (dashboard), terminal on the right.

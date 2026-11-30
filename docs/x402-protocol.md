@@ -262,8 +262,8 @@ The reference EVM facilitator emits more codes, e.g. `invalid_exact_evm_nonce_al
 | DOMAIN_SEPARATOR | `0x71f17a3b2ff373b803d70a5a07c046c1a2bc8e89c09ef722fcb047abe94c9818` | live call; recomputed locally from the values above, and it matches (good codec unit-test vector) |
 | Public RPC | `https://sepolia.base.org` (`eth_getLogs` limited to a **200-block range**, observed) | live |
 | x402.org signer | `0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf` | live `/supported` |
-| USDC faucet | <https://faucet.circle.com> (select Base Sepolia). The page loaded (HTTP 200); per-request limits are **UNVERIFIED** | |
-| ETH faucet | Not needed for payers (gasless). Only needed if we self-facilitate. See the Base docs faucet list (**UNVERIFIED** URL: <https://docs.base.org/base-chain/tools/network-faucets>) | |
+| USDC faucet | Select USDC and Base Sepolia. | [Circle Testnet Faucet](https://faucet.circle.com/), [setup runbook](testnet-setup.md) |
+| ETH faucet | The public facilitator pays gas. A self-hosted facilitator needs testnet ETH for its transaction sender. | [Base testnet faucet list](https://docs.base.org/get-started/get-funds#testnet-base-sepolia) |
 
 ## 8. Differences from V1
 
