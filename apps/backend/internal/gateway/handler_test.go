@@ -1,12 +1,16 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,7 +113,7 @@ func gatewayResponse(req *http.Request, status int, contentType, body string) *h
 	}
 }
 
-func TestHandlerUnsignedRequestReturnsPaymentChallenge(t *testing.T) {
+func TestGateway402Golden(t *testing.T) {
 	upstreamCalls := 0
 	client := &http.Client{Transport: gatewayRoundTrip(func(req *http.Request) (*http.Response, error) {
 		upstreamCalls++
@@ -131,21 +135,24 @@ func TestHandlerUnsignedRequestReturnsPaymentChallenge(t *testing.T) {
 	if fac.verifyCalls != 0 || fac.settleCalls != 0 {
 		t.Errorf("facilitator calls = verify:%d settle:%d, want 0:0", fac.verifyCalls, fac.settleCalls)
 	}
-	if got := res.Header().Get(x402.HeaderPaymentRequired); got == "" {
+	header := res.Header().Get("PAYMENT-REQUIRED")
+	if header == "" {
 		t.Fatal("PAYMENT-REQUIRED header is missing")
 	}
-	challenge, err := x402.DecodeRequired(res.Header().Get(x402.HeaderPaymentRequired), x402.USDCBaseSepolia)
+	got, err := base64.StdEncoding.DecodeString(header)
 	if err != nil {
-		t.Fatalf("decode PAYMENT-REQUIRED: %v", err)
+		t.Fatalf("decode PAYMENT-REQUIRED base64: %v", err)
 	}
-	if challenge.X402Version != x402.Version {
-		t.Errorf("challenge version = %d, want %d", challenge.X402Version, x402.Version)
+	golden, err := os.ReadFile("testdata/payment_required.golden.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, want := challenge.Resource.URL, testGatewayURL+"/paid/market-data?symbol=ETH"; got != want {
-		t.Errorf("challenge resource URL = %q, want %q", got, want)
+	var want bytes.Buffer
+	if err := json.Compact(&want, golden); err != nil {
+		t.Fatalf("invalid PAYMENT-REQUIRED fixture: %v", err)
 	}
-	if len(challenge.Accepts) != 1 || challenge.Accepts[0].Amount != money.Amount(5_000) {
-		t.Errorf("challenge accepts = %#v, want one $0.005 requirement", challenge.Accepts)
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Errorf("PAYMENT-REQUIRED JSON mismatch:\n got: %s\nwant: %s", got, want.Bytes())
 	}
 }
 
