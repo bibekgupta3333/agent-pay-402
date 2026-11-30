@@ -17,20 +17,28 @@ type Ticker interface {
 // TickerFactory makes a Ticker. main injects one backed by time.NewTicker.
 type TickerFactory func(d time.Duration) Ticker
 
-// Worker is the worker-mode loop. For now it only logs a heartbeat; the outbox relay,
-// NATS consumers, reconciler and restart sweep plug in here in later milestones.
+const idempotencySweepInterval = time.Hour
+
+// Worker runs the background tasks for worker and all mode.
 type Worker struct {
 	log       *slog.Logger
 	clock     clock.Clock
 	newTicker TickerFactory
 	interval  time.Duration
+	purgeKeys func(context.Context) (int64, error)
 }
 
-// Run logs a heartbeat on every tick and returns nil when ctx is cancelled (D-49:
-// there is no in-flight work yet, so stopping is immediate).
+// Run logs a heartbeat and periodically purges expired keys until ctx is canceled.
 func (w *Worker) Run(ctx context.Context) error {
 	t := w.newTicker(w.interval)
 	defer t.Stop()
+	var expiry <-chan time.Time
+	if w.purgeKeys != nil {
+		sweep := w.newTicker(idempotencySweepInterval)
+		defer sweep.Stop()
+		expiry = sweep.C()
+		w.purgeExpired(ctx)
+	}
 	w.log.Info("worker started", "interval", w.interval)
 	for {
 		select {
@@ -39,6 +47,19 @@ func (w *Worker) Run(ctx context.Context) error {
 			return nil
 		case <-t.C():
 			w.log.Info("worker heartbeat", "now", w.clock.Now())
+		case <-expiry:
+			w.purgeExpired(ctx)
 		}
+	}
+}
+
+func (w *Worker) purgeExpired(ctx context.Context) {
+	sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	count, err := w.purgeKeys(sweepCtx)
+	if err != nil && ctx.Err() == nil {
+		w.log.WarnContext(ctx, "idempotency expiry purge failed", "err", err)
+	} else if count > 0 {
+		w.log.InfoContext(ctx, "expired idempotency keys removed", "count", count)
 	}
 }

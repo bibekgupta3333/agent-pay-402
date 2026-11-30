@@ -7,6 +7,13 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 - The operator UI uses Next.js and local components. Amount formatting and SVG chart scaling use BigInt.
 - The API client accepts the admin token from the caller and maps problem responses to an error with request ID.
   The shell routes are navigation entry points while the live screens are built.
+## Durable key retention
+
+- The key repository stores completed JSON replies verbatim and uses lease tokens to prevent a stale owner from
+  replacing a newer response. The worker purges expired completed keys at startup and hourly, preserving unresolved
+  claims so the buyer can resume their payments.
+- Buyer integration must preserve existing M1 purchase claims and inspect the attached payment state before retrying
+  any action after a lease expires.
 
 ## Financial invariant audit
 

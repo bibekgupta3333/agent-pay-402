@@ -24,6 +24,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/idempotency"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/signer"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
@@ -86,13 +87,16 @@ func run() int {
 		}
 		deps.Facilitator = pay
 	}
-	if needsDB(cmd.Mode) {
-		pool, err := store.NewPool(ctx, cfg.DatabaseURL)
-		if err != nil {
-			log.ErrorContext(ctx, "open database", "err", err)
-			return 1
-		}
-		defer pool.Close()
+	pool, err := store.NewPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.ErrorContext(ctx, "open database", "err", err)
+		return 1
+	}
+	defer pool.Close()
+	if cmd.Mode == app.ModeWorker || cmd.Mode == app.ModeAll {
+		deps.PurgeExpiredKeys = idempotency.New(store.New(pool), deps.Clock).PurgeExpired
+	}
+	if cmd.Mode != app.ModeWorker {
 		migrator := store.NewMigrator(pool, migrations.FS, log)
 		latest, err := migrator.LatestVersion()
 		if err != nil {
@@ -148,10 +152,6 @@ func run() int {
 	log.InfoContext(ctx, "agentpayd stopped")
 	return 0
 }
-
-// needsDB reports whether mode talks to Postgres yet. The worker gets a pool when
-// its loops (relay, reconciler) land.
-func needsDB(m app.Mode) bool { return m != app.ModeWorker }
 
 func schemaVersion(pool *pgxpool.Pool) func(context.Context) (int, error) {
 	return func(ctx context.Context) (int, error) { return store.SchemaVersion(ctx, pool) }

@@ -44,6 +44,8 @@ type Deps struct {
 	// After waits for the D-49 drain delay; main passes time.After, tests a channel they control.
 	After    func(time.Duration) <-chan time.Time
 	Migrator Migrator // only used by ModeMigrate
+	// PurgeExpiredKeys removes completed idempotency claims past retention (D-15).
+	PurgeExpiredKeys func(context.Context) (int64, error)
 	// ReadinessCheck runs on each /readyz of the api and gateway servers; main passes
 	// the D-44 schema check (SchemaCheck). nil means readiness only tracks draining.
 	ReadinessCheck httpapi.ReadinessCheck
@@ -253,5 +255,6 @@ func (a *App) worker() *Worker {
 		clock:     a.deps.Clock,
 		newTicker: a.deps.NewTicker,
 		interval:  a.deps.Heartbeat,
+		purgeKeys: a.deps.PurgeExpiredKeys,
 	}
 }
