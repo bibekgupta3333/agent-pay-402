@@ -2,6 +2,11 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Sandbox demo
+
+- Demo routes are absent by default and run only with the mock facilitator. Run exclusion and previous-agent tracking live in the API process.
+- The Compose CLI and live 375 px browser both passed all four scenarios, and the invariant audit passed. Changing the expected burst result to five settled payments made the CLI fail with four observed.
+
 ## Sandbox payment events
 
 - The payment state trigger stores a frozen event with the payment transition. Relay claims commit before publish, and an outbox row is marked only after a JetStream PubAck.

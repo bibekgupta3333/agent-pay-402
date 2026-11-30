@@ -4,9 +4,33 @@
 agents discover, buy and consume paid APIs on their own, inside budgets and spending policies, with idempotent payment
 processing, a double-entry ledger and settlement reconciliation. Testnet only: USDC on Base Sepolia.
 
-> **Status: M0 skeleton on `main`** (money type, Postgres store and migrations, config, `agentpayd` modes with
-> `/livez` and `/readyz`, local Postgres/Redis/NATS via `make up`). Nothing else below is built yet. Targets are test
-> targets, not achieved benchmarks.
+> **Status:** The local sandbox demo is available on Docker Compose. The deployment guide covers the personal EKS rehearsal.
+
+## Quick start
+
+From the repository root, start the sandbox backend with Docker Compose and check readiness.
+
+```bash
+FACILITATOR=mock make up
+curl --fail --silent --show-error http://localhost:18080/readyz
+```
+
+Enable the demo runner, run all four scenarios, and audit the local database.
+
+```bash
+DEMO_MODE=true FACILITATOR=mock make up
+make demo
+make audit
+```
+
+With the dashboard running in sandbox mode, sign in at `http://localhost:3000/demo` with the sandbox admin
+token. Reset the demo to create a fresh agent, then use **Run all** or run scenarios individually.
+The runbook covers dashboard setup, direct API calls, expected results, failure rehearsals, and teardown.
+[Sandbox demo runbook](docs/demo.md)
+
+- **Local Kubernetes** · Use kind with plain Helm once both charts and local images are available. [kind deployment](docs/deployment.md#7-kind-rehearsal-make-kind-argocd)
+- **Personal EKS** · Requires a personal AWS sandbox and the published Helm and Argo CD release path. [EKS deployment](docs/deployment.md#61-bootstrap-order)
+- **Public Base Sepolia** · Run the smoke from your laptop with a dedicated agent and faucet-funded USDC. [Testnet setup](docs/testnet-setup.md)
 
 ## Why
 

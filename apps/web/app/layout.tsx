@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { AdminSession, SignOut } from "../components/AdminSession";
+import { DemoSession } from "./demo/demo-session";
 import { ScreenNav } from "./screen-nav";
 import styles from "./shell.module.css";
 import "./globals.css";
@@ -26,7 +27,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
           <div className={styles.layout}>
             <ScreenNav />
             <main id="main-content" tabIndex={-1} className={styles.main}>
-              {children}
+              <DemoSession>{children}</DemoSession>
             </main>
           </div>
         </AdminSession>

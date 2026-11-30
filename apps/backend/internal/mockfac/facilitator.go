@@ -39,6 +39,7 @@ type Facilitator struct {
 
 	scenario      Scenario
 	scenarioCount int
+	lostByPayer   map[common.Address]time.Time
 }
 
 // NewFacilitator returns a mock with an empty record. Time comes only from clk (D-32).

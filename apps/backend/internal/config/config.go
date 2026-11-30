@@ -202,6 +202,9 @@ func (c Config) validate(skip map[string]bool) []error {
 	if c.Facilitator != FacilitatorMock && c.Facilitator != FacilitatorPublic {
 		errs = append(errs, fmt.Errorf("FACILITATOR %q (want mock or public): %w", c.Facilitator, ErrInvalid))
 	}
+	if c.DemoMode && c.Facilitator != FacilitatorMock {
+		errs = append(errs, fmt.Errorf("DEMO_MODE requires FACILITATOR=mock: %w", ErrInvalid))
+	}
 	if err := checkFacilitatorURL(c.Facilitator, c.FacilitatorURL); err != nil {
 		errs = append(errs, err)
 	}

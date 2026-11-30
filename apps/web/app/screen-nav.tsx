@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { demoEnabled } from "../lib/demo";
 import styles from "./shell.module.css";
 
 const screens = [
@@ -16,7 +17,7 @@ export function ScreenNav() {
 
   return (
     <nav aria-label="Screens" className={styles.nav}>
-      {screens.map(({ href, label }) => {
+      {screens.filter(({ href }) => href !== "/demo" || demoEnabled).map(({ href, label }) => {
         const exact = pathname === href;
         const inSection = href !== "/" && pathname.startsWith(href + "/");
 

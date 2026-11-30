@@ -158,7 +158,8 @@ export type DemoScenario =
 export type DemoReset = {
   agent: AgentIdentity;
   budget: Budget;
-  policy: Policy;
+  // The demo reset projection uses the wireframe field name.
+  policy: { per_tx_max: AtomicUnits; daily_limit: AtomicUnits };
   previous_agent_id: string | null;
 };
 

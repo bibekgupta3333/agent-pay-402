@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { AdminGate } from "../../../components/AdminSession";
-import { BudgetBar } from "../../../components/BudgetBar";
+import { BudgetSummary } from "../../../components/BudgetSummary";
 import { Hash } from "../../../components/Hash";
 import { Money } from "../../../components/Money";
 import { PaymentTable, UtcTime } from "../../../components/PaymentTable";
@@ -114,13 +114,7 @@ function AgentBudget({ budget, fromFunding }: { budget?: Budget; fromFunding: bo
       {budget ? (
         <>
           {fromFunding && <p>Last funding response</p>}
-          <dl className={agentStyles.budgetMetrics}>
-            <div><dt>Limit</dt><dd><Money units={budget.limit} /></dd></div>
-            <div><dt>Spent</dt><dd><Money units={budget.spent} /></dd></div>
-            <div><dt>Reserved</dt><dd><Money units={budget.reserved} /></dd></div>
-            <div><dt>Available</dt><dd><Money units={budget.available} /></dd></div>
-          </dl>
-          <BudgetBar budget={budget} />
+          <BudgetSummary budget={budget} />
         </>
       ) : <p>Budget figures are unavailable from this backend.</p>}
     </section>

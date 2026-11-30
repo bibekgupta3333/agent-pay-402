@@ -1,0 +1,74 @@
+.facilitator {
+  padding: 0.125rem 0.625rem;
+  border: 1px dashed var(--muted);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.scenarios {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.875rem;
+}
+
+.scenarios > section {
+  align-content: start;
+}
+
+.scenarios h2 {
+  overflow-wrap: anywhere;
+}
+
+.note,
+.invariant {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.invariant {
+  display: block;
+}
+
+@media (max-width: 860px) {
+  .scenarios {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.checks {
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .checks table {
+    table-layout: fixed;
+    font-size: 0.875rem;
+  }
+
+  .checks :is(th, td) {
+    padding: 0.5rem 0.375rem;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .checks th:first-child {
+    width: 31%;
+  }
+
+  .checks th:nth-child(2),
+  .checks th:nth-child(3) {
+    width: 25%;
+  }
+
+  .checks td > span {
+    white-space: normal;
+  }
+}

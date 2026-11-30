@@ -26,7 +26,7 @@ x-agentpayd-env: &agentpayd-env
   NETWORK: eip155:84532
   FACILITATOR: ${FACILITATOR:-mock}
   CHAIN_RPC_URL: ${CHAIN_RPC_URL:-}
-  DEMO_MODE: "false"
+  DEMO_MODE: ${DEMO_MODE:-false}
   LOG_LEVEL: info
 
 services:

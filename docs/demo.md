@@ -1,174 +1,225 @@
-# AgentPay Demo Walkthrough
+# AgentPay sandbox demo runbook
 
-Script for a portfolio video or a live demo. Builds on [design-decisions.md](design-decisions.md) (D-51 is the demo
-runner), [system-design.md](system-design.md) §11 (scenario scripts) and [deployment.md](deployment.md) (EKS).
-Everything runs on testnet: no real money moves, ever (D-06).
+Use this script to show an agent buying data within a budget, then verify that retries, competing purchases,
+and uncertain settlement preserve the ledger and budget invariants. The main rehearsal uses the mock
+facilitator. A separate, manual Base Sepolia smoke verifies one on-chain transfer with faucet USDC.
 
-The story in one line: **an AI agent pays for APIs on its own, and the money stays correct even when the network,
-the facilitator or a pod misbehaves.** Every scenario below proves one engineering problem, not a feature.
+| Path | Runs where | What it needs |
+| --- | --- | --- |
+| Compose with mock facilitator | Local | Docker Compose, `make`, and the local sandbox admin token for admin calls. |
+| kind with plain Helm | Local | Docker, kind, Helm, `kubectl`, both charts and their images, and disposable kind credentials. |
+| EKS with Argo CD | Personal AWS account | Authorized access to a personal sandbox account, Terraform, AWS CLI, kubectl, Argo CD, and the released images and charts. |
+| Public Base Sepolia smoke | Local, with a public facilitator | Python 3.12, a dedicated agent key, a funded internal budget, and faucet USDC in the agent wallet. |
 
-## 1. Prerequisites
+## 1. Start on Compose
 
-- Docker (compose), Go 1.26, Python 3.12, Node 22, `make` (D-39).
-- A `.env` copied from `.env.example` (admin token, master key; never committed, D-48).
-- For the real testnet payment (§5): one agent wallet funded with faucet USDC on Base Sepolia. Follow the
-  [faucet runbook](testnet-setup.md). No ETH is needed: EIP-3009 transfers are submitted by the facilitator.
-- For the Python agent's LLM mode only: `ANTHROPIC_API_KEY` (optional; the scripted mode needs nothing).
-- For EKS (§7): AWS credentials, Terraform, `kubectl`, the `argocd` CLI, and `bootstrap/` applied once (D-46).
-- Screen layout for recording: browser on the left (dashboard), terminal on the right.
-
-## 2. Local run
+From the repository root, start the mock stack and check the API. Compose publishes the API on host port
+`18080` and the gateway on `18081`.
 
 ```bash
-make up            # Postgres, Redis, NATS, agentpayd all, demo-merchant, mockfacilitator, web (D-36)
-make demo          # runs the four scenarios from the CLI; exits non-zero on any failed check
-open http://localhost:3000/demo
+FACILITATOR=mock make up
+curl --fail --silent --show-error http://localhost:18080/readyz
 ```
 
-**Say:** "This is one Go binary, Postgres, Redis and NATS. The demo runner is sandbox-only (`DEMO_MODE=true`) and
-calls the same purchase API the agent uses, so nothing here is faked except the facilitator." Point at the
-**Facilitator: mock** badge and the sandbox note. Click **Reset demo**: the old demo agent is paused (the ledger is
-append-only) and a fresh `demo-<n>` agent appears, funded by a normal `fund` entry, with a $0.50 per-purchase max
-and a $5.00 daily limit.
-
-## 3. The four scenarios (Demo screen)
-
-Run them in order with each card's **Run** button. Keep the live payment feed and the budget bar in view.
-
-### 3.1 research-agent: policy before money
-
-- **Click:** Run on card 1.
-- **Say:** "The agent has $1.00 and a $0.50 per-purchase max. It buys market data, news and sentiment, then tries
-  the $0.80 premium report."
-- **Audience sees:** three `SETTLED` rows, one `DENIED per_tx_max`; spent $0.22, reserved $0.00, available $0.78;
-  every check `PASS`.
-- **Why it matters:** policy is evaluated by pure functions before any reservation (D-22), so a denied purchase
-  never touches the budget. Open one settled row: state timeline, x402 details, and ledger lines that sum to zero
-  (D-09).
-
-### 3.2 duplicate-retry: exactly one charge
-
-- **Click:** Run on card 2.
-- **Say:** "Networks retry. Here the same request with the same `Idempotency-Key` goes out five times at once."
-- **Audience sees:** one payment in the feed, spent $0.05, checks `payments created 1`, `charges 1`.
-- **Why it matters:** idempotency is stored in Postgres with a body hash (D-15), and the EIP-3009 nonce is
-  generated once per payment and reused (D-16), so even the USDC contract would reject a second transfer.
-
-### 3.3 concurrent-burst: zero overspend under a race
-
-- **Click:** Run on card 3.
-- **Say:** "Fifty purchases of $0.05 fire in parallel against a $0.20 budget. A naive read-then-write would let
-  several through."
-- **Audience sees:** exactly 4 `SETTLED`; the other 46 `DENIED insufficient_budget`, all in the feed;
-  spent $0.20, reserved $0.00, overspend $0.00.
-- **Why it matters:** the reservation is one conditional `UPDATE` (D-12), no locks, no cache. The demo agent's rate
-  limit is raised (burst 100, D-51) so this tests the budget, not the Redis limiter (a load guard only, D-42).
-
-### 3.4 settlement-timeout: unknown is not failed
-
-- **Click:** Run on card 4. It takes up to a minute; narrate while it waits.
-- **Say:** "The facilitator performs the transfer but the response is lost. Did we pay or not? We don't know, so we
-  don't guess."
-- **Audience sees:** the payment turns `UNKNOWN` (purple); the budget bar keeps $0.05 **reserved**; then the
-  reconciler moves it to `SETTLED`. Click the row while it is `UNKNOWN`: **Waiting for reconciler**.
-- **Why it matters:** every state is committed before its side effect (D-14); an unknown outcome keeps the
-  reservation (D-17) and only on-chain evidence (`authorizationState`) resolves it (D-18). Events go through the
-  outbox to NATS, which triggers the reconciler early (D-25, D-43).
-
-Finish with **Run all** on a fresh reset to show four green cards, then mention that CI runs `make demo` as the
-end-to-end smoke test (D-35).
-
-## 4. The Python research agent
+Enable the demo runner and run the CLI walkthrough.
 
 ```bash
-make agent-demo    # research agent against the local stack
+DEMO_MODE=true FACILITATOR=mock make up
+make demo
+make audit
 ```
 
-**Say:** "That was a script. This is a real agent: it decides which paid APIs to call for a research question,
-gets a `402`, and pays through AgentPay without ever holding a private key (D-21)." Switch to **Transactions**
-and filter by the agent: its payments, each with a ledger that balances. In LLM mode the agent picks the APIs;
-in scripted mode it follows a fixed plan (same payments, no API key needed).
+The demo runner defaults to off. It is available only with the mock facilitator.
 
-## 5. One real Base Sepolia payment (local only)
+When the dashboard runs separately, start it in a second terminal with Node 22. Use the token configured by
+the local Compose stack to sign in at `http://localhost:3000/demo`. The API must allow the dashboard origin
+and bearer authorization through CORS.
 
 ```bash
-make down && FACILITATOR=public make up
-make testnet-smoke   # the research agent buys market data ($0.05) with real testnet USDC
+cd apps/web
+npm ci
+NEXT_PUBLIC_AGENTPAY_API_URL=http://localhost:18080 \
+NEXT_PUBLIC_AGENTPAY_DEMO_MODE=true \
+NEXT_PUBLIC_AGENTPAY_FACILITATOR=mock npm run dev
 ```
 
-- Before: fund the agent's wallet (address on **Agents → agent detail**) from the Circle USDC faucet, Base Sepolia.
-- The Demo badge now reads **Facilitator: Base Sepolia (public)**.
-- Open the payment, click the tx hash: `sepolia.basescan.org` shows a 50000-unit USDC transfer to `payTo`.
-- **Why it matters:** the x402 V2 wire format, EIP-712 signing and the USDC domain are real, not mocked (D-03, D-21).
-  Real testnet is shown locally only; EKS always uses the mock facilitator (D-51).
+## 2. Run the demo
 
-## 6. Failure moments to show live
+In the dashboard, confirm **Reset demo** and use **Run** on each card in the order below, or choose **Run all**
+to run them sequentially. Reset pauses the previous demo agent and funds a fresh one through the ledger.
+Each scenario then creates its own agent with the budget it needs. Use the facilitator badge to confirm
+you are in mock mode before showing the sandbox run.
 
-**Redis down: purchases still work.**
+The documented admin API accepts bodyless POSTs to `/v1/admin/demo/reset` and
+`/v1/admin/demo/scenarios/{name}`. A scenario returns a synchronous result with a `run_id`, `agent_id`,
+and `checks`; HTTP 200 also covers failed checks. Use `passed` and the individual checks for the verdict.
+A second operation during a run gets `409 demo_in_progress`. The API returns `404` if demo mode is off or the named scenario is unavailable. [Demo API contract](api-design.md#34-demo-d-51)
+
+To run the same sequence directly, set `AGENTPAY_ADMIN_TOKEN` in your shell from the sandbox configuration
+with shell tracing off. Use Bash, curl, and jq. For kind or EKS port forwarding, change `demo_api` to
+`http://localhost:8080`.
 
 ```bash
-docker compose stop redis
-make demo            # or Run on research-agent
-docker compose start redis
+(
+  set -euo pipefail
+  : "${AGENTPAY_ADMIN_TOKEN:?Set the sandbox admin token before running this block}"
+  demo_api=http://localhost:18080
+
+  demo_post() {
+    curl --fail-with-body --silent --show-error --max-time 180 \
+      --request POST --header "Authorization: Bearer $AGENTPAY_ADMIN_TOKEN" \
+      "$demo_api/v1/admin/demo/$1"
+  }
+
+  reset_result=$(demo_post reset)
+  printf '%s\n' "$reset_result" | jq -e '{agent, budget, policy, previous_agent_id} | select(.agent.id != null)'
+  failed=0
+  for scenario in research-agent duplicate-retry concurrent-burst settlement-timeout; do
+    result=$(demo_post "scenarios/$scenario")
+    printf '%s\n' "$result" | jq '{scenario, run_id, agent_id, passed, checks}'
+    if ! printf '%s\n' "$result" | jq -e --arg scenario "$scenario" '
+      .scenario == $scenario and .passed == true and
+      (.checks | length > 0 and all(.[]; .passed == true))
+    ' >/dev/null; then
+      failed=1
+    fi
+  done
+  exit "$failed"
+)
 ```
 
-All checks pass. **Say:** "Redis is a cache and a rate limiter, never the money path. It fails open; Postgres still
-caps the spend" (D-42).
+[Live 375 px demo evidence](evidence/demo-sandbox-375px.png)
 
-**Worker killed: the reconciler resumes.** On kind or EKS, start settlement-timeout, then while the payment is
-`UNKNOWN`:
+### Scenario script and expected checks
+
+| Scenario | Show | Invariant |
+| --- | --- | --- |
+| `research-agent` | Three purchases settle for 0.22 USDC. Policy denies the 0.80 USDC premium report before reservation. Inspect one settled payment's ledger and the denial reason. | Policy runs before reservation (D-22). Each ledger entry balances and budget counters match postings (INV-1, INV-2). |
+| `duplicate-retry` | Five parallel attempts reuse the same idempotency key and body, followed by a replay after completion. Look for one payment, one charge, and the same result on replay. An in-flight retry may report `request_in_progress`. | At most one transfer per payment (INV-4) and one payment per key (INV-8). |
+| `concurrent-burst` | Fifty 0.05 USDC purchases compete for a 0.20 USDC budget. Four settle and 46 are denied for insufficient budget. Check zero overspend and zero reserved after completion. Use the scenario checks for the totals because the feed shows only the latest rows. | Spent plus reserved never exceeds the limit (INV-3). The per-agent demo rate-limit burst leaves room for all 50 attempts (D-51). |
+| `settlement-timeout` | The mock facilitator records settlement and drops the response. Open Payment detail while it is `UNKNOWN` and check that 0.05 USDC stays reserved. Wait for the reconciler to confirm `SETTLED` and check that one transfer occurred. | An unknown payment holds its reservation until evidence determines the outcome (INV-7, D-17, D-18), with at most one transfer (INV-4). |
+
+Keep the scenario response or CLI output, a screenshot of the check results, and the audit output from
+the same sandbox. Treat a failed check, a missing outcome, or a non-zero audit as a failed rehearsal.
+The live feed can lag while the UI waits for the new demo agent to be identified. The final result includes
+the authoritative agent ID. [Scenario design](system-design.md#11-demo-scenarios-d-51) · [Audit invariants](testing.md#6-invariant-audit-make-audit)
+
+## 3. Rehearse on kind with plain Helm
+
+Use this path once both charts and their local image builds are in the checkout. It uses the mock
+facilitator and a local Docker-backed cluster. Run from a shell targeting the disposable `kind-agentpay`
+cluster. Prepare the kind-only Secret described in the deployment guide before installing the charts.
 
 ```bash
-kubectl -n agentpay delete pod -l app.kubernetes.io/component=worker
+make kind-up
+kubectl config use-context kind-agentpay
+make k8s-secrets
+make deploy-kind
 ```
 
-The Deployment recreates the worker (`Recreate`, advisory lock, D-49); the new reconciler picks up the `UNKNOWN`
-payment from Postgres and settles it. The reservation never moved. **Say:** "State lives in Postgres, so a crash
-costs time, never money."
-
-## 7. EKS with Argo CD
+The platform chart starts first. The app chart runs migrations before rollout and its smoke Job checks
+readiness and a mock purchase. If invoking Helm directly after the cluster, images, and Secret are ready,
+use the same install order and kind values.
 
 ```bash
-make eks-up          # ~15-20 min: Terraform builds the cluster, installs Argo CD and the root app
-make argocd-ui       # https://localhost:8443
+helm repo add nats https://nats-io.github.io/k8s/helm/charts/
+helm dependency build infra/helm/agentpay-platform
+helm upgrade --install agentpay-platform infra/helm/agentpay-platform \
+  --kube-context kind-agentpay -n agentpay -f infra/helm/agentpay-platform/values-kind.yaml --wait
+helm upgrade --install agentpay infra/helm/agentpay \
+  --kube-context kind-agentpay -n agentpay -f infra/helm/agentpay/values-kind.yaml --wait
+helm test agentpay --kube-context kind-agentpay -n agentpay
 ```
 
-1. **Release:** show the CI-opened version-bump PR in `infra/gitops/eks/` and merge it. **Say:** "Nobody runs
-   `helm install`. Merging is the deploy" (D-50).
-2. **Watch the sync** in the Argo CD UI: wave 0 `agentpay-platform`, PreSync migrate Job, wave 1 `agentpay`,
-   PostSync smoke Job, all Healthy.
-3. **Self-heal (optional):** `kubectl -n agentpay scale deploy agentpay-api --replicas=0`; Argo CD puts it back.
-4. **Run the demo:** `kubectl -n agentpay port-forward svc/agentpay-web 3000:3000` and
-   `kubectl -n agentpay port-forward svc/agentpay-api 8080:8080`, then Reset demo and Run all (mock facilitator,
-   `DEMO_MODE=true` in `values-eks.yaml`). Optionally the worker-kill moment from §6.
-5. **Tear down:** `make eks-down` the same day. **Say:** "One Spot node, about 12 cents an hour, and it's gone
-   when the demo ends" (D-46).
+Forward the two Services in separate terminals. Open `http://localhost:3000/demo` when the web image
+includes the Demo UI and its sandbox settings. Use the kind admin token and the API origin at port
+`8080`. Follow the same scenario script and audit the cluster database after the run.
 
-## 8. Running order
+```bash
+kubectl --context kind-agentpay -n agentpay port-forward svc/agentpay-api 8080:8080
+```
 
-### 3-minute version (video)
+```bash
+kubectl --context kind-agentpay -n agentpay port-forward svc/agentpay-web 3000:3000
+```
 
-| Time | Step |
-|------|------|
-| 0:00-0:20 | One-line story; Demo screen with the mock badge and the budget bar |
-| 0:20-0:50 | research-agent: policy denies the $0.80 report; open one payment's ledger |
-| 0:50-1:20 | concurrent-burst: 50 requests, exactly 4 settle, zero overspend |
-| 1:20-2:00 | settlement-timeout: `UNKNOWN`, reservation held, reconciler settles it |
-| 2:00-2:30 | Basescan tab with a real Base Sepolia tx from a local `FACILITATOR=public` run (pre-recorded) |
-| 2:30-3:00 | Argo CD UI with both apps Healthy on EKS; "merge = deploy, `make eks-down` after" |
+```bash
+kubectl --context kind-agentpay -n agentpay exec deploy/agentpay-api -- /usr/local/bin/app audit
+```
 
-### 10-minute version (live)
+The deployment guide covers image loading, namespace and Secret setup, Helm hooks, and the separate
+Argo CD rehearsal. [kind and Helm deployment](deployment.md#7-kind-rehearsal-make-kind-argocd) · [Secrets, migrations and upgrades](deployment.md#8-secrets-migrations-and-upgrades)
 
-| Time | Step |
-|------|------|
-| 0:00-1:00 | Problem and architecture: one binary, Postgres for money, Redis and NATS off the money path |
-| 1:00-2:00 | `make up`, `make demo` in the terminal; open the Demo screen, Reset demo |
-| 2:00-5:00 | The four scenarios (§3), opening one Payment detail and its ledger |
-| 5:00-6:00 | `make agent-demo`: the Python agent buys data for a research question |
-| 6:00-7:00 | Real Base Sepolia payment and its basescan link (§5) |
-| 7:00-8:00 | Failure moments: Redis stopped, demo still green; worker pod deleted, reconciler resumes |
-| 8:00-9:30 | EKS: merged bump PR, Argo CD sync waves, Demo Run all on the cluster |
-| 9:30-10:00 | `make eks-down`, recap, questions |
+## 4. Rehearse failures on the local sandbox
 
-Before a live demo, rehearse once end to end and keep a recorded fallback of §5 and §7: faucet limits, public RPC
-rate limits and a cold `make eks-up` are the usual surprises.
+**Redis outage on Compose.** With the mock runner healthy, stop Redis and run the demo. Expect the
+rate limiter to fail open and the Postgres budget guard to keep enforcing the same limit. Restore Redis
+even if the run fails. Collect the check output and audit result.
+
+```bash
+(
+  set -e
+  trap 'docker compose -f infra/compose/docker-compose.yml start redis' EXIT
+  docker compose -f infra/compose/docker-compose.yml stop redis
+  make demo
+)
+make audit
+```
+
+**Worker restart on kind.** First confirm the worker Deployment is healthy. Start `settlement-timeout`.
+While the payment is `UNKNOWN`, delete the worker Pod from the disposable kind cluster and wait for
+the Deployment to recover.
+
+```bash
+kubectl --context kind-agentpay -n agentpay delete pod \
+  -l app.kubernetes.io/component=worker
+kubectl --context kind-agentpay -n agentpay rollout status deployment/agentpay-worker
+```
+
+Expect the replacement worker to resume reconciliation, the outbox backlog to drain, and the scenario
+to settle once with a clean audit. If the payment settles before the interruption, record that the fault
+missed its window. The failure rehearsals need the consolidated runner and worker wiring. [Redis outage checks](testing.md#53-dependency-outages-redis-nats) · [Worker restart checks](testing.md#55-pod-kills-manual-kind-rehearsal-eks-demo-day)
+
+## 5. Verify one public Base Sepolia payment from the laptop
+
+Use a dedicated local smoke agent. Set its internal sandbox spending budget to cover at least 0.05 USDC
+and confirm that its Base Sepolia wallet holds at least 50,000 atomic units of faucet USDC. The faucet
+runbook explains how to create the agent, fund both balances, and retain the one-time API key locally.
+Keep the same Compose database volume when switching facilitators. [Faucet and wallet setup](testnet-setup.md)
+
+With the smoke agent key set as `AGENTPAY_API_KEY`, opt into public mode for both commands.
+
+```bash
+FACILITATOR=public make up
+FACILITATOR=public make testnet-smoke
+```
+
+The smoke makes one market-data purchase and prints the settlement hash only after confirming the
+payment settled for the expected service, amount, asset, and network. On Base Sepolia Basescan, verify
+a successful 50,000-unit USDC transfer from the payer to the catalog recipient. Record the settlement
+hash separately from the faucet transfer. If settlement is uncertain, inspect the payment history before
+trying another smoke. Switch back to `FACILITATOR=mock make up` for further mock rehearsals.
+
+## 6. Optional personal EKS demonstration
+
+The EKS segment is for an operator with permission to use their personal AWS sandbox. Follow the
+Terraform bootstrap and Argo CD release flow using the published mock-facilitator sandbox versions.
+Check that the platform is Healthy before the app migration and rollout, and that both applications are
+Synced and Healthy before port-forwarding the API and web Services. Reuse the admin scenario sequence
+and record the audit from the EKS database. The public Base Sepolia smoke remains a separate local step.
+[EKS bootstrap and Argo CD](deployment.md#61-bootstrap-order)
+
+## 7. Teardown and recording order
+
+- **Compose** · Stop the dashboard terminal and run `make down` to keep Postgres and NATS data. Use
+  `make down V=1` only when you intend to discard the local volumes, including any funded agent identity.
+- **kind** · Stop the port-forwards, capture the run and audit output, and run `make kind-down` on the
+  disposable sandbox. This deletes the local cluster and its data.
+- **Personal EKS** · Capture evidence and follow the `make eks-down` teardown order the same day. Confirm the
+  cluster and billable resources are gone in the intended account. [EKS teardown](deployment.md#63-teardown-make-eks-down-d-50-wbs-655)
+
+For a three-minute recording, show `research-agent`, then `concurrent-burst`, then one settled
+Payment detail. For a ten-minute walkthrough, add `duplicate-retry`, `settlement-timeout`, one
+failure rehearsal, and any separately verified testnet or EKS evidence. Record the result for each
+environment separately. Mark WBS 7.1.1 complete only after someone follows the consolidated walkthrough
+end to end from a clean clone.

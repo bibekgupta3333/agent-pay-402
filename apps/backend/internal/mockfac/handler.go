@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/gin-gonic/gin"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
@@ -111,7 +112,7 @@ func (h *handler) settle(c *gin.Context) {
 		panic(http.ErrAbortHandler)
 	}
 	settled := h.fac.Settle(req)
-	if fault == ScenarioSettleLostResponse && settled.Success {
+	if settled.Success && (h.fac.takePayerLoss(common.HexToAddress(settled.Payer)) || fault == ScenarioSettleLostResponse) {
 		// net/http aborts the response without sending headers. The fake chain write is already visible.
 		panic(http.ErrAbortHandler)
 	}

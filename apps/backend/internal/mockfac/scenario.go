@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/gin-gonic/gin"
 )
 
@@ -36,6 +38,7 @@ func ParseScenario(name string) (Scenario, error) {
 type ScenarioRequest struct {
 	Name  string `json:"name"`
 	Count int    `json:"count"`
+	Payer string `json:"payer,omitempty"`
 }
 
 // SetScenario switches the mock's behaviour for subsequent requests.
@@ -71,6 +74,30 @@ func (f *Facilitator) takeScenario(applicable ...Scenario) Scenario {
 	return ScenarioOK
 }
 
+// armPayerLoss records an expiring, single-use fault for a dedicated payer.
+func (f *Facilitator) armPayerLoss(payer common.Address) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.clock.Now()
+	for id, expires := range f.lostByPayer {
+		if !now.Before(expires) {
+			delete(f.lostByPayer, id)
+		}
+	}
+	if f.lostByPayer == nil {
+		f.lostByPayer = make(map[common.Address]time.Time)
+	}
+	f.lostByPayer[payer] = now.Add(2 * time.Minute)
+}
+
+func (f *Facilitator) takePayerLoss(payer common.Address) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	expires, present := f.lostByPayer[payer]
+	delete(f.lostByPayer, payer)
+	return present && f.clock.Now().Before(expires)
+}
+
 // setScenario handles POST /_scenario. Unknown keys, unknown names and negative counts are 400 so a typo
 // in a fault test fails loudly instead of running the happy path.
 func (h *handler) setScenario(c *gin.Context) {
@@ -88,6 +115,14 @@ func (h *handler) setScenario(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_count", "message": "count must be >= 0"})
 		return
 	}
-	h.fac.SetScenario(s, req.Count)
-	c.JSON(http.StatusOK, ScenarioRequest{Name: string(s), Count: req.Count})
+	if req.Payer != "" {
+		if s != ScenarioSettleLostResponse || req.Count != 1 || !common.IsHexAddress(req.Payer) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_payer_scenario"})
+			return
+		}
+		h.fac.armPayerLoss(common.HexToAddress(req.Payer))
+	} else {
+		h.fac.SetScenario(s, req.Count)
+	}
+	c.JSON(http.StatusOK, req)
 }

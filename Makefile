@@ -45,7 +45,7 @@ DEV_SECRETS_ENV := AGENTPAY_MASTER_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 	AGENTPAY_ADMIN_TOKEN='dev-admin-token'
 
 .PHONY: help all fmt fmt-check lint vet test test-integration race build up down migrate audit clean \
-	agent-venv agent-fmt agent-lint agent-test agent-demo testnet-smoke kind-up k8s-secrets deploy-kind
+	agent-venv agent-fmt agent-lint agent-test agent-demo testnet-smoke kind-up k8s-secrets deploy-kind demo
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -133,6 +133,9 @@ migrate: ## Apply database migrations (agentpayd migrate)
 
 audit: ## Check ledger, budget and payment invariants INV-1..INV-6
 	cd $(BACKEND_DIR) && DATABASE_URL='$(DATABASE_URL)' go run ./cmd/agentpayd audit
+
+demo: ## Run the four demo scenarios against a running DEMO_MODE=true mock API
+	@cd $(BACKEND_DIR) && AGENTPAY_BASE_URL='$(AGENTPAY_BASE_URL)' AGENTPAY_ADMIN_TOKEN="$${AGENTPAY_ADMIN_TOKEN:-dev-admin-token}" go run ./cmd/agentpayd demo
 
 agent-venv: $(AGENT_VENV)/.installed ## Create apps/agent/.venv (Python 3.12) with the dev extras
 

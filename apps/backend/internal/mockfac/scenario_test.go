@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/mockfac"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/x402"
@@ -190,6 +191,38 @@ func TestScenarioSettleLostResponse(t *testing.T) {
 		t.Fatalf("settle_lost_response = %v, want EOF", err)
 	}
 	assertScenarioSettlement(t, r, fac, req)
+}
+
+func TestScenarioSettleLostResponseScopedToPayer(t *testing.T) {
+	r, fac, _ := newTestRouter(t, withScenarios)
+	key := testKey(t)
+	target := signedRequest(t, key, 5, nil)
+	payer := target.PaymentPayload.Payload.Authorization.From
+	body := mockfac.ScenarioRequest{Name: string(mockfac.ScenarioSettleLostResponse), Count: 1, Payer: payer}
+	var ack mockfac.ScenarioRequest
+	if status := do(t, r, http.MethodPost, "/_scenario", body, &ack); status != 200 || ack != body {
+		t.Fatalf("arm scoped fault = %d %+v", status, ack)
+	}
+	otherKey, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply x402.SettlementResponse
+	if status := do(t, r, http.MethodPost, "/settle", signedRequest(t, otherKey, 6, nil), &reply); status != 200 || !reply.Success {
+		t.Fatalf("unrelated payer affected by scoped fault: %d %+v", status, reply)
+	}
+	server := httptest.NewServer(r)
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := settleOverHTTP(t, ctx, server, target); !errors.Is(err, io.EOF) {
+		t.Fatalf("scoped loss = %v, want EOF", err)
+	}
+	assertScenarioSettlement(t, r, fac, target)
+	var next x402.SettlementResponse
+	if status := do(t, r, http.MethodPost, "/settle", signedRequest(t, key, 7, nil), &next); status != 200 || !next.Success {
+		t.Fatalf("scoped fault was not consumed: %d %+v", status, next)
+	}
 }
 
 func setScenario(t *testing.T, r http.Handler, scenario mockfac.Scenario, count int) {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"golang.org/x/sync/errgroup"
@@ -86,6 +87,8 @@ type Deps struct {
 	Policies      *policyapi.Handler
 	AdminPayments *adminpayments.Handler
 	Stats         *statsapi.Handler
+	// DemoRoutes registers sandbox-only admin routes when enabled.
+	DemoRoutes func(*gin.RouterGroup)
 	// PurchaseLimiter checks authenticated purchase POSTs. nil disables rate limiting.
 	PurchaseLimiter ratelimit.Limiter
 
@@ -241,6 +244,9 @@ func (a *App) apiServer() *Server {
 		}
 		if a.deps.Policies != nil {
 			a.deps.Policies.Register(rt.Admin)
+		}
+		if a.deps.DemoRoutes != nil && a.deps.Config.DemoMode && a.deps.Config.Facilitator == config.FacilitatorMock {
+			a.deps.DemoRoutes(rt.Admin)
 		}
 		if a.deps.Agents != nil {
 			agent.NewHandler(a.deps.Agents).Register(rt.Admin)

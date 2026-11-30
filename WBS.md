@@ -54,10 +54,10 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 14/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 6/10 | 0.5 | In progress | `v0.4.0` |
-| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 13/25 | 1 | In progress | `v0.5.0` |
+| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 21/25 | 1 | In progress | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 8/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **108/173** | **6.5** | | |
+| **Total** | | **116/173** | **6.5** | | |
 
 ---
 
@@ -235,17 +235,17 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [x] 5.3.3 Transactions: filtered list → matches wireframes Transactions (#34)
   - [x] 5.3.4 Payment detail: state timeline, x402 details, ledger lines, tx hash linked to sepolia.basescan.org → matches wireframes Payment detail (#34)
 - [ ] **5.4 Demo runner (internal/demo, D-51)**
-  - [ ] 5.4.1 `internal/demo` package, constructed only when `DEMO_MODE=true` (sandbox config only; default `false`), with a dedicated demo agent driving the **real** `POST /v1/purchases` path → `TestDemoModeOffByDefault` (flag unset: no runner, demo routes return 404)
-  - [ ] 5.4.2 Scenario model: each scenario is a pure script of steps plus expected outcomes; a pure `Compare(expected, observed) []Check` gives one pass/fail per expected outcome; every scenario ends with the INV-1..INV-6 audit as a check → `TestCompareOutcomes` table
-  - [ ] 5.4.3 `research-agent`: $1.00 budget, per-purchase max $0.50; buys market data, news and sentiment ($0.22 = `220000` units); the $0.80 premium report is `DENIED` by the per-purchase max with no ledger rows → `TestDemoResearchAgent` (integration)
-  - [ ] 5.4.4 `duplicate-retry`: the same `Idempotency-Key` and body sent 5× → one payment, one settle at mockfacilitator, five identical responses → `TestDemoDuplicateRetry` (integration)
-  - [ ] 5.4.5 `concurrent-burst`: 50 parallel $0.05 purchases on a $0.20 budget → exactly 4 `SETTLED`, the rest `insufficient_budget`, `reserved + spent ≤ limit` → `TestDemoConcurrentBurst` (integration)
+  - [x] 5.4.1 `internal/demo` package, constructed only when `DEMO_MODE=true` (sandbox config only; default `false`), with a dedicated demo agent driving the **real** `POST /v1/purchases` path → `TestDemoModeOffByDefault` (flag unset: no runner, demo routes return 404) (#38)
+  - [x] 5.4.2 Scenario model: each scenario is a pure script of steps plus expected outcomes; a pure `Compare(expected, observed) []Check` gives one pass/fail per expected outcome; every scenario ends with the INV-1..INV-6 audit as a check → `TestCompareOutcomes` table (#38)
+  - [x] 5.4.3 `research-agent`: $1.00 budget, per-purchase max $0.50; buys market data, news and sentiment ($0.22 = `220000` units); the $0.80 premium report is `DENIED` by the per-purchase max with no ledger rows → `TestDemoResearchAgent` (integration) (#38)
+  - [x] 5.4.4 `duplicate-retry`: the same `Idempotency-Key` and body sent 5× → one payment, one settle at mockfacilitator, five identical responses → `TestDemoDuplicateRetry` (integration) (#38)
+  - [x] 5.4.5 `concurrent-burst`: 50 parallel $0.05 purchases on a $0.20 budget → exactly 4 `SETTLED`, the rest `insufficient_budget`, `reserved + spent ≤ limit` → `TestDemoConcurrentBurst` (integration) (#38)
   - [ ] 5.4.6 `settlement-timeout`: mockfacilitator `settle_lost_response` → payment `UNKNOWN` with the budget still reserved, then the reconciler (via `reconcile-trigger`) resolves it to `SETTLED`, one settlement → `TestDemoSettlementTimeout` (integration)
-  - [ ] 5.4.7 Admin endpoints `POST /v1/admin/demo/reset` (fresh demo agent + budget) and `POST /v1/admin/demo/scenarios/{name}` (returns the run with its checks; unknown name 404), registered only in demo mode → handler tests
+  - [x] 5.4.7 Admin endpoints `POST /v1/admin/demo/reset` (fresh demo agent + budget) and `POST /v1/admin/demo/scenarios/{name}` (returns the run with its checks; unknown name 404), registered only in demo mode → handler tests (#38)
 - [ ] **5.5 Demo screen, `make demo` and CI smoke**
-  - [ ] 5.5.1 Demo screen: scenario buttons and reset, live payment feed (fed by the `stats` consumer), budget bar, per-check pass/fail list → matches wireframes Demo; screenshot of each scenario passing
-  - [ ] 5.5.2 `make demo`: against a running stack, resets and runs the four scenarios through the admin endpoints, prints every check, exits non-zero on any failed check → all four pass on `make up`; a planted wrong expectation (5 settles in `concurrent-burst`) exits non-zero
-  - [ ] 5.5.3 `pr.yml` demo smoke job: compose stack with `DEMO_MODE=true` and mockfacilitator, `make demo`, then `make audit` → job green
+  - [ ] 5.5.1 Demo screen: scenario buttons and reset, live payment feed (fed by the `stats` consumer), budget bar, per-check pass/fail list → matches wireframes Demo; screenshot of each scenario passing; [live 375 px run](docs/evidence/demo-sandbox-375px.png) (#38), event-fed UI remains pending
+  - [x] 5.5.2 `make demo`: against a running stack, resets and runs the four scenarios through the admin endpoints, prints every check, exits non-zero on any failed check → all four pass on `make up`; a planted wrong expectation (5 settles in `concurrent-burst`) exits non-zero (#38)
+  - [x] 5.5.3 `pr.yml` demo smoke job: compose stack with `DEMO_MODE=true` and mockfacilitator, `make demo`, then `make audit` → job green (#38)
 - [ ] **5.6 Docs sync and exit review**
   - [ ] 5.6.1 Walk every screen against wireframes.md and its endpoint index, and the demo endpoints against api-design.md; update them where the build differs → diff reviewed, screenshots linked
   - [ ] 5.6.2 M5 exit review: link evidence, update CHANGELOG.md and memory.md, tag `v0.5.0` → all criteria linked, tag exists

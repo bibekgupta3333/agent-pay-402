@@ -1,5 +1,5 @@
 // Command agentpayd is the AgentPay process: one image, run as api, gateway,
-// worker, all, or the one-shot migrate and audit subcommands (D-01). Logic lives in internal/app;
+// worker, all, or the one-shot migrate, audit and demo subcommands (D-01). Logic lives in internal/app;
 // this file only wires real dependencies.
 package main
 
@@ -66,6 +66,9 @@ func run() int {
 	}
 	if cmd.Mode == app.ModeAudit {
 		return runAudit()
+	}
+	if cmd.Mode == app.ModeDemo {
+		return runDemo()
 	}
 
 	// Config errors never echo secret values (internal/config), so printing them is safe.
@@ -149,10 +152,7 @@ func run() int {
 		defer httpClient.CloseIdleConnections()
 		chain = reconcile.NewRPCReader(chainRPC{client}, 0)
 	}
-	if err := configurePurchases(cmd.Mode, pool, &deps, chain, statsCache); err != nil {
-		log.ErrorContext(ctx, "configure purchases", "err", err)
-		return 1
-	}
+
 	migrator := store.NewMigrator(pool, migrations.FS, log)
 	latest, err := migrator.LatestVersion()
 	if err != nil {
@@ -161,22 +161,29 @@ func run() int {
 	}
 	deps.Migrator = migrator
 	deps.ReadinessCheck = app.SchemaCheck(schemaVersion(pool), latest)
+	db := store.New(pool)
+	var agentDeps agent.ServiceDeps
 	if cmd.Mode != app.ModeWorker {
 		if cmd.Mode == app.ModeGateway || cmd.Mode == app.ModeAll {
 			deps.GatewayNonceClaims = gateway.NewPostgresNonceClaims(pool)
 		}
 		agents := agent.NewPostgresRepository(pool)
 		deps.AgentKeys = agents // D-20: agent keys are looked up by sha256(key)
-		deps.Agents, err = agent.NewService(agent.ServiceDeps{
-			Tx: store.New(pool), Repo: agents, MasterKey: cfg.MasterKey, // D-21: seals each wallet key
-			Clock: clock.System{}, Rand: rand.Reader, Log: log,
-		})
+		agentDeps = agent.ServiceDeps{
+			Tx: db, Repo: agents, MasterKey: cfg.MasterKey, // D-21: seals each wallet key
+			Clock: deps.Clock, Rand: rand.Reader, Log: log,
+		}
+		deps.Agents, err = agent.NewService(agentDeps)
 		if err != nil {
 			log.ErrorContext(ctx, "agent service", "err", err)
 			return 1
 		}
 	}
 
+	if err := configurePurchases(cmd.Mode, db, &deps, chain, agentDeps, statsCache); err != nil {
+		log.ErrorContext(ctx, "configure purchases", "err", err)
+		return 1
+	}
 	a, err := app.New(deps)
 	if err != nil {
 		log.ErrorContext(ctx, "startup failed", "err", err)
@@ -190,10 +197,11 @@ func run() int {
 	return 0
 }
 
-func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps, chain *reconcile.RPCReader, statsCache cache.Cache) error {
+func configurePurchases(mode app.Mode, db *store.Store, deps *app.Deps, chain *reconcile.RPCReader, agents agent.ServiceDeps, statsCache cache.Cache) error {
 	if mode != app.ModeAPI && mode != app.ModeAll && mode != app.ModeWorker {
 		return nil
 	}
+	pool := db.Pool()
 	paymentSigner, err := signer.NewEncryptedSigner(signer.NewPostgresKeyStore(pool), deps.Config.MasterKey, deps.Log)
 	if err != nil {
 		return err
@@ -203,7 +211,7 @@ func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps, chain
 	if err != nil {
 		return err
 	}
-	keys := idempotency.New(store.New(pool), deps.Clock)
+	keys := idempotency.New(db, deps.Clock)
 	budgets := budget.New(ledger.New(pool), deps.Clock)
 	paymentStore := purchase.NewFinancialPostgres(pool, budgets, keys).WithPolicy(
 		func(ctx context.Context, tx pgx.Tx, agentID string, amount money.Amount) (policy.Decision, error) {
@@ -218,8 +226,13 @@ func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps, chain
 	})
 	if mode == app.ModeAPI || mode == app.ModeAll {
 		deps.Purchases = financial
-		deps.Budgets = budgetapi.NewHandlerWithClock(store.New(pool), budgets, keys, deps.Clock)
+		deps.Budgets = budgetapi.NewHandlerWithClock(db, budgets, keys, deps.Clock)
 		deps.Policies = policyapi.NewHandler(pool, deps.Clock)
+		if deps.Config.DemoMode && deps.Config.Facilitator == config.FacilitatorMock {
+			if err := configureDemo(deps, db, budgets, agents); err != nil {
+				return err
+			}
+		}
 	}
 	if mode == app.ModeWorker || mode == app.ModeAll {
 		deps.PurgeExpiredKeys = keys.PurgeExpired

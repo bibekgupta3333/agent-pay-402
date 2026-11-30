@@ -9,3 +9,5 @@ Basescan links are enabled only when `NEXT_PUBLIC_AGENTPAY_FACILITATOR=public`. 
 Run `npm run lint`, `npm test`, and `npm run build` to verify the app.
 
 The Agents screen supports registration, status changes, and sandbox top-ups. The policy view reads the agent's current limits when available. Cross-origin status changes and funding require the API to allow the `If-Match` and `Idempotency-Key` request headers, respectively.
+
+To show Demo, set `NEXT_PUBLIC_AGENTPAY_DEMO_MODE=true` before starting or building the web app and `DEMO_MODE=true` on the sandbox API. Leave both flags off for other environments. The live feed looks for one newly active demo agent while a run is pending and switches to the agent ID in the final response. If the identity is ambiguous or the agent list is incomplete, the feed waits for the final response.

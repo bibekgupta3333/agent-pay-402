@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
-import styles from "../shell.module.css";
+import { notFound } from "next/navigation";
+import { demoEnabled } from "../../lib/demo";
+import { DemoScreen } from "./demo-screen";
 
 export const metadata: Metadata = { title: "Demo" };
 
 export default function DemoPage() {
-  return (
-    <>
-      <h1>Demo</h1>
-      <p className={styles.placeholder}>Sandbox demo scenarios will appear here.</p>
-    </>
-  );
+  if (!demoEnabled) notFound();
+  return <DemoScreen />;
 }

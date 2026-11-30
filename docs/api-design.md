@@ -319,8 +319,8 @@ write ledger entries in one transaction in that design (D-31).
 | `POST /reconciliation/{payment_id}/recheck` † (planned) | Payment detail's **Recheck** button, shown only for `UNKNOWN` | Queries `authorizationState` now and applies the D-18 rules; inconclusive ⇒ unchanged (`200` with current state). Not `UNKNOWN` ⇒ `409 invalid_state`. No manual resolve exists (D-17) |
 | `GET /stats/overview` | KPI tiles | `?days=7` (1–90) |
 | `GET /stats/volume` | Daily settled volume | `?days=7` ⇒ `[{date, volume, tx_count}]`, UTC days, zero-filled |
-| `POST /demo/reset` † (planned) | Fresh demo agent + budget (D-51) | `DEMO_MODE` only (else `404`). §3.4 |
-| `POST /demo/scenarios/{name}` † (planned) | Run one demo scenario, return steps and checks (D-51) | `DEMO_MODE` only. §3.4 |
+| `POST /demo/reset` † | Fresh demo agent + budget (D-51) | `DEMO_MODE` only (else `404`). §3.4 |
+| `POST /demo/scenarios/{name}` † | Run one demo scenario, return steps and checks (D-51) | `DEMO_MODE` only. §3.4 |
 
 Each agent view includes `id`, `name`, `status`, `version`, `wallet_address`, `created_at` and `updated_at`.
 The create response also includes the wallet address at the top level and reveals the key once. `PATCH`
@@ -381,7 +381,7 @@ Two rules only, plus the agent's `active`/`paused` status (D-22). Omitted or `nu
 
 ### 3.4 Demo (D-51)
 
-Registered only when `DEMO_MODE=true` (sandbox config); otherwise both paths return `404 not_found`. One run at a
+Registered only when `DEMO_MODE=true` and `FACILITATOR=mock`; otherwise both paths return `404 not_found`. One run at a
 time: a second call while one runs gets `409 demo_in_progress`. Scenario names: `research-agent`, `duplicate-retry`,
 `concurrent-burst`, `settlement-timeout` (steps and expectations: system-design.md §11). Unknown name ⇒ `404
 not_found`.
@@ -395,7 +395,7 @@ resets with its own budget first.
 {
   "agent": { "id": "0193a0d1-0000-7000-8000-00000000d001", "name": "demo-7", "status": "active" },
   "budget": { "limit": "1000000", "reserved": "0", "spent": "0", "available": "1000000" },
-  "policy": { "per_tx_max": "500000", "daily_limit": "5000000" },
+  "policy": { "per_purchase_max": "500000", "daily_limit": "5000000" },
   "previous_agent_id": "0193a0c9-0000-7000-8000-00000000c901"
 }
 ```

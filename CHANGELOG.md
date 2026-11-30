@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Add the opt-in mock sandbox demo with four payment scenarios, pass/fail checks, a dashboard, and a CLI and CI smoke run.
+
 - Publish sandbox payment outcomes from a transactional outbox to NATS JetStream. Durable worker consumers refresh stats, wake reconciliation and record delivery outcomes.
 
 - Add repeatable local kind targets to build and load images, apply the sandbox Secret, and install both Helm releases.

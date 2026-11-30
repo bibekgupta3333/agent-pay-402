@@ -69,13 +69,20 @@ func TestConfigDefaults(t *testing.T) {
 
 func TestConfigOverrides(t *testing.T) {
 	c, err := Load(env(map[string]string{
-		"FACILITATOR": "public", "DEMO_MODE": "true", "LOG_LEVEL": "debug", "API_ADDR": ":9000",
+		"FACILITATOR": "mock", "DEMO_MODE": "true", "LOG_LEVEL": "debug", "API_ADDR": ":9000",
 	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.Facilitator != FacilitatorPublic || !c.DemoMode || c.LogLevel != slog.LevelDebug || c.APIAddr != ":9000" {
+	if c.Facilitator != FacilitatorMock || !c.DemoMode || c.LogLevel != slog.LevelDebug || c.APIAddr != ":9000" {
 		t.Fatalf("overrides not applied: %+v", c)
+	}
+}
+
+func TestConfigRejectsDemoWithPublicFacilitator(t *testing.T) {
+	_, err := Load(env(map[string]string{"FACILITATOR": "public", "DEMO_MODE": "true"}))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "DEMO_MODE requires FACILITATOR=mock") {
+		t.Fatalf("public demo config returned %v", err)
 	}
 }
 

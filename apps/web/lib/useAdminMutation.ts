@@ -10,7 +10,7 @@ export function useAdminMutation() {
 
   useEffect(() => () => current.current?.abort(), []);
 
-  async function run<T>(request: (signal: AbortSignal) => Promise<T>, receive: (value: T) => void) {
+  async function run<T>(request: (signal: AbortSignal) => Promise<T>, receive?: (value: T) => void) {
     if (current.current) return;
     const controller = new AbortController();
     current.current = controller;
@@ -18,7 +18,7 @@ export function useAdminMutation() {
     setError(undefined);
     try {
       const value = await request(controller.signal);
-      if (!controller.signal.aborted) receive(value);
+      if (!controller.signal.aborted) receive?.(value);
     } catch (problem) {
       if (!controller.signal.aborted) {
         setError(problem instanceof ApiError ? problem : new ApiError(

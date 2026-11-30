@@ -54,6 +54,10 @@ function useAdminSession() {
   return context;
 }
 
+export function useAdminApi() {
+  return useAdminSession().state.session?.api;
+}
+
 export function SignOut() {
   const { state, signOut } = useAdminSession();
   if (!state.session) return null;

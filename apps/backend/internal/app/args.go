@@ -16,6 +16,7 @@ const (
 	ModeAll     Mode = "all"
 	ModeMigrate Mode = "migrate"
 	ModeAudit   Mode = "audit"
+	ModeDemo    Mode = "demo"
 )
 
 // Usage is printed to stderr when the command line is wrong.
@@ -28,6 +29,7 @@ modes:
   all       api, gateway and worker in one process
   migrate   apply database migrations and exit
   audit     check ledger and payment invariants and exit
+  demo      run all scenarios against the running mock API and exit
 `
 
 // ErrUsage means the command line is wrong; the caller prints Usage and exits 2.
@@ -54,7 +56,7 @@ func ParseArgs(args []string) (Command, error) {
 		return Command{}, fmt.Errorf("%w: want exactly one mode, got %d arguments", ErrUsage, len(args))
 	}
 	switch m := Mode(args[0]); m {
-	case ModeAPI, ModeGateway, ModeWorker, ModeAll, ModeMigrate, ModeAudit:
+	case ModeAPI, ModeGateway, ModeWorker, ModeAll, ModeMigrate, ModeAudit, ModeDemo:
 		return Command{Mode: m}, nil
 	default:
 		return Command{}, fmt.Errorf("%w: unknown mode %q", ErrUsage, args[0])
