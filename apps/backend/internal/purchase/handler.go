@@ -32,12 +32,13 @@ func NewHandler(service API) *Handler {
 	return &Handler{service: service}
 }
 
-// Register mounts POST /purchases and GET /purchases/:id on the agent-authenticated group.
-func (h *Handler) Register(agent *gin.RouterGroup) {
+// Register mounts the purchase routes on the agent-authenticated group.
+// beforeCreate middleware runs only on POST, before the purchase handler.
+func (h *Handler) Register(agent *gin.RouterGroup, beforeCreate ...gin.HandlerFunc) {
 	if agent == nil {
 		return
 	}
-	agent.POST("/purchases", h.Create)
+	agent.POST("/purchases", append(beforeCreate, h.Create)...)
 	agent.GET("/purchases/:id", h.Get)
 }
 

@@ -50,6 +50,9 @@ func TestConfigDefaults(t *testing.T) {
 			t.Errorf("%s = %q, want %q", ch.name, ch.got, ch.want)
 		}
 	}
+	if c.RateLimitRate != 5 || c.RateLimitBurst != 20 {
+		t.Errorf("rate limits = %d/%d, want 5/20", c.RateLimitRate, c.RateLimitBurst)
+	}
 	if c.DemoMode {
 		t.Error("DemoMode defaults to true, want false")
 	}
@@ -258,6 +261,21 @@ func TestConfigRejectsBadFacilitatorURL(t *testing.T) {
 		}
 		if err != nil && strings.Contains(err.Error(), "pass") {
 			t.Errorf("error leaks URL credentials: %v", err)
+		}
+	}
+}
+
+func TestConfigRateLimits(t *testing.T) {
+	c, err := Load(env(map[string]string{"RATE_LIMIT_RATE": "7", "RATE_LIMIT_BURST": "100"}))
+	if err != nil || c.RateLimitRate != 7 || c.RateLimitBurst != 100 {
+		t.Fatalf("Load rate limits = %d/%d, %v, want 7/100", c.RateLimitRate, c.RateLimitBurst, err)
+	}
+	for _, name := range []string{"RATE_LIMIT_RATE", "RATE_LIMIT_BURST"} {
+		for _, value := range []string{"0", "-1", "1.2", "4294967296"} {
+			_, err := Load(env(map[string]string{name: value}))
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s=%s: %v, want ErrInvalid naming the variable", name, value, err)
+			}
 		}
 	}
 }

@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -68,12 +70,10 @@ func AdminView(s Service, gatewayBase string) AdminServiceJSON {
 
 // Handler serves the read-only catalog (D-24). There are no write routes: the catalog changes
 // only by migration.
-//
-// TODO(D-42): put a 60 s cache.Cache in front of List/Get once the Redis cache lands; Redis
-// down must fall through to the repository.
 type Handler struct {
 	repo        Repository
 	gatewayBase string
+	listCache   ListCache
 }
 
 // NewHandler panics on a nil repository (a wiring bug). gatewayBase is the public base URL of
@@ -83,6 +83,15 @@ func NewHandler(repo Repository, gatewayBase string) *Handler {
 		panic("catalog.NewHandler: nil Repository")
 	}
 	return &Handler{repo: repo, gatewayBase: gatewayBase}
+}
+
+// ListCache loads or returns the serialized agent-facing catalog response.
+type ListCache func(ctx context.Context, load func(context.Context) ([]byte, error)) ([]byte, error)
+
+// WithListCache configures the cache for the agent service list before registering routes.
+func (h *Handler) WithListCache(cache ListCache) *Handler {
+	h.listCache = cache
+	return h
 }
 
 // Register mounts GET /v1/services, GET /v1/services/:id (agent key) and GET /v1/admin/services
@@ -99,16 +108,31 @@ func (h *Handler) Register(agent, admin *gin.RouterGroup) {
 
 // List returns every service in the agent view.
 func (h *Handler) List(c *gin.Context) {
-	services, err := h.repo.List(c.Request.Context())
+	ctx := c.Request.Context()
+	var body []byte
+	var err error
+	if h.listCache != nil {
+		body, err = h.listCache(ctx, h.loadList)
+	} else {
+		body, err = h.loadList(ctx)
+	}
 	if err != nil {
 		httpapi.Abort(c, httpapi.Internal(err))
 		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
+}
+
+func (h *Handler) loadList(ctx context.Context) ([]byte, error) {
+	services, err := h.repo.List(ctx)
+	if err != nil {
+		return nil, err
 	}
 	out := ListJSON[ServiceJSON]{Data: make([]ServiceJSON, 0, len(services))}
 	for _, s := range services {
 		out.Data = append(out.Data, AgentView(s, h.gatewayBase))
 	}
-	c.JSON(http.StatusOK, out)
+	return json.Marshal(out)
 }
 
 // Get returns one service in the agent view, or 404 not_found.

@@ -16,11 +16,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/app"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budget"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budgetapi"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/cache"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
@@ -29,6 +31,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/idempotency"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ledger"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ratelimit"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/signer"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/version"
@@ -89,6 +92,25 @@ func run() int {
 			return 1
 		}
 		deps.Facilitator = pay
+	}
+	if cmd.Mode == app.ModeAPI || cmd.Mode == app.ModeAll {
+		opts, err := redis.ParseURL(cfg.RedisURL)
+		if err != nil {
+			// Parser errors can contain the input URL and its credentials.
+			log.ErrorContext(ctx, "invalid REDIS_URL")
+			return 1
+		}
+		opts.ContextTimeoutEnabled = true
+		opts.MaxRetries = -1 // a retried Lua check can consume a second token
+		opts.DialerRetries = 1
+		client := redis.NewClient(opts) // connect lazily so Redis is never required for startup
+		defer func() {
+			if err := client.Close(); err != nil {
+				log.WarnContext(ctx, "close Redis client", "err", err)
+			}
+		}()
+		deps.PurchaseLimiter = ratelimit.NewRedisLimiter(client)
+		deps.CatalogCache = cache.NewRedisCache(client)
 	}
 	pool, err := store.NewPool(ctx, cfg.DatabaseURL)
 	if err != nil {

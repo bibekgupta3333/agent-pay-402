@@ -50,6 +50,12 @@ var (
 	ErrNetworkNotOK = errors.New("network not allowed (D-06: only " + NetworkBaseSepolia + ")")
 )
 
+// DefaultRateLimitRate and DefaultRateLimitBurst apply per agent (D-42).
+const (
+	DefaultRateLimitRate  uint32 = 5
+	DefaultRateLimitBurst uint32 = 20
+)
+
 const masterKeyVar = "AGENTPAY_MASTER_KEY"
 
 // LookupFunc reads one variable. os.LookupEnv satisfies it; tests pass a map lookup.
@@ -58,13 +64,15 @@ type LookupFunc func(key string) (string, bool)
 // Config is the typed process configuration. Build it with Load.
 // Printing or logging a Config never shows secrets or URL passwords.
 type Config struct {
-	DatabaseURL string
-	RedisURL    string
-	NATSURL     string
-	MasterKey   Secret // decoded AGENTPAY_MASTER_KEY, MasterKeySize bytes
-	AdminToken  Secret
-	APIAddr     string
-	GatewayAddr string
+	DatabaseURL    string
+	RedisURL       string
+	RateLimitRate  uint32 // tokens per second
+	RateLimitBurst uint32
+	NATSURL        string
+	MasterKey      Secret // decoded AGENTPAY_MASTER_KEY, MasterKeySize bytes
+	AdminToken     Secret
+	APIAddr        string
+	GatewayAddr    string
 	// GatewayInternalURL is the base URL used by the purchase processor inside the stack.
 	GatewayInternalURL string
 	// GatewayPublicURL is the gateway's base URL as agents reach it (GATEWAY_PUBLIC_URL).
@@ -108,6 +116,16 @@ func Load(lookup LookupFunc) (Config, error) {
 	c.FacilitatorURL = get("FACILITATOR_URL", def)
 
 	var errs []error
+	readLimit := func(name string, fallback uint32) uint32 {
+		value, err := strconv.ParseUint(get(name, strconv.FormatUint(uint64(fallback), 10)), 10, 32)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: want a positive 32-bit integer: %w", name, ErrInvalid))
+			return fallback
+		}
+		return uint32(value)
+	}
+	c.RateLimitRate = readLimit("RATE_LIMIT_RATE", DefaultRateLimitRate)
+	c.RateLimitBurst = readLimit("RATE_LIMIT_BURST", DefaultRateLimitBurst)
 	skip := map[string]bool{}
 	if raw := get(masterKeyVar, ""); raw != "" {
 		key, err := base64.StdEncoding.DecodeString(raw)
@@ -140,6 +158,12 @@ func (c Config) Validate() error { return errors.Join(c.validate(nil)...) }
 
 func (c Config) validate(skip map[string]bool) []error {
 	var errs []error
+	if c.RateLimitRate == 0 {
+		errs = append(errs, fmt.Errorf("RATE_LIMIT_RATE: want a positive integer: %w", ErrInvalid))
+	}
+	if c.RateLimitBurst == 0 {
+		errs = append(errs, fmt.Errorf("RATE_LIMIT_BURST: want a positive integer: %w", ErrInvalid))
+	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, fmt.Errorf("DATABASE_URL: %w", ErrMissing))
 	}
@@ -212,6 +236,8 @@ func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("database_url", RedactURL(c.DatabaseURL)),
 		slog.String("redis_url", RedactURL(c.RedisURL)),
+		slog.Uint64("rate_limit_rate", uint64(c.RateLimitRate)),
+		slog.Uint64("rate_limit_burst", uint64(c.RateLimitBurst)),
 		slog.String("nats_url", RedactURL(c.NATSURL)),
 		slog.String("api_addr", c.APIAddr),
 		slog.String("gateway_addr", c.GatewayAddr),

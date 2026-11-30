@@ -87,10 +87,8 @@ Catalog addresses and admin agent wallet addresses are lowercase hex. The purcha
 
 ### 1.5 Rate limits and caching (D-42)
 
-The following rate limits and caches are planned.
-
-Each agent key has a token bucket in Redis (one Lua script, refilled per second). Only agent routes (`/v1/*` minus
-`/v1/admin/*`) are limited; the gateway and admin API are not. Every limited response carries the IETF
+Each agent has a token bucket in Redis (one Lua script, refilled per second). It applies to authenticated
+`POST /v1/purchases` before idempotency runs. Every limited response carries the
 `RateLimit-*` headers; a refused request gets `429 rate_limited`:
 
 ```http
@@ -103,14 +101,13 @@ RateLimit-Reset: 2
 ```
 
 - `RateLimit-Limit` = bucket size, `RateLimit-Remaining` = tokens left, `RateLimit-Reset` = seconds until a token is
-  free. Defaults (config): 20 burst, 5 requests/s per agent.
+  free. Configure `RATE_LIMIT_BURST` (default 20) and `RATE_LIMIT_RATE` (default 5 per second).
 - A `429` is returned **before** idempotency or policy run, so nothing is stored and a retry with the same
   `Idempotency-Key` is safe.
 - **Redis down ⇒ fail open:** the request is allowed without `RateLimit-*` headers, logged, and counted in
-  `agentpay_ratelimit_failopen_total`. The D-12 budget still caps spend.
-- Caches: `GET /v1/services` (and `/{id}`) 60 s TTL only, no invalidation: the catalog changes only by migration
-  (D-24, D-42). `/v1/admin/stats/*` 30 s TTL.
-  Redis down ⇒ read Postgres directly. Budgets, idempotency and payments are never cached.
+  `agentpay_ratelimit_fail_open_total`. The D-12 budget still caps spend.
+- `GET /v1/services` uses a 60-second TTL and falls back to Postgres on cache failure. Purchases, the gateway, and
+  the single-service route read the catalog directly. The admin stats cache is planned for M5.
 
 ### 1.6 Pagination
 

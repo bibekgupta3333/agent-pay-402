@@ -13,6 +13,7 @@ import (
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budgetapi"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/cache"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
@@ -20,6 +21,7 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ratelimit"
 )
 
 // Shutdown budget (D-49, architecture §6.1). Pods get terminationGracePeriodSeconds: 32,
@@ -38,7 +40,7 @@ type Migrator interface {
 
 // Deps are everything App needs. Config, Log, Clock, NewTicker and After are required.
 type Deps struct {
-	Config    config.Config // only the listen addresses are read here
+	Config    config.Config
 	Log       *slog.Logger
 	Clock     clock.Clock
 	NewTicker TickerFactory
@@ -64,6 +66,8 @@ type Deps struct {
 	// Catalog serves GET /v1/services and /v1/admin/services on the api server (D-24).
 	// nil leaves those routes unmounted (404).
 	Catalog catalog.Repository
+	// CatalogCache serves only the agent catalog list. nil reads the repository directly.
+	CatalogCache cache.Cache
 	// Facilitator verifies and settles x402 payments on the gateway server.
 	// nil leaves paid routes unmounted (used by API-only deployments and tests).
 	Facilitator facilitator.Facilitator
@@ -72,6 +76,8 @@ type Deps struct {
 	// Purchases serves POST /v1/purchases and GET /v1/purchases/:id on the api server.
 	Purchases purchase.API
 	Budgets   *budgetapi.Handler
+	// PurchaseLimiter checks authenticated purchase POSTs. nil disables rate limiting.
+	PurchaseLimiter ratelimit.Limiter
 
 	// Optional; zero means the default above.
 	DrainDelay      time.Duration
@@ -201,10 +207,11 @@ func runAll(ctx context.Context, rs ...runner) error {
 func (a *App) apiServer() *Server {
 	return a.server("api", a.deps.Config.APIAddr, a.auth, func(rt *httpapi.Router) {
 		if a.deps.Catalog != nil {
-			catalog.NewHandler(a.deps.Catalog, a.deps.Config.GatewayPublicURL).Register(rt.Agent, rt.Admin)
+			catalog.NewHandler(a.deps.Catalog, a.deps.Config.GatewayPublicURL).
+				WithListCache(a.catalogListCache()).Register(rt.Agent, rt.Admin)
 		}
 		if a.deps.Purchases != nil {
-			purchase.NewHandler(a.deps.Purchases).Register(rt.Agent)
+			purchase.NewHandler(a.deps.Purchases).Register(rt.Agent, a.purchaseMiddleware()...)
 		}
 		if a.deps.Budgets != nil {
 			a.deps.Budgets.Register(rt.Agent, rt.Admin)

@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Add Redis purchase throttling and a 60-second cache for the agent's catalog list. During a Redis outage, the
+  gateway and Postgres budget continue to enforce purchases.
 - Add the Next.js operator shell, shared status and money components, and charts for sandbox data.
 - Use the payment state machine and ledger for new buyer purchases. Persist the authorization before signing and
   submission, recover expired processing leases, and expose budget reading and funding.

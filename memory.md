@@ -2,6 +2,15 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Redis guardrails
+
+- The authenticated purchase route runs one Lua token bucket check before claiming an idempotency key. Redis
+  failure admits the request and emits a log and counter. PostgreSQL still enforces the spending cap.
+- The cache wraps only the rendered catalog list. The buy and seller flows use the catalog's Postgres
+  repository directly, so a stale cache cannot set the payment amount.
+- The disposable Compose outage test settled 22 purchases with Redis stopped. The capped agent's next purchase
+  returned `insufficient_budget`. The catalog and audit remained available.
+
 ## Operator shell
 
 - The operator UI uses Next.js and local components. Amount formatting and SVG chart scaling use BigInt.
