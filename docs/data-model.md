@@ -46,7 +46,8 @@ embedded versions are applied.
 | `0007_gateway_nonce_claims.sql` | M1 | `gateway_nonce_claims`, keyed by `(payer, nonce)`, for durable seller gateway replay protection |
 | `NNNN_gateway_sales.sql` | M1 | `gateway_sales` (seller side) |
 | `NNNN_payments.sql` | M2 | `payments`, `payment_events`, `idempotency_keys` |
-| `NNNN_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings` + balance trigger, `budgets` |
+| `0008_ledger.sql` | M2 | `accounts`, `journal_entries`, `postings`, deferred balance check and agent account creation trigger |
+| `NNNN_budgets.sql` | M2 | Planned budget counters |
 | `NNNN_policy_recon.sql` | M3 | `policies`, reconciler columns on `payments`, `reconciliation_runs`, `reconciliation_results` |
 | `NNNN_outbox.sql` | M4 | `outbox_events` |
 
@@ -267,7 +268,7 @@ CREATE INDEX idempotency_keys_expiry ON idempotency_keys (expires_at);
 `FOR UPDATE` and compare the hash" (lease protocol in system-design.md §4). The `CHECK` on `payments` encodes D-16 at the row level: nothing is signed or submitted without a
 stored nonce and payload.
 
-### 2.5 `NNNN_ledger.sql` (M2)
+### 2.5 Ledger and budgets (M2)
 
 ```sql
 CREATE TABLE accounts (                       -- D-10

@@ -17,6 +17,29 @@ import (
 
 const ledgerRevenueAccount = "merchant:0193a0b0-0000-7000-8000-000000000001:revenue"
 
+func TestAgentCreatesLedgerAccountsInSameTransaction(t *testing.T) {
+	pool := migratedLedgerDB(t)
+	ctx := t.Context()
+	tx := beginLedgerTx(t, pool)
+	const agentID = "0193a0b0-0000-7000-8000-000000000011"
+	if _, err := tx.Exec(ctx, "INSERT INTO agents (id, name) VALUES ($1, 'Ledger agent')", agentID); err != nil {
+		t.Fatalf("insert agent: %v", err)
+	}
+	var accounts int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM accounts
+		WHERE agent_id = $1 AND code IN ('agent:' || $1 || ':available',
+			'agent:' || $1 || ':reserved', 'agent:' || $1 || ':spent')`, agentID).Scan(&accounts)
+	if err != nil || accounts != 3 {
+		t.Fatalf("agent accounts = %d, query error = %v", accounts, err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("roll back agent: %v", err)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM accounts WHERE agent_id IS NOT NULL"); n != 0 {
+		t.Fatalf("found %d agent accounts after rollback", n)
+	}
+}
+
 func TestPostingsAreAppendOnly(t *testing.T) {
 	pool := migratedLedgerDB(t)
 	ctx := t.Context()

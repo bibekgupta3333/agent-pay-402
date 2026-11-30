@@ -68,3 +68,18 @@ INSERT INTO accounts (code, kind, agent_id)
 
 INSERT INTO accounts (code, kind, merchant_id)
   SELECT 'merchant:' || id || ':revenue', 'merchant_revenue', id FROM merchants;
+
+-- D-10: the accounts and their agent commit together.
+CREATE FUNCTION create_agent_ledger_accounts() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE format(
+    'INSERT INTO %I.accounts (code, kind, agent_id)
+       SELECT ''agent:'' || $1 || '':'' || leg, ''agent_'' || leg, $1
+       FROM (VALUES (''available''), (''reserved''), (''spent'')) AS legs(leg)',
+    TG_TABLE_SCHEMA
+  ) USING NEW.id;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER agents_create_ledger_accounts AFTER INSERT ON agents
+  FOR EACH ROW EXECUTE FUNCTION create_agent_ledger_accounts();

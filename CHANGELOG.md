@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Add the append-only double-entry journal, balanced posting builders, and the pure payment transition table.
+  PostgreSQL checks entry balance at commit and provisions ledger accounts when an agent is created.
 - Verify the local mock purchase through Compose and run the Python research demo with an explicit planning estimate.
   Add an opt-in Base Sepolia smoke command for an agent already funded with faucet USDC.
 - Base Sepolia faucet runbook for creating an AgentPay payer, requesting testnet USDC, and verifying its balance.

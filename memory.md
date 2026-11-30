@@ -9,6 +9,14 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   claim and records `UNKNOWN` in this case.
 - A bounded database context lets the API record an outcome after the caller disconnects. A process crash before the
   write still needs the M2 recovery sweep.
+## M2 ledger and payment foundations
+
+- Journal and posting rows reject updates, deletes, and truncation. The deferred PostgreSQL trigger checks each
+  entry that receives postings at commit. The Go builder rejects empty journals before persistence.
+- Migration `0008` backfills ledger accounts. New agent accounts are created in the same transaction as the agent,
+  so a rollback removes both.
+- The payment table is still separate work. The pure transition table can already be checked exhaustively,
+  including final states and reconciler-only exits from `UNKNOWN`.
 
 ## M1 sandbox acceptance
 
