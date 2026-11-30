@@ -101,6 +101,101 @@ func TestUnbalancedEntryFailsAtCommit(t *testing.T) {
 	}
 }
 
+func TestJournalWithoutPostingsFailsAtCommit(t *testing.T) {
+	pool := migratedLedgerDB(t)
+	tx := beginLedgerTx(t, pool)
+	insertLedgerEntry(t, tx)
+
+	pgErr := requireLedgerSQLState(t, tx.Commit(t.Context()), "23514")
+	if pgErr.ConstraintName != "postings_balanced" {
+		t.Fatalf("commit failed on constraint %q, want postings_balanced", pgErr.ConstraintName)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM journal_entries"); n != 0 {
+		t.Fatalf("empty journal persisted: %d entries", n)
+	}
+}
+
+func TestBalancedAppendToCommittedJournalIsRejected(t *testing.T) {
+	pool := migratedLedgerDB(t)
+	ctx := t.Context()
+	tx := beginLedgerTx(t, pool)
+	entry := insertLedgerEntry(t, tx)
+	insertLedgerPosting(t, tx, entry, "chain:inbound", -50_000)
+	insertLedgerPosting(t, tx, entry, ledgerRevenueAccount, 50_000)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit original journal: %v", err)
+	}
+
+	_, err := pool.Exec(ctx, `
+INSERT INTO postings (entry_id, account_id, amount)
+SELECT $1, id, CASE WHEN code = 'chain:inbound' THEN -1 ELSE 1 END
+FROM accounts WHERE code IN ('chain:inbound', $2)`, entry, ledgerRevenueAccount)
+	pgErr := requireLedgerSQLState(t, err, "23001")
+	if pgErr.ConstraintName != "postings_creation_transaction" {
+		t.Fatalf("append failed on constraint %q, want postings_creation_transaction", pgErr.ConstraintName)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM postings"); n != 2 {
+		t.Fatalf("postings after rejected append = %d, want 2", n)
+	}
+}
+
+func TestLedgerPostingsAcrossSavepoints(t *testing.T) {
+	pool := migratedLedgerDB(t)
+	ctx := t.Context()
+	tx := beginLedgerTx(t, pool)
+
+	headerTx, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The DB must replace an explicit transaction ID supplied by the writer.
+	var entry int64
+	if err := headerTx.QueryRow(ctx, `
+INSERT INTO journal_entries (kind, created_xid) VALUES ('sale', '0')
+RETURNING id`).Scan(&entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := headerTx.Commit(ctx); err != nil {
+		t.Fatalf("release header savepoint: %v", err)
+	}
+
+	legsTx, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertLedgerPosting(t, legsTx, entry, "chain:inbound", -50_000)
+	if err := legsTx.Commit(ctx); err != nil {
+		t.Fatalf("release posting savepoint: %v", err)
+	}
+	insertLedgerPosting(t, tx, entry, ledgerRevenueAccount, 50_000)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit journal spanning savepoints: %v", err)
+	}
+}
+
+func TestLedgerBalanceRecheckedAfterEarlyConstraintCheck(t *testing.T) {
+	pool := migratedLedgerDB(t)
+	ctx := t.Context()
+	tx := beginLedgerTx(t, pool)
+	entry := insertLedgerEntry(t, tx)
+	insertLedgerPosting(t, tx, entry, "chain:inbound", -50_000)
+	insertLedgerPosting(t, tx, entry, ledgerRevenueAccount, 50_000)
+
+	for _, query := range []string{
+		"SET CONSTRAINTS postings_balanced IMMEDIATE",
+		"SET CONSTRAINTS postings_balanced DEFERRED",
+	} {
+		if _, err := tx.Exec(ctx, query); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	insertLedgerPosting(t, tx, entry, ledgerRevenueAccount, 1)
+	pgErr := requireLedgerSQLState(t, tx.Commit(ctx), "23514")
+	if pgErr.ConstraintName != "postings_balanced" {
+		t.Fatalf("commit failed on constraint %q, want postings_balanced", pgErr.ConstraintName)
+	}
+}
+
 func migratedLedgerDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := freshDB(t)

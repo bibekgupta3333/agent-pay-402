@@ -196,7 +196,8 @@ The Python `agentpay` client and a scripted research agent. A faucet runbook and
 1. `TestCodecGolden`, `TestMatch` and the `FuzzDecodePaymentSignature` seed corpus are green.
 2. `TestTypedDataHashVector` (vector from an independent implementation), `TestSignatureRecoversToSigner` and
    `TestSignerNeverLogsKey` are green.
-3. `TestGateway402Golden`, `TestGatewaySettlesAfterUpstream` and `TestGatewayNoSettleOnUpstreamFailure` are green.
+3. `TestGateway402Golden`, `TestHandlerVerifiesForwardsAndSettlesSuccessfulUpstream` and
+   `TestHandlerRetainsNonceAfterUpstreamFailureWithoutSettlement` are green.
 4. Local slice: `TestMinimalPurchaseMock` (integration) and `test_research_agent_smoke` (pytest against `make up`)
    are green.
 5. **First real testnet payment:** `make testnet-smoke` with `FACILITATOR=public` buys market data; the **tx hash** is
@@ -207,7 +208,10 @@ The Python `agentpay` client and a scripted research agent. A faucet runbook and
 
 | # | Evidence |
 |---|---|
-| 1–6 | |
+| 1–3 | Codec, signer, and gateway tests passed in [sandbox purchase CI](https://github.com/bibekgupta3333/agent-pay-402/actions/runs/46332943302). |
+| 4 | `TestMinimalPurchaseMock` and `test_research_agent_smoke` passed on local Compose. `make agent-demo` settled three mock purchases for $0.22. |
+| 5 | Pending. The [testnet runbook](testnet-setup.md) and `make testnet-smoke` are available. Funding and settlement still need on-chain evidence. |
+| 6 | [Backend and Python CI passed](https://github.com/bibekgupta3333/agent-pay-402/actions/runs/46332943302). |
 
 ### M2 — Financial core (1 week)
 

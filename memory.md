@@ -19,6 +19,10 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
   commit, so concurrent inserts are covered.
 - The payment store checks the expected state and version and appends the transition event atomically. The
   purchase orchestrator still uses the M1 flow until budget and payment wiring lands.
+- The `APPROVED` state cannot survive commit. `ApproveAndReserve` keeps both transition events and the budget
+  hold in one transaction. If the hold fails, the savepoint restores `CREATED`.
+- A database-stamped transaction ID prevents later transactions from appending postings to an existing journal.
+  The deferred check on the header also rejects empty entries at commit.
 
 ## M1 sandbox acceptance
 

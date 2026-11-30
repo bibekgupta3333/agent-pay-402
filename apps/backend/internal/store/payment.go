@@ -7,13 +7,36 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budget"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/payment"
 )
 
 // ErrStalePaymentState means the payment no longer matches the expected state and version.
 var ErrStalePaymentState = errors.New("store: stale payment state")
 
+// ApproveAndReserve records both transitions and the budget hold in one transaction.
+// If reserving fails, the savepoint restores CREATED so the caller can record a denial.
+func ApproveAndReserve(ctx context.Context, tx pgx.Tx, budgets *budget.Repository, id string, version int) error {
+	return pgx.BeginFunc(ctx, tx, func(reservationTx pgx.Tx) error {
+		if _, err := Transition(ctx, reservationTx, id, payment.StateCreated, version, payment.EventPolicyAllow); err != nil {
+			return err
+		}
+		var agentID string
+		var amount int64
+		if err := reservationTx.QueryRow(ctx, "SELECT agent_id, amount FROM payments WHERE id = $1", id).Scan(&agentID, &amount); err != nil {
+			return fmt.Errorf("load payment reservation details: %w", err)
+		}
+		if err := budgets.Reserve(ctx, reservationTx, id, agentID, money.Amount(amount)); err != nil {
+			return err
+		}
+		_, err := Transition(ctx, reservationTx, id, payment.StateApproved, version+1, payment.EventReserve)
+		return err
+	})
+}
+
 // Transition applies event to the expected state and version and records its history in tx.
+// D-13: approval and reservation must share a transaction. The database rejects a commit in APPROVED.
 // D-14: callers commit tx before performing the side effect enabled by the transition.
 func Transition(ctx context.Context, tx pgx.Tx, id string, from payment.State, version int, event payment.Event) (payment.State, error) {
 	next, err := payment.Next(from, event)

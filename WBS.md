@@ -51,13 +51,13 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 |-----------|-------|---------------|------------|--------|-----|
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
-| M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 0/28 | 1 | Not started | `v0.2.0` |
+| M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 14/28 | 1 | In progress | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 0/25 | 1 | Not started | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **40/173** | **6.5** | | |
+| **Total** | | **54/173** | **6.5** | | |
 
 ---
 
@@ -130,22 +130,22 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 ## 2. M2 — Financial core: ledger, payment state machine, idempotency, atomic budget reservation, crash recovery
 
 - [ ] **2.1 Ledger (internal/ledger, D-09, D-10)**
-  - [ ] 2.1.1 `journal_entries` + `postings` migration (`BIGINT` amounts, append-only: trigger rejects `UPDATE`/`DELETE`) → `TestPostingsAreAppendOnly` (integration)
-  - [ ] 2.1.2 Pure posting builders `Fund`, `Reserve`, `Settle`, `Release` over the D-10 accounts → `TestBuildersSumToZero`, `TestBuilderAccounts` tables
-  - [ ] 2.1.3 Deferred constraint trigger: postings of each entry sum to zero at `COMMIT` → `TestUnbalancedEntryFailsAtCommit` (inserts raw unbalanced rows, bypassing Go)
-  - [ ] 2.1.4 `Ledger.Post(tx, entry)` (Go-side zero-sum check first) and `Balance(account)` → integration tests
-- [ ] **2.2 Budgets and atomic reservation (internal/agent, D-11, D-12)**
-  - [ ] 2.2.1 `budgets` migration (CHECKs: amounts ≥ 0) and top-up = `Fund` entry + limit update in one `WithTx` → `TestTopUpUpdatesCounterAndLedger`
-  - [ ] 2.2.2 `Reserve` = the D-12 conditional `UPDATE` + `Reserve` entry in the same transaction; 0 rows → `ErrInsufficientBudget` → `TestReserveInsufficientBudget`
-  - [ ] 2.2.3 `Settle` and `Release` move counters and post entries in the same transaction → `TestSettleAndReleaseMatchLedger`
-  - [ ] 2.2.4 `TestConcurrentReservationsNeverOverspend`: 1,000 goroutines reserve $0.05 against a $10.00 limit → exactly 200 succeed, `reserved = 10.00`, counters equal ledger, green under `-race`
-  - [ ] 2.2.5 Planted failure: run the test with the `WHERE` guard removed (`-tags plant_noguard`) → test fails; result noted in testing.md §7
+  - [x] 2.1.1 `journal_entries` + `postings` migration (`BIGINT` amounts, append-only: trigger rejects `UPDATE`/`DELETE`) → `TestPostingsAreAppendOnly` (integration) (#25)
+  - [x] 2.1.2 Pure posting builders `Fund`, `Reserve`, `Settle`, `Release` over the D-10 accounts → `TestBuildersSumToZero`, `TestBuilderAccounts` tables (#25)
+  - [x] 2.1.3 Deferred constraint trigger: postings of each entry sum to zero at `COMMIT` → `TestUnbalancedEntryFailsAtCommit` (inserts raw unbalanced rows, bypassing Go) (#25)
+  - [x] 2.1.4 `Ledger.Post(tx, entry)` (Go-side zero-sum check first) and `Balance(account)` → integration tests (#25)
+- [ ] **2.2 Budgets and atomic reservation (internal/budget, D-11, D-12)**
+  - [x] 2.2.1 `budgets` migration (CHECKs: amounts ≥ 0) and top-up = `Fund` entry + limit update in one `WithTx` → `TestTopUpUpdatesCounterAndLedger` (#25)
+  - [x] 2.2.2 `Reserve` = the D-12 conditional `UPDATE` + `Reserve` entry in the same transaction; 0 rows → `ErrInsufficientBudget` → `TestReserveInsufficientBudget` (#25)
+  - [x] 2.2.3 `Settle` and `Release` move counters and post entries in the same transaction → `TestSettleAndReleaseMatchLedger` (#25)
+  - [x] 2.2.4 `TestConcurrentReservationsNeverOverspend`: 1,000 goroutines reserve $0.05 against a $10.00 limit → exactly 200 succeed, `reserved = 10.00`, counters equal ledger, green under `-race` (#25)
+  - [x] 2.2.5 Planted failure: run the test with the `WHERE` guard removed (`-tags plant_noguard`) → test fails; result noted in testing.md §7 (#25)
 - [ ] **2.3 Payment state machine (internal/payment, pure, D-13)**
-  - [ ] 2.3.1 Encode the D-13 edge cases agreed in planning (reservation failure `CREATED → DENIED` with APPROVED+RESERVED in one tx; `abandon` `RESERVED`/`SIGNED → FAILED` when `validBefore − now < 30 s`) as transition-table rows → table tests cover each edge
-  - [ ] 2.3.2 `State`, `Event`, pure `Next(state, event) (State, error)` → `TestNextEveryPair` enumerates every (state, event) pair: legal pairs match the table, every other pair returns `ErrIllegalTransition`
-  - [ ] 2.3.3 Terminal states have no outgoing edges; `UNKNOWN` leaves only on reconciler events → `TestTerminalStatesAreFinal`, `TestUnknownExitsOnlyViaReconciler`
+  - [x] 2.3.1 Encode the D-13 edge cases agreed in planning (reservation failure `CREATED → DENIED` with APPROVED+RESERVED in one tx; `abandon` `RESERVED`/`SIGNED → FAILED` when `validBefore − now < 30 s`) as transition-table rows → table tests cover each edge (#25)
+  - [x] 2.3.2 `State`, `Event`, pure `Next(state, event) (State, error)` → `TestNextEveryPair` enumerates every (state, event) pair: legal pairs match the table, every other pair returns `ErrIllegalTransition` (#25)
+  - [x] 2.3.3 Terminal states have no outgoing edges; `UNKNOWN` leaves only on reconciler events → `TestTerminalStatesAreFinal`, `TestUnknownExitsOnlyViaReconciler` (#25)
 - [ ] **2.4 Buyer orchestrator with persist-before-acting (D-14, D-16)**
-  - [ ] 2.4.1 `payments` + `payment_events` migrations; `Transition(tx, id, event)` calls `Next`, updates with `WHERE state = $from`, appends an event row → `TestTransitionRejectsStaleState` (integration)
+  - [x] 2.4.1 `payments` + `payment_events` migrations; `Transition(tx, id, event)` calls `Next`, updates with `WHERE state = $from`, appends an event row → `TestTransitionRejectsStaleState` (integration) (#25)
   - [ ] 2.4.2 Purchase path rewritten as `CREATED → APPROVED → RESERVED → SIGNED → SUBMITTED → SETTLED`, each state committed before the side effect it enables; nonce and signed authorization stored before submit → `TestCommitBeforeSideEffect` (fakes record call order), `TestPurchaseEventOrder` (integration)
   - [ ] 2.4.3 Definite failures (insufficient budget, verify rejected, settle rejected) → terminal state + release in one transaction → `TestDefiniteFailureReleasesBudget`
   - [ ] 2.4.4 Retries reuse the stored signed authorization, never re-sign (D-16) → `TestRetryReusesAuthorization`; mockfacilitator rejects the second settle of the same nonce
@@ -157,7 +157,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 - [ ] **2.6 UNKNOWN outcomes and crash safety (D-17)**
   - [ ] 2.6.1 Timeout or connection loss after `SUBMITTED` → `UNKNOWN`, budget stays reserved → `TestSubmitTimeoutBecomesUnknown`
   - [ ] 2.6.2 Same idempotency key while `UNKNOWN` returns the existing payment, never a new one → `TestUnknownBlocksNewPaymentForKey`
-  - [ ] 2.6.3 mockfacilitator scenarios `verify_5xx`, `settle_5xx`, `settle_timeout`, `settle_lost_response` (records the nonce as used, then drops the connection) → one unit test per scenario
+  - [x] 2.6.3 mockfacilitator scenarios `verify_5xx`, `settle_5xx`, `settle_timeout`, `settle_lost_response` (records the nonce as used, then drops the connection) → one unit test per scenario (#25)
   - [ ] 2.6.4 Restart recovery sweep (runs in the `worker` mode, D-01): `SUBMITTED` → `UNKNOWN`; never-sent `RESERVED`/`SIGNED` resumed or abandoned per D-13/D-17 (D-14) → `TestStartupRecoverySweep` (seeds rows, restarts the service)
   - [ ] 2.6.5 Failpoint hook compiled only with `-tags failpoint`: `AGENTPAY_FAILPOINT=<name>` makes the process `SIGKILL` itself at that point → `TestFailpointDisabledWithoutTag`, one manual kill run noted in memory.md
 - [ ] **2.7 Invariant audit**

@@ -348,8 +348,8 @@ INSERT INTO accounts (code, kind, merchant_id)                           -- the 
 - **Sign convention.** Agent accounts carry positive balances; `treasury` and `chain:inbound` go negative as
   sources. Movements (D-10): fund `treasury −, available +`; reserve `available −, reserved +`; settle
   `reserved −, spent +`; release `reserved −, available +`; seller sale `chain:inbound −, merchant revenue +`.
-- The trigger cannot see an entry with **zero** postings (no row fires it). The Go posting builder refuses to
-  write one, and the audit (§4.7) lists entries with fewer than two postings.
+- A deferred trigger checks new journal headers, including those with zero postings. Postings can only be added in
+  the transaction that created the journal. Use a reversal entry to correct a committed journal.
 - Agent accounts are created in the same transaction as the agent row; the seeded merchant's revenue account comes
   from the backfill above (merchants are never created at runtime).
 - `chain:inbound` (D-10) is the seller side's counter-account for money arriving on chain from outside buyers (the

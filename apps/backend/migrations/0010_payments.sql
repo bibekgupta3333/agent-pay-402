@@ -33,6 +33,26 @@ CREATE INDEX payments_agent   ON payments (agent_id, created_at DESC, id DESC);
 CREATE INDEX payments_state   ON payments (state, created_at DESC);
 CREATE INDEX payments_service ON payments (service_id, created_at DESC);
 
+-- D-13: APPROVED is an intermediate state within the reservation transaction.
+-- A deferred trigger's NEW row can be stale, so check the final stored state.
+CREATE FUNCTION check_payment_not_approved() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  still_approved BOOLEAN;
+BEGIN
+  EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.payments WHERE id = $1 AND state = ''APPROVED'')',
+                 TG_TABLE_SCHEMA)
+    INTO still_approved USING NEW.id;
+  IF still_approved THEN
+    RAISE EXCEPTION 'payment % cannot commit in APPROVED', NEW.id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'payments_no_committed_approved';
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE CONSTRAINT TRIGGER payments_no_committed_approved AFTER INSERT OR UPDATE ON payments
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (NEW.state = 'APPROVED') EXECUTE FUNCTION check_payment_not_approved();
+
 CREATE TABLE payment_events (
   id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   payment_id UUID NOT NULL REFERENCES payments(id),
