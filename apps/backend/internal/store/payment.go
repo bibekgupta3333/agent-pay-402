@@ -15,11 +15,14 @@ import (
 // ErrStalePaymentState means the payment no longer matches the expected state and version.
 var ErrStalePaymentState = errors.New("store: stale payment state")
 
+// ErrReservationTransition means the caller must use ApproveAndReserve.
+var ErrReservationTransition = errors.New("store: approval and reservation require a budget hold")
+
 // ApproveAndReserve records both transitions and the budget hold in one transaction.
 // If reserving fails, the savepoint restores CREATED so the caller can record a denial.
 func ApproveAndReserve(ctx context.Context, tx pgx.Tx, budgets *budget.Repository, id string, version int) error {
 	return pgx.BeginFunc(ctx, tx, func(reservationTx pgx.Tx) error {
-		if _, err := Transition(ctx, reservationTx, id, payment.StateCreated, version, payment.EventPolicyAllow); err != nil {
+		if _, err := transition(ctx, reservationTx, id, payment.StateCreated, version, payment.EventPolicyAllow); err != nil {
 			return err
 		}
 		var agentID string
@@ -30,15 +33,22 @@ func ApproveAndReserve(ctx context.Context, tx pgx.Tx, budgets *budget.Repositor
 		if err := budgets.Reserve(ctx, reservationTx, id, agentID, money.Amount(amount)); err != nil {
 			return err
 		}
-		_, err := Transition(ctx, reservationTx, id, payment.StateApproved, version+1, payment.EventReserve)
+		_, err := transition(ctx, reservationTx, id, payment.StateApproved, version+1, payment.EventReserve)
 		return err
 	})
 }
 
 // Transition applies event to the expected state and version and records its history in tx.
-// D-13: approval and reservation must share a transaction. The database rejects a commit in APPROVED.
+// D-13: use ApproveAndReserve to approve or reserve a payment.
 // D-14: callers commit tx before performing the side effect enabled by the transition.
 func Transition(ctx context.Context, tx pgx.Tx, id string, from payment.State, version int, event payment.Event) (payment.State, error) {
+	if event == payment.EventPolicyAllow || event == payment.EventReserve {
+		return "", ErrReservationTransition
+	}
+	return transition(ctx, tx, id, from, version, event)
+}
+
+func transition(ctx context.Context, tx pgx.Tx, id string, from payment.State, version int, event payment.Event) (payment.State, error) {
 	next, err := payment.Next(from, event)
 	if err != nil {
 		return "", fmt.Errorf("transition payment %s: %w", id, err)

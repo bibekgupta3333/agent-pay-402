@@ -45,6 +45,18 @@ func TestApproveAndReserveMovesStateBudgetAndLedgerTogether(t *testing.T) {
 	journal := ledger.New(pool)
 	budgets := budget.New(journal, clock.System{})
 	if err := db.WithTx(ctx, func(tx pgx.Tx) error {
+		for _, step := range []struct {
+			from    payment.State
+			version int
+			event   payment.Event
+		}{
+			{payment.StateCreated, 1, payment.EventPolicyAllow},
+			{payment.StateApproved, 2, payment.EventReserve},
+		} {
+			if _, err := Transition(ctx, tx, id, step.from, step.version, step.event); !errors.Is(err, ErrReservationTransition) {
+				t.Fatalf("standalone %s: %v", step.event, err)
+			}
+		}
 		err := ApproveAndReserve(ctx, tx, budgets, id, 1)
 		if !errors.Is(err, budget.ErrInsufficientBudget) {
 			t.Fatalf("unfunded reserve: %v", err)
@@ -96,19 +108,16 @@ func TestTransitionRejectsStaleState(t *testing.T) {
 	}
 
 	db := New(pool)
+	budgets := budget.New(ledger.New(pool), clock.System{})
 	if err := db.WithTx(ctx, func(tx pgx.Tx) error {
-		approved, err := Transition(ctx, tx, id, payment.StateCreated, 1, payment.EventPolicyAllow)
-		if err != nil {
+		var agentID string
+		if err := tx.QueryRow(ctx, "SELECT agent_id FROM payments WHERE id = $1", id).Scan(&agentID); err != nil {
 			return err
 		}
-		if approved != payment.StateApproved {
-			t.Errorf("approval = %q, want APPROVED", approved)
+		if err := budgets.Fund(ctx, tx, agentID, money.USDC); err != nil {
+			return err
 		}
-		reserved, err := Transition(ctx, tx, id, approved, 2, payment.EventReserve)
-		if err == nil && reserved != payment.StateReserved {
-			t.Errorf("reservation = %q, want RESERVED", reserved)
-		}
-		return err
+		return ApproveAndReserve(ctx, tx, budgets, id, 1)
 	}); err != nil {
 		t.Fatalf("commit approval and reservation: %v", err)
 	}
@@ -213,7 +222,7 @@ func TestPaymentsCannotCommitApproved(t *testing.T) {
 		t.Fatalf("insert payment after rejected commit: %v", err)
 	}
 	err = db.WithTx(ctx, func(tx pgx.Tx) error {
-		if _, err := Transition(ctx, tx, id, payment.StateCreated, 1, payment.EventPolicyAllow); err != nil {
+		if _, err := transition(ctx, tx, id, payment.StateCreated, 1, payment.EventPolicyAllow); err != nil {
 			t.Fatalf("approve before commit: %v", err)
 		}
 		return nil
