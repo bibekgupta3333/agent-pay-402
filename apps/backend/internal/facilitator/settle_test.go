@@ -169,7 +169,8 @@ func TestFacilitatorClientSettle(t *testing.T) {
 		srv := httptest.NewTLSServer(reply(200, settledBody))
 		t.Cleanup(srv.Close)
 		// The default client does not trust the test certificate: the handshake fails.
-		c := newClientFor(t, srv.URL, HTTPClientOptions{})
+		// Give race builds time to report the certificate error before the request expires.
+		c := newClientFor(t, srv.URL, HTTPClientOptions{SettleTimeout: 3 * time.Second})
 		_, err := c.Settle(ctx, fixturePayload(), fixtureRequirements())
 		wantNotSent(t, err)
 	})
