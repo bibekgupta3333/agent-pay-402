@@ -51,13 +51,13 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 |-----------|-------|---------------|------------|--------|-----|
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
-| M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 15/28 | 1 | In progress | `v0.2.0` |
+| M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 0/20 | 0.5 | Not started | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 5/25 | 1 | In progress | `v0.5.0` |
 | M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 0/35 | 1.5 | Not started | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **60/173** | **6.5** | | |
+| **Total** | | **72/173** | **6.5** | | |
 
 ---
 
@@ -146,24 +146,24 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [x] 2.3.3 Terminal states have no outgoing edges; `UNKNOWN` leaves only on reconciler events → `TestTerminalStatesAreFinal`, `TestUnknownExitsOnlyViaReconciler` (#25)
 - [ ] **2.4 Buyer orchestrator with persist-before-acting (D-14, D-16)**
   - [x] 2.4.1 `payments` + `payment_events` migrations; `Transition(tx, id, event)` calls `Next`, updates with `WHERE state = $from`, appends an event row → `TestTransitionRejectsStaleState` (integration) (#25)
-  - [ ] 2.4.2 Purchase path rewritten as `CREATED → APPROVED → RESERVED → SIGNED → SUBMITTED → SETTLED`, each state committed before the side effect it enables; nonce and signed authorization stored before submit → `TestCommitBeforeSideEffect` (fakes record call order), `TestPurchaseEventOrder` (integration)
-  - [ ] 2.4.3 Definite failures (insufficient budget, verify rejected, settle rejected) → terminal state + release in one transaction → `TestDefiniteFailureReleasesBudget`
-  - [ ] 2.4.4 Retries reuse the stored signed authorization, never re-sign (D-16) → `TestRetryReusesAuthorization`; mockfacilitator rejects the second settle of the same nonce
-  - [ ] 2.4.5 Settled purchase posts `Settle` to `agent:{id}:spent` and records `tx_hash` → `TestSettledPurchaseLedger` (integration)
+  - [x] 2.4.2 Purchase path rewritten as `CREATED → APPROVED → RESERVED → SIGNED → SUBMITTED → SETTLED`, each state committed before the side effect it enables; nonce and signed authorization stored before submit → `TestCommitBeforeSideEffect` (fakes record call order), `TestPurchaseEventOrder` (integration) (#28)
+  - [x] 2.4.3 Definite failures (insufficient budget, verify rejected, settle rejected) → terminal state + release in one transaction → `TestDefiniteFailureReleasesBudget` (#28)
+  - [x] 2.4.4 Retries reuse the stored signed authorization, never re-sign (D-16) → `TestRetryReusesAuthorization`; mockfacilitator rejects the second settle of the same nonce (#28)
+  - [x] 2.4.5 Settled purchase posts `Settle` to `agent:{id}:spent` and records `tx_hash` → `TestPurchaseEventOrder` and `TestSettledPurchaseLedgerPreservesOpaqueJSONResponse` (integration) (#28)
 - [ ] **2.5 Idempotency (internal/idempotency, D-15)**
-  - [ ] 2.5.1 Expand the M1 purchase request claim into generic `idempotency_keys` (agent, key, body SHA-256, payment ID, stored response, `expires_at` = 7 days); retain the M1 replay/conflict contract on `POST /v1/purchases` → `TestIdempotentReplaySameResponse`, `TestIdempotencyKeyDifferentBody409`, `TestMissingIdempotencyKey400`
-  - [ ] 2.5.2 Same key sent concurrently → one payment (`INSERT … ON CONFLICT DO NOTHING`, then read) → `TestIdempotencyConcurrentSameKey` (50 goroutines, 1 payment, 1 settle)
-  - [ ] 2.5.3 Expiry sweeper goroutine using `Clock` → `TestIdempotencyExpiry` with the fake clock
+  - [x] 2.5.1 Expand the M1 purchase request claim into generic `idempotency_keys` (agent, key, body SHA-256, payment ID, stored response, `expires_at` = 7 days); retain the M1 replay/conflict contract on `POST /v1/purchases` → `TestIdempotentReplaySameResponse`, `TestIdempotencyKeyDifferentBody409`, `TestMissingIdempotencyKey400` (#28)
+  - [x] 2.5.2 Same key sent concurrently → one payment (`INSERT … ON CONFLICT DO NOTHING`, then read) → `TestIdempotencyConcurrentSameKey` (50 goroutines, 1 payment, 1 settle) (#28)
+  - [x] 2.5.3 Expiry sweeper goroutine using `Clock` → `TestIdempotencyExpiry` with the fake clock (#28)
 - [ ] **2.6 UNKNOWN outcomes and crash safety (D-17)**
-  - [ ] 2.6.1 Timeout or connection loss after `SUBMITTED` → `UNKNOWN`, budget stays reserved → `TestSubmitTimeoutBecomesUnknown`
-  - [ ] 2.6.2 Same idempotency key while `UNKNOWN` returns the existing payment, never a new one → `TestUnknownBlocksNewPaymentForKey`
+  - [x] 2.6.1 Timeout or connection loss after `SUBMITTED` → `UNKNOWN`, budget stays reserved → `TestSubmitTimeoutBecomesUnknown` (#28)
+  - [x] 2.6.2 Same idempotency key while `UNKNOWN` returns the existing payment, never a new one → `TestUnknownBlocksNewPaymentForKey` (#28)
   - [x] 2.6.3 mockfacilitator scenarios `verify_5xx`, `settle_5xx`, `settle_timeout`, `settle_lost_response` (records the nonce as used, then drops the connection) → one unit test per scenario (#25)
-  - [ ] 2.6.4 Restart recovery sweep (runs in the `worker` mode, D-01): `SUBMITTED` → `UNKNOWN`; never-sent `RESERVED`/`SIGNED` resumed or abandoned per D-13/D-17 (D-14) → `TestStartupRecoverySweep` (seeds rows, restarts the service)
-  - [ ] 2.6.5 Failpoint hook compiled only with `-tags failpoint`: `AGENTPAY_FAILPOINT=<name>` makes the process `SIGKILL` itself at that point → `TestFailpointDisabledWithoutTag`, one manual kill run noted in memory.md
+  - [x] 2.6.4 Restart recovery sweep (runs in the `worker` mode, D-01): `SUBMITTED` → `UNKNOWN`; never-sent `RESERVED`/`SIGNED` resumed or abandoned per D-13/D-17 (D-14) → `TestStartupRecoverySweep` (seeds rows, restarts the service) (#28)
+  - [x] 2.6.5 Failpoint hook compiled only with `-tags failpoint`: `AGENTPAY_FAILPOINT=<name>` makes the process `SIGKILL` itself at that point → `TestFailpointDisabledWithoutTag`, one manual kill run noted in memory.md (#28)
 - [ ] **2.7 Invariant audit**
   - [x] 2.7.1 `agentpayd audit` + `make audit`: runs INV-1..INV-6 (testing.md §6), prints violating rows, exits non-zero → `TestAuditDetectsPlantedViolations` (one fixture per invariant) (#26)
 - [ ] **2.8 Docs sync and exit review**
-  - [ ] 2.8.1 Re-read data-model.md (ledger, budgets, payments, idempotency tables) and system-design.md (state machine, transaction boundaries, crash points) against the code → diff reviewed
+  - [x] 2.8.1 Re-read data-model.md (ledger, budgets, payments, idempotency tables) and system-design.md (state machine, transaction boundaries, crash points) against the code → diff reviewed (#28)
   - [ ] 2.8.2 M2 exit review: link evidence, update CHANGELOG.md and memory.md (reservation SQL, UNKNOWN rules), tag `v0.2.0` → all criteria linked, tag exists
 
 ---
