@@ -68,15 +68,17 @@ func (r *Relay) deliver(ctx context.Context, claim Claim) error {
 	}
 
 	// The claim transaction has committed. Bound the broker call by the remaining lease.
-	pubCtx, cancel := context.WithTimeout(ctx, min(publishTimeout, remaining))
-	err := r.pub.Publish(pubCtx, "agentpay.events."+string(claim.Type), claim.Payload, claim.ID)
-	cancel()
-	if err != nil {
-		publishErr := fmt.Errorf("publish outbox event %s: %w", claim.ID, err)
-		return errors.Join(publishErr, r.repo.RecordFailure(ctx, claim, err.Error()))
+	if err := publishEvent(ctx, r.pub, claim.Event, min(publishTimeout, remaining)); err != nil {
+		return errors.Join(fmt.Errorf("publish outbox event %s: %w", claim.ID, err), r.repo.RecordFailure(ctx, claim, err.Error()))
 	}
 
 	// If the mark fails, leave the lease in place. A later attempt will use the
 	// same message ID, so JetStream can deduplicate within the configured window.
 	return r.repo.MarkPublished(ctx, claim, r.clock.Now())
+}
+
+func publishEvent(ctx context.Context, pub Publisher, event Event, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return pub.Publish(ctx, "agentpay.events."+string(event.Type), event.Payload, event.ID)
 }

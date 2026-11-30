@@ -64,11 +64,15 @@ func run() int {
 		fmt.Println("agentpayd", version.String())
 		return 0
 	}
-	if cmd.Mode == app.ModeAudit {
+	switch cmd.Mode {
+	case app.ModeAudit:
 		return runAudit()
-	}
-	if cmd.Mode == app.ModeDemo {
+	case app.ModeDemo:
 		return runDemo()
+	case app.ModeRelay:
+		return runRepublish(cmd.RepublishSince)
+	case app.ModeReport:
+		return runReport(cmd.ReportDay)
 	}
 
 	// Config errors never echo secret values (internal/config), so printing them is safe.
