@@ -400,3 +400,11 @@ The gateway must claim `(payer, nonce)` durably before verification or an upstre
 closes both the concurrent-request race and the restart/multiple-instance gap. Keep the row after a 2xx upstream result,
 including an unknown settlement; delete it only when the request is known not to have returned a successful resource.
 If Postgres cannot establish the claim, fail closed before forwarding.
+
+# 2026-11-29: Wire the purchase path and persist gateway replay claims
+
+`agentpayd api` and `agentpayd all` now build `purchase.X402Processor` with the Postgres-backed encrypted signer and
+`GATEWAY_INTERNAL_URL`. The buyer makes the x402 V2 request through the internal gateway service. Migration
+`0007_gateway_nonce_claims.sql` stores normalized `(payer, nonce)` pairs under a primary key so concurrent replicas
+and process restarts reject replay before upstream forwarding. Settlement responses reject malformed nonempty
+transaction hashes before those values can be stored on an `UNKNOWN` purchase.

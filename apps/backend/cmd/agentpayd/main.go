@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -21,9 +22,10 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
-"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
-"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
-"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/facilitator"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/signer"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/version"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/migrations"
@@ -100,8 +102,21 @@ func run() int {
 			deps.GatewayNonceClaims = gateway.NewPostgresNonceClaims(pool)
 		}
 		if cmd.Mode == app.ModeAPI || cmd.Mode == app.ModeAll {
+			paymentSigner, err := signer.NewEncryptedSigner(signer.NewPostgresKeyStore(pool), cfg.MasterKey, log)
+			if err != nil {
+				log.ErrorContext(ctx, "payment signer", "err", err)
+				return 1
+			}
+			processor, err := purchase.NewX402Processor(
+				deps.Catalog, paymentSigner, &http.Client{Timeout: 30 * time.Second},
+				clock.System{}, cfg.GatewayInternalURL, rand.Reader,
+			)
+			if err != nil {
+				log.ErrorContext(ctx, "purchase processor", "err", err)
+				return 1
+			}
 			deps.Purchases = purchase.NewService(
-				purchase.NewPostgresRepository(pool), deps.Catalog, purchase.FakeProcessor{}, clock.System{}, rand.Reader,
+				purchase.NewPostgresRepository(pool), deps.Catalog, processor, clock.System{}, rand.Reader,
 			)
 		}
 		agents := agent.NewPostgresRepository(pool)

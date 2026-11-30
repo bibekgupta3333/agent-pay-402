@@ -101,7 +101,7 @@ func (p *X402Processor) Process(ctx context.Context, payment Payment, request js
 	if err != nil {
 		return Outcome{}, fmt.Errorf("request gateway payment challenge: %w", err)
 	}
-	defer challenge.Body.Close()
+	defer func() { _ = challenge.Body.Close() }()
 	if challenge.StatusCode != http.StatusPaymentRequired {
 		return Outcome{}, fmt.Errorf("gateway returned %s without a payment challenge", challenge.Status)
 	}
@@ -141,7 +141,7 @@ func (p *X402Processor) Process(ctx context.Context, payment Payment, request js
 		payerString := payer.Hex()
 		return Outcome{State: StateUnknown, Payer: &payerString}, fmt.Errorf("signed gateway request outcome is unknown: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	payerString := payer.Hex()
 	unknown := func(err error, transaction string) (Outcome, error) {
 		outcome := Outcome{State: StateUnknown, Payer: &payerString}

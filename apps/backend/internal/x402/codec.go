@@ -287,7 +287,7 @@ func checkSettlement(s SettlementResponse) error {
 	switch {
 	case s.Network != NetworkBaseSepolia:
 		return fmt.Errorf("%w: %.32q", ErrNetwork, s.Network)
-	case (s.Success || s.ErrorReason == ReasonSettlementPending) && !isHex(s.Transaction, 32):
+	case (s.Transaction != "" || s.Success || s.ErrorReason == ReasonSettlementPending) && !isHex(s.Transaction, 32):
 		return fmt.Errorf("%w: transaction must be 0x + 64 hex", ErrInvalid)
 	case s.Payer != "" && !isAddress(s.Payer):
 		return fmt.Errorf("%w: payer %.64q", ErrInvalid, s.Payer)

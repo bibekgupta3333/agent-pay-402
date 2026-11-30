@@ -15,7 +15,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - `GATEWAY_INTERNAL_URL` separates API-to-gateway traffic from public service URLs, allowing the purchase processor
   to call the gateway through the container or Kubernetes network.
 - Seller gateway claims each `(payer, nonce)` durably before verification and rejects concurrent or completed replays
-  before forwarding a second paid API request, including after restarts and across gateway instances.
+  before forwarding a second paid API request, including after restarts and across gateway instances. Migration
+  `0007_gateway_nonce_claims.sql` backs the uniqueness constraint; API mode now wires the encrypted signer and
+  Base Sepolia x402 purchase processor to the internal gateway URL.
 
 - Agent purchase API slice (`POST /v1/purchases`, `GET /v1/purchases/{id}`): authenticated agent ownership,
   Postgres idempotency claims stored with purchases, same-body replay before catalog/price checks, conflict rejection,
@@ -25,7 +27,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Base Sepolia sandbox buyer now calls the internal seller gateway, validates x402 V2 requirements, signs one
   EIP-3009 authorization with the agent's encrypted wallet, and sends one signed retry. It records a purchase as
   settled only after validating `PAYMENT-RESPONSE`; uncertain outcomes retain known payer/transaction details, while
-  failures before a signed request is sent release the idempotency claim for a safe retry.
+  failures before a signed request is sent release the idempotency claim for a safe retry. Malformed transaction
+  hashes are rejected for failed settlement responses as well.
 - `cmd/mockfacilitator` and `internal/mockfac` (D-04, D-35): a Gin mock x402 facilitator on `MOCKFAC_ADDR` (`:9002`).
   `/supported` lists v2 `exact` on `eip155:84532`; `/verify` runs the real checks (x402 shape, `Match`: exact amount,
   recipient, window with the 6 s margin; the Base Sepolia USDC EIP-712 domain; the signature recovering to

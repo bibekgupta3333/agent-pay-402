@@ -311,6 +311,7 @@ func TestDecodeSettlementRejects(t *testing.T) {
 		{"wrong network", fixtureSettlement(), func(m map[string]any) { m["network"] = "eip155:8453" }, ErrNetwork},
 		{"success without tx", fixtureSettlement(), func(m map[string]any) { m["transaction"] = "" }, ErrInvalid},
 		{"pending without tx", fixtureSettlementFailure(), func(m map[string]any) { m["errorReason"] = "settlement_pending" }, ErrInvalid},
+		{"failed settlement with malformed tx", fixtureSettlementFailure(), func(m map[string]any) { m["transaction"] = "not-a-hash" }, ErrInvalid},
 		{"bad payer", fixtureSettlement(), func(m map[string]any) { m["payer"] = "0x857b…6b66" }, ErrInvalid},
 		{"zero amount", fixtureSettlement(), func(m map[string]any) { m["amount"] = "0" }, ErrInvalid},
 	}
