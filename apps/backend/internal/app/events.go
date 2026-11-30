@@ -207,8 +207,10 @@ func (w *EventWorker) cacheSnapshot(ctx context.Context) {
 	if w.stats == nil {
 		return
 	}
-	if err := w.dashboard.Refresh(ctx, statsapi.DefaultDays); err != nil && ctx.Err() == nil {
-		w.log.WarnContext(ctx, "refresh dashboard aggregates", "err", err)
+	for _, days := range []int{statsapi.DefaultDays, 30, statsapi.MaxDays} {
+		if err := w.dashboard.Refresh(ctx, days); err != nil && ctx.Err() == nil {
+			w.log.WarnContext(ctx, "refresh dashboard aggregates", "days", days, "err", err)
+		}
 	}
 	var snapshot []byte
 	if err := w.pool.QueryRow(ctx, "SELECT snapshot FROM payment_event_stats WHERE singleton").Scan(&snapshot); err != nil {

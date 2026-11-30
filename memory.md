@@ -2,6 +2,12 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Fault rehearsal and migration compatibility
+
+- Five mock fault scenarios and five SIGKILL recovery cases passed with the race detector. Each crash ended in a terminal state with at most one settlement and a clean audit. The two worker-specific kill hooks are tracked separately.
+- Normal integration tests use two disposable JetStream brokers so fixed-name fixtures run alongside the sandbox. The worker refreshes the 7-, 30-, and 90-day dashboard views.
+- `/readyz` accepted a schema newer than the binary. The migration checker passed the numbered migrations and rejected planted column drops and renames.
+
 ## Sandbox demo
 
 - Demo routes are absent by default and run only with the mock facilitator. Run exclusion and previous-agent tracking live in the API process.

@@ -52,12 +52,12 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
-| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 14/20 | 0.5 | In progress | `v0.3.0` |
+| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 15/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 6/10 | 0.5 | In progress | `v0.4.0` |
 | M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 21/25 | 1 | In progress | `v0.5.0` |
-| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 8/35 | 1.5 | In progress | `v0.6.0` |
+| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 9/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **116/173** | **6.5** | | |
+| **Total** | | **118/173** | **6.5** | | |
 
 ---
 
@@ -184,7 +184,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [x] 3.2.4 `TestSettleLostResponseReconcilesToSettled`: `settle_lost_response` → `UNKNOWN` → reconciler → `SETTLED`, exactly one settlement, `make audit` clean (#33)
   - [ ] 3.2.5 Daily report (`agentpayd report`): settled payments vs on-chain USDC transfers to each `payTo` for the day; mismatches stored and printed → `TestDailyReportFlagsMismatch` with fixtures; one real report against Base Sepolia saved as evidence
 - [ ] **3.3 Fault and crash suite (test/faults, nightly)**
-  - [ ] 3.3.1 Fault scenarios end to end: `verify_5xx`, `settle_timeout`, `settle_lost_response`, slow upstream (demo-merchant `delay_ms` past the gateway timeout), plus a retry storm (50 concurrent retries of one key with random disconnects) → `TestFaultVerify5xx`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse`, `TestFaultSlowUpstreamNoSettle`, `TestRetryStormNoDuplicateSettlement`; `make audit` clean after each
+  - [x] 3.3.1 Fault scenarios end to end: `verify_5xx`, `settle_timeout`, `settle_lost_response`, slow upstream (demo-merchant `delay_ms` past the gateway timeout), plus a retry storm (50 concurrent retries of one key with random disconnects) → `TestFaultVerify5xx`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse`, `TestFaultSlowUpstreamNoSettle`, `TestRetryStormNoDuplicateSettlement`; `make audit` clean after each (#39)
   - [ ] 3.3.2 Process-kill suite: for each failpoint in testing.md §5.2, start `agentpayd` with it, purchase, let it die, restart, wait for the reconciler → `TestKillAtEachCrashPoint` (table): every payment terminal, ≤ 1 settlement per nonce, `make audit` clean
   - [ ] 3.3.3 `nightly.yml`: fault suite, kill suite and `TestConcurrentReservationsNeverOverspend -count=20` → first nightly green
 - [ ] **3.4 Redis: rate limiting and catalog cache (internal/ratelimit, internal/cache, D-42)**
@@ -268,7 +268,7 @@ nothing is debugged on a cluster that bills by the hour.
   - [ ] 6.1.7 Values files per chart: `values.yaml` (minimal defaults), `values-kind.yaml` (`standard` storage class, mockfacilitator on), `values-eks.yaml` (GHCR images, `gp3`, `ingress.enabled=false`) → `helm template` for each; a script sums requests of both charts **plus** the Argo CD values (6.4.7) and compares them with one `t4g.medium`'s allocatable; the sum is printed in deployment.md (D-46)
   - [ ] 6.1.8 `values.schema.json` for each chart (required keys, enums for facilitator mode, resource shapes, image tag pattern) → `helm lint` passes on every values file and rejects a planted bad value (`replicas: "two"`)
   - [ ] 6.1.9 Post-sync smoke in the `agentpay` chart: a `helm test` hook pod (`curlimages/curl`, non-root) that hits `/readyz` on the api and gateway, and a `smoke` Job annotated `argocd.argoproj.io/hook: PostSync` (`smoke.enabled`, on in `values-kind.yaml`) that checks `/readyz` and makes one purchase through `mockfacilitator` → `helm test agentpay` passes on kind; in the kind rehearsal (6.3.3) the PostSync Job succeeds and the Application stays Healthy
-  - [ ] 6.1.10 Expand/contract migration rule (D-44) documented in `migrations/README.md` and checked: readiness requires schema `>=` built version → `TestReadyzAcceptsNewerSchema`; a CI check fails a migration that drops/renames a column in the same release that stops using it
+  - [x] 6.1.10 Expand/contract migration rule (D-44) documented in `migrations/README.md` and checked: readiness requires schema `>=` built version → `TestReadyzAcceptsNewerSchema`; a CI check fails a migration that drops/renames a column in the same release that stops using it (#39)
 - [ ] **6.2 Images, CI checks, OCI store and the bump PR (D-37, D-45)**
   - [ ] 6.2.1 Multi-arch Dockerfiles (distroless `nonroot`): `apps/backend/Dockerfile` (`--build-arg CMD=` for `agentpayd`, `demo-merchant`, `mockfacilitator`) and `apps/web/Dockerfile`, built with `docker buildx` for `linux/amd64,linux/arm64` → `docker buildx imagetools inspect` lists both platforms; the arm64 image starts under emulation
   - [x] 6.2.2 `pr.yml` chart job: `helm lint` + `helm template … | kubeconform -strict -summary` for both charts and each values file, plus `kubeconform` on `infra/gitops/**` with the Argo CD CRD schemas and a check that every `targetRevision` is an exact SemVer → job green; a planted invalid manifest and a planted `targetRevision: "*"` each fail it (#35)

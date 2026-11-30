@@ -280,6 +280,7 @@ func (s *FinancialService) submitSigned(ctx context.Context, record FinancialRec
 	failpoint.Inject("purchase.after_submitted_commit")
 	outcome, submitErr := send()
 	if submitErr == nil && outcome.State == StateSettled {
+		failpoint.Inject("purchase.after_response_before_commit")
 		return s.finish(ctx, submitted, payment.EventSettleOK, outcome, key, token)
 	}
 	if submitErr == nil && outcome.State == StateFailed {
