@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/catalog"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ids"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
 )
+
+const outcomePersistenceTimeout = 5 * time.Second
 
 // Service coordinates durable idempotency and the injected processor.
 type Service struct {
@@ -84,16 +87,19 @@ func (s *Service) Create(ctx context.Context, agentID, key string, req Request) 
 	// The claim is committed before this side effect. Until the processor returns, PENDING marks
 	// the in-flight request. An ambiguous result is persisted as UNKNOWN before the reply.
 	outcome, processErr := s.proc.Process(ctx, p, canonical)
+	// Finish the durable claim even if the caller disconnects while the processor is running.
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomePersistenceTimeout)
+	defer cancel()
 	if processErr != nil && outcome.State == "" {
 		// No signed authorization was sent, so no payment can have been submitted. Remove the
 		// durable claim to allow a safe retry with the same Idempotency-Key.
-		if err := s.repo.Abort(ctx, agentID, p.ID); err != nil {
+		if err := s.repo.Abort(persistCtx, agentID, p.ID); err != nil {
 			return Payment{}, nil, false, fmt.Errorf("release unsubmitted purchase: %w", err)
 		}
 		return Payment{}, nil, false, processErr
 	}
 	if processErr != nil || outcome.State != StateSettled {
-		return s.markUnknown(ctx, agentID, p.ID, outcome.Payer, outcome.TxHash)
+		return s.markUnknown(persistCtx, agentID, p.ID, outcome.Payer, outcome.TxHash)
 	}
 	if outcome.Response != nil {
 		if outcome.Response.Status < 200 || outcome.Response.Status >= 300 {
@@ -105,12 +111,12 @@ func (s *Service) Create(ctx context.Context, agentID, key string, req Request) 
 		}
 	}
 	settledAt := s.clock.Now().UTC()
-	updated, err := s.repo.Complete(ctx, agentID, p.ID, StateSettled, outcome.Response, outcome.Payer, outcome.TxHash, &settledAt)
+	updated, err := s.repo.Complete(persistCtx, agentID, p.ID, StateSettled, outcome.Response, outcome.Payer, outcome.TxHash, &settledAt)
 	if err != nil {
 		// The settlement may have succeeded even if its database acknowledgement was lost.
 		// Best effort records that uncertainty; MarkUnknown is conditional on PENDING, so an
 		// already-committed SETTLED result is preserved.
-		if unknown, _, _, markErr := s.markUnknown(ctx, agentID, p.ID, outcome.Payer, outcome.TxHash); markErr == nil {
+		if unknown, _, _, markErr := s.markUnknown(persistCtx, agentID, p.ID, outcome.Payer, outcome.TxHash); markErr == nil {
 			return unknown, nil, false, nil
 		} else {
 			return Payment{}, nil, false, errors.Join(fmt.Errorf("persist purchase settlement: %w", err), markErr)

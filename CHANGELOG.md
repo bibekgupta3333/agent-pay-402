@@ -7,6 +7,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- Preserve the purchase claim on ambiguous replies after a signed request and persist its outcome after client
+  disconnects. Paid gateway responses use `Cache-Control: no-store`.
 - Keep settlements with a consumed nonce unresolved for reconciliation. Reject malformed settlement responses and
   require evidence from the built-in HTTP transport before treating connection errors as proof of no submission.
 

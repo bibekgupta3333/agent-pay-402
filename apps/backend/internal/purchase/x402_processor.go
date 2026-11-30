@@ -75,8 +75,8 @@ type purchaseCall struct {
 
 // Process obtains one x402 challenge and retries once with a signed Base Sepolia authorization.
 // D-14: the caller persists the idempotency claim before this network side effect. Once the
-// signed request is sent, any transport or protocol ambiguity is returned as UNKNOWN by the caller;
-// this method never sends that signed request again.
+// signed request is handed to the HTTP client, ambiguous results stay UNKNOWN and retain the claim.
+// Process makes only one HTTP client call with the signed request.
 func (p *X402Processor) Process(ctx context.Context, payment Payment, request json.RawMessage) (Outcome, error) {
 	service, err := p.catalog.Get(ctx, payment.ServiceID)
 	if err != nil {
@@ -153,9 +153,7 @@ func (p *X402Processor) Process(ctx context.Context, payment Payment, request js
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		settlementHeader := response.Header.Get(x402.HeaderPaymentResponse)
-		if response.StatusCode == http.StatusPaymentRequired && settlementHeader == "" {
-			return Outcome{}, fmt.Errorf("gateway rejected the signed request before forwarding: %s", response.Status)
-		}
+		// A bare 402 could be a replay rejection after an earlier delivery of this authorization.
 		var transaction string
 		if settlementHeader != "" {
 			if settlement, decodeErr := x402.DecodeSettlement(settlementHeader); decodeErr == nil {

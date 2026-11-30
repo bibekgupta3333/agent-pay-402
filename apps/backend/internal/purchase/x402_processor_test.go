@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -171,6 +172,101 @@ func TestX402ProcessorDoesNotRetryUncertainSignedRequest(t *testing.T) {
 	}
 	if outcome.State != StateUnknown || outcome.Payer == nil || calls != 2 {
 		t.Fatalf("outcome = %+v; calls = %d", outcome, calls)
+	}
+}
+
+func TestSignedPurchaseOutcomeReplaysWithoutResubmission(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payer := crypto.PubkeyToAddress(key.PublicKey).Hex()
+	const resourceURL = processorGatewayBase + "/paid/market-data"
+	requirement := processorRequirement()
+	challenge := encodeChallenge(t, requirement, resourceURL)
+	replayChallenge, err := x402.EncodeRequired(x402.PaymentRequired{
+		X402Version: x402.Version, Error: "payment_already_used",
+		Resource: x402.ResourceInfo{URL: resourceURL}, Accepts: []x402.PaymentRequirements{requirement},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	txHash := "0x" + strings.Repeat("ab", 32)
+	settlement, err := x402.EncodeSettlement(x402.SettlementResponse{
+		Success: true, Transaction: txHash, Payer: payer, Network: requirement.Network,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	services := processorCatalog{service: catalog.Service{
+		ID: serviceID, Method: http.MethodGet, GatewayPath: "/paid/market-data",
+		Price: requirement.Amount, Network: requirement.Network, Asset: requirement.Asset,
+		PayTo: requirement.PayTo, MaxTimeoutSeconds: int(requirement.MaxTimeoutSeconds),
+	}}
+	tests := []struct {
+		name         string
+		status       int
+		headers      map[string]string
+		cancelOnPaid bool
+		transportErr error
+		want         State
+	}{
+		{name: "402 replay challenge", status: http.StatusPaymentRequired, headers: map[string]string{
+			x402.HeaderPaymentRequired: replayChallenge,
+		}, want: StateUnknown},
+		{name: "bare 402", status: http.StatusPaymentRequired, want: StateUnknown},
+		{name: "disconnect with unknown settlement", cancelOnPaid: true, transportErr: context.Canceled, want: StateUnknown},
+		{name: "disconnect with confirmed settlement", status: http.StatusOK, headers: map[string]string{
+			x402.HeaderPaymentResponse: settlement,
+		}, cancelOnPaid: true, want: StateSettled},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				signature := req.Header.Get(x402.HeaderPaymentSignature)
+				if calls == 1 && signature == "" {
+					return processorResponse(http.StatusPaymentRequired, map[string]string{
+						x402.HeaderPaymentRequired: challenge,
+					}, "{}"), nil
+				}
+				if calls != 2 || signature == "" {
+					t.Fatalf("unexpected gateway call %d, signed=%v", calls, signature != "")
+				}
+				if tc.cancelOnPaid {
+					cancel()
+				}
+				if tc.transportErr != nil {
+					return nil, tc.transportErr
+				}
+				return processorResponse(tc.status, tc.headers, "{}"), nil
+			})}
+			c := clock.NewFake(time.Unix(1_700_000_000, 0))
+			processor, err := NewX402Processor(services, processorSigner{key}, client, c, processorGatewayBase, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			service := NewService(newFakePurchaseRepo(), services, processor, c, rand.Reader)
+			request := Request{ServiceID: serviceID}
+			const idempotencyKey = "same-purchase"
+			first, _, replayed, err := service.Create(ctx, agentID, idempotencyKey, request)
+			if err != nil || replayed || first.State != tc.want {
+				t.Fatalf("first purchase state=%s replayed=%v err=%v, want %s", first.State, replayed, err, tc.want)
+			}
+			replay, _, replayed, err := service.Create(context.Background(), agentID, idempotencyKey, request)
+			if err != nil || !replayed || replay.ID != first.ID || replay.State != tc.want || calls != 2 {
+				t.Fatalf("replay id=%s state=%s replayed=%v calls=%d err=%v", replay.ID, replay.State, replayed, calls, err)
+			}
+			if replay.Payer == nil || *replay.Payer != payer {
+				t.Fatalf("replay payer=%v, want %s", replay.Payer, payer)
+			}
+			if tc.want == StateSettled && (replay.TxHash == nil || *replay.TxHash != txHash) {
+				t.Fatalf("replay transaction=%v, want %s", replay.TxHash, txHash)
+			}
+		})
 	}
 }
 

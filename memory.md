@@ -2,6 +2,14 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Sandbox replay review
+
+- A signed GET can be redelivered by the HTTP transport after a connection failure. A bare gateway `402` can
+  therefore be a replay rejection after the earlier delivery reached the merchant. The API retains the purchase
+  claim and records `UNKNOWN` in this case.
+- A bounded database context lets the API record an outcome after the caller disconnects. A process crash before the
+  write still needs the M2 recovery sweep.
+
 ## M1 sandbox acceptance
 
 - The mock Compose stack settled market data in `TestMinimalPurchaseMock`. The same test checks owner-only reads,

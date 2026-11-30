@@ -73,7 +73,10 @@ func (r *fakePurchaseRepo) Create(_ context.Context, p Payment, key string, hash
 	return p, nil, false, nil
 }
 
-func (r *fakePurchaseRepo) MarkUnknown(_ context.Context, owner, id string, payer, txHash *string, _ time.Time) (Payment, error) {
+func (r *fakePurchaseRepo) MarkUnknown(ctx context.Context, owner, id string, payer, txHash *string, _ time.Time) (Payment, error) {
+	if err := ctx.Err(); err != nil {
+		return Payment{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	row, ok := r.byID[id]
@@ -107,7 +110,10 @@ func (r *fakePurchaseRepo) Abort(_ context.Context, owner, id string) error {
 	return nil
 }
 
-func (r *fakePurchaseRepo) Complete(_ context.Context, owner, id string, state State, response *UpstreamResponse, payer, txHash *string, settledAt *time.Time) (Payment, error) {
+func (r *fakePurchaseRepo) Complete(ctx context.Context, owner, id string, state State, response *UpstreamResponse, payer, txHash *string, settledAt *time.Time) (Payment, error) {
+	if err := ctx.Err(); err != nil {
+		return Payment{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.completeErr != nil {
