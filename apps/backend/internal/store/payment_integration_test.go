@@ -222,6 +222,10 @@ func TestPaymentsCannotCommitApproved(t *testing.T) {
 		t.Fatalf("insert payment after rejected commit: %v", err)
 	}
 	err = db.WithTx(ctx, func(tx pgx.Tx) error {
+		// Exercise the deferred APPROVED invariant after the migration's writer fence.
+		if _, err := tx.Exec(ctx, setPolicyApproval, id); err != nil {
+			return err
+		}
 		if _, err := transition(ctx, tx, id, payment.StateCreated, 1, payment.EventPolicyAllow); err != nil {
 			t.Fatalf("approve before commit: %v", err)
 		}

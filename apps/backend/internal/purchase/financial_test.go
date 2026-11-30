@@ -63,6 +63,7 @@ func (s *stageTrace) FinishPayment(ctx context.Context, row FinancialRecord, eve
 type gatewayTrace struct {
 	store        *stageTrace
 	signature    string
+	preparation  PreparedAuthorization
 	prepareErr   error
 	signErr      error
 	preflightErr error
@@ -72,7 +73,7 @@ type gatewayTrace struct {
 
 func (g *gatewayTrace) Prepare(context.Context, Payment, json.RawMessage) (PreparedAuthorization, error) {
 	g.store.log = append(g.store.log, "prepare")
-	return PreparedAuthorization{}, g.prepareErr
+	return g.preparation, g.prepareErr
 }
 
 func (g *gatewayTrace) Sign(context.Context, Payment, PreparedAuthorization) (string, error) {
@@ -97,16 +98,17 @@ func (g *gatewayTrace) PrepareSubmission(_ context.Context, _ Payment, _ json.Ra
 
 func TestCommitBeforeSideEffect(t *testing.T) {
 	store := &stageTrace{}
-	gateway := &gatewayTrace{store: store}
+	gateway := &gatewayTrace{
+		store: store, preparation: PreparedAuthorization{Authorization: evm.Authorization{ValidBefore: 1120}},
+	}
 	now := time.Unix(1000, 0)
 	service := &FinancialService{store: store, gateway: gateway, clock: clock.NewFake(now)}
-	prep := &PreparedAuthorization{Authorization: evm.Authorization{ValidBefore: 1120}}
 	row := FinancialRecord{Payment: Payment{State: State(payment.StateCreated)}}
-	got, err := service.advance(t.Context(), row, prep, "key", "lease")
+	got, err := service.advance(t.Context(), row, "key", "lease")
 	if err != nil || got.State != StateSettled {
 		t.Fatalf("state=%s, err=%v", got.State, err)
 	}
-	want := []string{"reserve committed", "nonce committed", "sign", "signature committed", "preflight", "submission committed", "submit", "settle_ok"}
+	want := []string{"reserve committed", "prepare", "nonce committed", "sign", "signature committed", "preflight", "submission committed", "submit", "settle_ok"}
 	if !slices.Equal(store.log, want) {
 		t.Fatalf("steps=%v, want %v", store.log, want)
 	}
@@ -120,7 +122,7 @@ func TestRetryReusesAuthorization(t *testing.T) {
 		Payment: Payment{State: State(payment.StateSigned)}, Signed: "persisted-authorization",
 		Prepared: &PreparedAuthorization{Authorization: evm.Authorization{ValidBefore: 1120}},
 	}
-	got, err := service.advance(t.Context(), row, nil, "key", "lease")
+	got, err := service.advance(t.Context(), row, "key", "lease")
 	if err != nil || got.State != StateSettled || gateway.signature != row.Signed {
 		t.Fatalf("state=%s, err=%v, authorization reused=%t", got.State, err, gateway.signature == row.Signed)
 	}
@@ -140,7 +142,7 @@ func TestSubmitTimeoutBecomesUnknown(t *testing.T) {
 		Payment: Payment{State: State(payment.StateSigned)}, Signed: "persisted-authorization",
 		Prepared: &PreparedAuthorization{Authorization: evm.Authorization{ValidBefore: 1120}},
 	}
-	got, err := service.advance(ctx, row, nil, "key", "lease")
+	got, err := service.advance(ctx, row, "key", "lease")
 	if err != nil || got.State != StateUnknown {
 		t.Fatalf("state=%s, err=%v", got.State, err)
 	}
@@ -150,7 +152,7 @@ func TestInsufficientBudgetRecordsDenial(t *testing.T) {
 	store := &stageTrace{reserveErr: budget.ErrInsufficientBudget}
 	service := &FinancialService{store: store}
 	row := FinancialRecord{Payment: Payment{State: State(payment.StateCreated)}}
-	got, err := service.advance(t.Context(), row, nil, "key", "lease")
+	got, err := service.advance(t.Context(), row, "key", "lease")
 	if err != nil || got.State != StateDenied || !slices.Equal(store.log, []string{"insufficient_budget"}) {
 		t.Fatalf("state=%s, err=%v, steps=%v", got.State, err, store.log)
 	}
@@ -175,7 +177,7 @@ func TestSubmissionPreflightFailureDoesNotCommitSubmitted(t *testing.T) {
 				Payment: Payment{State: State(payment.StateSigned)}, Signed: "persisted-authorization",
 				Prepared: &PreparedAuthorization{Authorization: evm.Authorization{ValidBefore: 1120}},
 			}
-			got, err := service.advance(t.Context(), signed, nil, "key", "lease")
+			got, err := service.advance(t.Context(), signed, "key", "lease")
 			if tc.err == permanentErr {
 				if err != nil || got.State != StateFailed {
 					t.Fatalf("permanent preflight: state=%s err=%v", got.State, err)
@@ -213,7 +215,7 @@ func TestReservedStageFailuresRemainRecoverable(t *testing.T) {
 				reserved.Prepared = &PreparedAuthorization{Authorization: evm.Authorization{ValidBefore: 1120}}
 				gateway.signErr = tc.err
 			}
-			_, err := service.advance(t.Context(), reserved, nil, "key", "lease")
+			_, err := service.advance(t.Context(), reserved, "key", "lease")
 			if !errors.Is(err, tc.err) || !slices.Equal(store.log, []string{tc.stage}) {
 				t.Fatalf("steps=%v err=%v, want only %s and %v", store.log, err, tc.stage, tc.err)
 			}

@@ -81,14 +81,15 @@ func (r *FinancialPostgres) LoadPayment(ctx context.Context, agentID, id string)
 
 func (r *FinancialPostgres) ReservePayment(ctx context.Context, row FinancialRecord) (FinancialRecord, error) {
 	return r.change(ctx, row.ID, func(tx pgx.Tx) error {
-		if r.evaluate != nil {
-			decision, err := r.evaluate(ctx, tx, row.AgentID, row.Amount)
-			if err != nil {
-				return err
-			}
-			if !decision.Allowed {
-				return PolicyDeniedError{Reason: string(decision.Reason)}
-			}
+		if r.evaluate == nil {
+			return errors.New("purchase reservation requires a spending policy evaluator")
+		}
+		decision, err := r.evaluate(ctx, tx, row.AgentID, row.Amount)
+		if err != nil {
+			return err
+		}
+		if !decision.Allowed {
+			return PolicyDeniedError{Reason: string(decision.Reason)}
 		}
 		return store.ApproveAndReserve(ctx, tx, r.budgets, row.ID, row.Version)
 	})

@@ -31,12 +31,30 @@ func TestPausedAgentDenied(t *testing.T) {
 	if _, err := f.pool.Exec(t.Context(), "UPDATE agents SET status = 'paused' WHERE id = $1", f.agent); err != nil {
 		t.Fatal(err)
 	}
-	verifyPolicyDenial(t, f, "agent_paused")
+	f.gateway.prepareErr = context.DeadlineExceeded
+	deniedPayment := verifyPolicyDenial(t, f, "agent_paused")
+
+	if _, err := f.pool.Exec(t.Context(), "UPDATE agents SET status = 'active' WHERE id = $1", f.agent); err != nil {
+		t.Fatal(err)
+	}
+	f.gateway.prepareErr = nil
+	req := Request{ServiceID: marketDataID}
+	replayed, _, replay, err := f.service.Create(t.Context(), f.agent, "policy", req)
+	var denied PolicyDeniedError
+	if !replay || replayed.ID != deniedPayment.ID || !errors.As(err, &denied) || denied.Reason != "agent_paused" {
+		t.Fatalf("after resuming: payment=%s, replay=%v, err=%v", replayed.ID, replay, err)
+	}
+	if f.gateway.prepares.Load() != 0 {
+		t.Fatal("denial replay probed the gateway")
+	}
+	fresh, _, replay, err := f.service.Create(t.Context(), f.agent, "after-resume", req)
+	if err != nil || replay || fresh.State != StateSettled {
+		t.Fatalf("fresh purchase after resuming: state=%s, replay=%v, err=%v", fresh.State, replay, err)
+	}
 }
 
-func verifyPolicyDenial(t *testing.T, f *financialFixture, reason string) {
+func verifyPolicyDenial(t *testing.T, f *financialFixture, reason string) Payment {
 	t.Helper()
-	enableFixturePolicy(f)
 	req := Request{ServiceID: marketDataID}
 	original, _, _, err := f.service.Create(t.Context(), f.agent, "policy", req)
 	var denied PolicyDeniedError
@@ -52,17 +70,17 @@ func verifyPolicyDenial(t *testing.T, f *financialFixture, reason string) {
 		Scan(&journalRows); err != nil || journalRows != 0 {
 		t.Fatalf("journal entries=%d err=%v", journalRows, err)
 	}
-	if f.gateway.signs.Load() != 0 || f.gateway.submits.Load() != 0 {
-		t.Fatal("denied payment reached signing or submission")
+	if f.gateway.prepares.Load() != 0 || f.gateway.signs.Load() != 0 || f.gateway.submits.Load() != 0 {
+		t.Fatal("denied payment reached the gateway or signer")
 	}
 	if got, err := audit.Check(t.Context(), f.pool); err != nil || len(got) != 0 {
 		t.Fatalf("audit=%v err=%v", got, err)
 	}
+	return original
 }
 
 func TestAgentsIsolated(t *testing.T) {
 	f := newFinancialFixture(t, true)
-	enableFixturePolicy(f)
 	ctx := t.Context()
 	var active, paused string
 	if err := f.pool.QueryRow(ctx, "INSERT INTO agents (name) VALUES ('Another buyer') RETURNING id").Scan(&active); err != nil {

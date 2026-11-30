@@ -115,9 +115,8 @@ func (s *FinancialService) Create(ctx context.Context, agentID, key string, req 
 	}
 
 	var record FinancialRecord
-	var prepared *PreparedAuthorization
 	if claim.PaymentID == "" {
-		record, prepared, err = s.start(ctx, agentID, key, claim.LeaseToken, req, canonical)
+		record, err = s.start(ctx, agentID, key, claim.LeaseToken, req, canonical)
 		if err != nil {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomePersistenceTimeout)
 			defer cancel()
@@ -132,48 +131,41 @@ func (s *FinancialService) Create(ctx context.Context, agentID, key string, req 
 			return Payment{}, nil, false, err
 		}
 	}
-	record, err = s.advance(ctx, record, prepared, key, claim.LeaseToken)
+	record, err = s.advance(ctx, record, key, claim.LeaseToken)
 	if err != nil {
 		return Payment{}, nil, false, err
 	}
 	return financialReply(record.Payment, record.Response, claim.PaymentID != "")
 }
 
-func (s *FinancialService) start(ctx context.Context, agentID, key, token string, req Request, canonical []byte) (FinancialRecord, *PreparedAuthorization, error) {
+func (s *FinancialService) start(ctx context.Context, agentID, key, token string, req Request, canonical []byte) (FinancialRecord, error) {
 	service, err := s.catalog.Get(ctx, req.ServiceID)
 	if errors.Is(err, catalog.ErrNotFound) {
-		return FinancialRecord{}, nil, ErrNotFound
+		return FinancialRecord{}, ErrNotFound
 	}
 	if err != nil {
-		return FinancialRecord{}, nil, err
+		return FinancialRecord{}, err
 	}
 	if req.MaxAmount != "" {
 		maximum, err := money.ParseUnitsPositive(req.MaxAmount)
 		if err != nil {
-			return FinancialRecord{}, nil, ErrInvalidRequest
+			return FinancialRecord{}, ErrInvalidRequest
 		}
 		if service.Price > maximum {
-			return FinancialRecord{}, nil, ErrPriceExceedsMax
+			return FinancialRecord{}, ErrPriceExceedsMax
 		}
 	}
 	now := s.clock.Now().UTC()
 	id, err := ids.NewV7(now, s.rand)
 	if err != nil {
-		return FinancialRecord{}, nil, err
+		return FinancialRecord{}, err
 	}
 	view := Payment{ID: id, AgentID: agentID, ServiceID: service.ID, Amount: service.Price,
 		Network: service.Network, Asset: service.Asset, PayTo: service.PayTo, CreatedAt: now}
-	prepared, err := s.gateway.Prepare(ctx, view, canonical)
-	if err != nil {
-		return FinancialRecord{}, nil, err
-	}
-	payer := prepared.Authorization.From.Hex()
-	view.Payer = &payer
-	record, err := s.store.CreatePayment(ctx, FinancialRecord{Payment: view, Request: canonical}, key, token)
-	return record, &prepared, err
+	return s.store.CreatePayment(ctx, FinancialRecord{Payment: view, Request: canonical}, key, token)
 }
 
-func (s *FinancialService) advance(ctx context.Context, record FinancialRecord, initial *PreparedAuthorization, key, token string) (FinancialRecord, error) {
+func (s *FinancialService) advance(ctx context.Context, record FinancialRecord, key, token string) (FinancialRecord, error) {
 	for {
 		var err error
 		switch payment.State(record.State) {
@@ -191,7 +183,7 @@ func (s *FinancialService) advance(ctx context.Context, record FinancialRecord, 
 				failpoint.Inject("purchase.after_reserve_commit")
 			}
 		case payment.StateReserved:
-			record, err = s.signReserved(ctx, record, initial, key, token)
+			record, err = s.signReserved(ctx, record, key, token)
 			if err == nil && payment.State(record.State) == payment.StateSigned {
 				failpoint.Inject("purchase.after_signed_commit")
 			}
@@ -212,17 +204,13 @@ func (s *FinancialService) advance(ctx context.Context, record FinancialRecord, 
 	}
 }
 
-func (s *FinancialService) signReserved(ctx context.Context, record FinancialRecord, initial *PreparedAuthorization, key, token string) (FinancialRecord, error) {
+func (s *FinancialService) signReserved(ctx context.Context, record FinancialRecord, key, token string) (FinancialRecord, error) {
 	if record.Prepared == nil {
-		if initial == nil {
-			prepared, err := s.gateway.Prepare(ctx, record.Payment, record.Request)
-			if err != nil {
-				return s.handlePreSubmissionError(ctx, record, err, key, token)
-			}
-			initial = &prepared
+		prepared, err := s.gateway.Prepare(ctx, record.Payment, record.Request)
+		if err != nil {
+			return s.handlePreSubmissionError(ctx, record, err, key, token)
 		}
-		var err error
-		record, err = s.store.SavePreparation(ctx, record, *initial)
+		record, err = s.store.SavePreparation(ctx, record, prepared)
 		if err != nil {
 			return FinancialRecord{}, err
 		}
@@ -337,7 +325,7 @@ func (s *FinancialService) Recover(ctx context.Context) error {
 		}
 		row, err := s.store.LoadPayment(ctx, key.AgentID, claim.PaymentID)
 		if err == nil {
-			_, err = s.advance(ctx, row, nil, key.Key, claim.LeaseToken)
+			_, err = s.advance(ctx, row, key.Key, claim.LeaseToken)
 		}
 		failures = errors.Join(failures, err)
 	}

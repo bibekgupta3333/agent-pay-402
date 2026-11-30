@@ -74,6 +74,8 @@ Catalog addresses and admin agent wallet addresses are lowercase hex. The purcha
 - Key: 1–128 printable ASCII chars, scoped per agent. The purchase hash is SHA-256 of the literal `POST/v1/purchases` followed by the canonical request JSON.
 - Same key + same body, settled request ⇒ the stored status and body are replayed, plus
   `Idempotent-Replayed: true`.
+- A policy denial is recorded before contacting the gateway. A retry with the same key and body replays
+  its `422 policy_denied`, payment ID, and reason even after the agent's policy or status changes.
 - While the original request holds the processing lease, a retry gets `409 request_in_progress` and
   `Retry-After: 1`. Only a claim with an expired lease is eligible for recovery.
 - When processing returns without proof of settlement, the row moves to `UNKNOWN`; the original response and retries

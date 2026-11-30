@@ -50,7 +50,8 @@ embedded versions are applied.
 | `0010_payments.sql` | M2 | Buyer payments and append-only payment events |
 | `0011_idempotency.sql` | M2 | Agent-scoped claims, request hash, processing lease, stored JSON response and expiry |
 | `0012_payment_runtime.sql` | M2 | Stored authorization preparation and upstream response independent of key retention |
-| `0013_policy.sql` | M3 | Per-agent rules with a backfill and default policy creation |
+| `0013_policy.sql` | M3 | Per-agent rules, default policy creation, and backfill |
+| `0014_policy_reservation_fence.sql` | M3 | Transaction-local writer fence for new approval and reservation transitions |
 | `NNNN_reconciliation.sql` | M3 | Planned reconciliation scheduling and results |
 | `NNNN_outbox.sql` | M4 | `outbox_events` |
 
@@ -357,17 +358,33 @@ INSERT INTO accounts (code, kind, merchant_id)                           -- the 
 - `chain:inbound` (D-10) is the seller side's counter-account for money arriving on chain from outside buyers (the
   two sides share no state, D-02), so a sale posts `chain:inbound −, merchant revenue +`.
 
-### 2.6 `NNNN_policy_recon.sql` (M3)
+### 2.6 Policy and reconciliation (M3)
 
 ```sql
 CREATE TABLE policies (                       -- policies are data (D-22)
   agent_id   UUID PRIMARY KEY REFERENCES agents(id),
-  rules      JSONB NOT NULL DEFAULT '{}',     -- {per_tx_max, daily_limit} only (api-design.md §3.1); validated in Go
+  rules      JSONB NOT NULL DEFAULT '{}',     -- {per_purchase_max, daily_limit}, validated in Go
   version    INT NOT NULL DEFAULT 1,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO policies (agent_id) SELECT id FROM agents;
+```
 
+Migration `0013_policy.sql` installs the default policy trigger and backfills existing agents. Migration
+`0014_policy_reservation_fence.sql` then fences new state transitions into `APPROVED` and `RESERVED`.
+Apply both migrations before serving policy-enabled purchases. After an allow
+decision, the purchase writer calls `ApproveAndReserve`. That helper sets the transaction-local
+`agentpay.policy_approval_payment` to the payment ID in its savepoint. The database trigger requires
+that exact ID on both transitions. The helper clears the marker on success, and a savepoint rollback
+restores the preceding setting together with the payment, budget, and ledger writes.
+
+Older API instances and workers lack the marker, so they receive SQLSTATE `55000` on a new approval
+or reservation after migration. An application rollback leaves the migration in place. Old binaries
+can still read payments and finish or release existing holds, including holds that need preparation,
+signing, or submission. Any `CREATED` payment from that interval can resume when a policy-aware
+worker returns. New reservations require a policy-aware binary throughout the rollback.
+
+```sql
 ALTER TABLE payments
   ADD COLUMN recon_attempts       INT NOT NULL DEFAULT 0,      -- D-18
   ADD COLUMN recon_last_checked_at TIMESTAMPTZ,
