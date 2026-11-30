@@ -1,5 +1,14 @@
 # AgentPay — Dashboard Wireframes (low-fi)
 
+## Live sandbox screens
+
+- [Overview](evidence/operator-overview-375px.png)
+- [Agents](evidence/operator-agents-375px.png)
+- [Transactions](evidence/operator-transactions-375px.png)
+- [Payment detail](evidence/operator-payment-detail-375px.png)
+- [Demo with all four scenarios passing and a live payment feed](evidence/demo-event-feed-375px.png)
+
+
 Planning artifact for the Next.js + TypeScript operator console (D-28). Grayscale, structure only, not a visual
 design. A clickable version of the same screens is in [`wireframes/index.html`](wireframes/index.html).
 

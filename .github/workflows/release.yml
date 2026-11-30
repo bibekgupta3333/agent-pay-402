@@ -70,7 +70,7 @@ jobs:
         run: |
           printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           context=apps/backend
-          args=(--build-arg "CMD=$BINARY" --build-arg "VERSION=$VERSION" --build-arg "COMMIT=$GITHUB_SHA")
+          args=(--target release --build-arg "CMD=$BINARY" --build-arg "VERSION=$VERSION" --build-arg "COMMIT=$GITHUB_SHA")
           if [[ "$BINARY" == web ]]; then
             context=apps/web
             args=()

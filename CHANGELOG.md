@@ -18,9 +18,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Add named web health endpoints and link the live operator walkthrough.
+
 - Verify worker crash recovery, show stats-observed events in the Demo feed, and check the one-node Helm resource budget.
 
 - Add operator commands to replay retained payment events and report daily sandbox reconciliation.
+- Build multi-arch backend releases on distroless nonroot. Local Compose builds use Alpine for health checks.
 
 - Add the personal EKS Terraform source, local Argo CD bootstrap, and a tag-driven GHCR release workflow.
 

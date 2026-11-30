@@ -279,8 +279,8 @@ versions are immutable; a fix is a new patch tag. Nothing is installed from a fl
 Applications pin `targetRevision` to an exact chart version.
 
 ```bash
-# images (multi-arch so arm64 Graviton nodes and amd64 laptops both work, D-46)
-docker buildx build --platform linux/amd64,linux/arm64 \
+# Backend release images target distroless. The default target is Alpine for Compose.
+docker buildx build --target release --platform linux/amd64,linux/arm64 \
   -t ghcr.io/bibekgupta3333/agentpay-agentpayd:0.1.0 --push --build-arg CMD=agentpayd -f apps/backend/Dockerfile apps/backend
 
 # charts (CI on tag; GITHUB_TOKEN with packages: write)

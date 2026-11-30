@@ -2,6 +2,11 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Chart and operator walkthrough
+
+- The web container returned 200 for `/livez` and `/readyz` on a read-only root filesystem. Both chart schemas accepted all profiles and rejected planted invalid values.
+- The wireframes link the 375 px operator screens. The walkthrough used the local sandbox API and recorded no admin or agent keys.
+
 ## Worker and Demo evidence
 
 - Both worker SIGKILL cases passed with real local JetStream. Replay kept one stream message after a publish interruption. Consumer redelivery preserved the original effect and deduplication records.
@@ -12,6 +17,13 @@ Context and reasoning that isn't obvious from the docs or git history. Newest fi
 
 - `agentpayd relay --republish-since` replays previously acknowledged outbox events with their original ids. In a local broker wipe-and-replay test, all three consumers retained exactly one effect.
 - `agentpayd report [YYYY-MM-DD]` compares a completed UTC day's buyer settlements with confirmed sandbox transfers. The exact totals and discrepancies persist together. Unit, local RPC and PostgreSQL fixtures passed. A read-only Base Sepolia report verified the confirmed day against an empty disposable ledger.
+## Backend release images
+
+- Buildx compiles the Go binary on the builder architecture with the target GOOS and GOARCH. The final Alpine
+  stage stays the default because Compose probes call BusyBox wget. GHCR explicitly selects the distroless stage.
+- Local OCI indexes for all three backend commands contained AMD64 and ARM64. On the ARM64 Docker Desktop
+  engine, `agentpayd --version` and both service readiness probes passed natively and under AMD64 emulation.
+  The default merchant build reached healthy using Compose's wget probe. Live GHCR acceptance is pending.
 
 ## Personal deployment and local fault rehearsals
 
