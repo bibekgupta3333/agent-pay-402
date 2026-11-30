@@ -53,11 +53,11 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
 | M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 14/20 | 0.5 | In progress | `v0.3.0` |
-| M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
-| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 12/25 | 1 | In progress | `v0.5.0` |
-| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 7/35 | 1.5 | In progress | `v0.6.0` |
+| M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 6/10 | 0.5 | In progress | `v0.4.0` |
+| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 13/25 | 1 | In progress | `v0.5.0` |
+| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 8/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **100/173** | **6.5** | | |
+| **Total** | | **108/173** | **6.5** | | |
 
 ---
 
@@ -200,15 +200,15 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 ## 4. M4 — Events: transactional outbox → NATS JetStream → reconcile-trigger and stats consumers
 
-- [ ] **4.1 Transactional outbox (internal/outbox, D-25)**
-  - [ ] 4.1.1 `outbox_events` migration; `payment.settled/failed/denied/unknown` inserted in the same transaction as the transition → `TestOutboxSameTransaction` (rolled-back transition leaves no event)
-  - [ ] 4.1.2 Relay (worker mode) claims unpublished batches with `FOR UPDATE SKIP LOCKED` → `TestTwoRelaysNeverDoubleClaim`
+- [x] **4.1 Transactional outbox (internal/outbox, D-25)**
+  - [x] 4.1.1 `outbox_events` migration; `payment.settled/failed/denied/unknown` inserted in the same transaction as the transition → `TestOutboxSameTransaction` (rolled-back transition leaves no event) (#37)
+  - [x] 4.1.2 Relay (worker mode) claims unpublished batches with `FOR UPDATE SKIP LOCKED` → `TestTwoRelaysNeverDoubleClaim` (#37)
 - [ ] **4.2 NATS JetStream and consumers (internal/events, internal/cache, D-43, D-49)**
-  - [ ] 4.2.1 `internal/events` wrapper over `nats.go`; the worker ensures stream `AGENTPAY_EVENTS` on start (subjects `agentpay.events.>`, file storage, 7-day / 512 MiB limits, 2-minute duplicate window), idempotently → `TestEnsureStreamIdempotent` (integration, compose NATS; second call changes nothing)
-  - [ ] 4.2.2 Relay publishes each row with `Nats-Msg-Id = event_id`, waits for the PubAck, then marks the row published → `TestRelayPublishesAndMarks`, `TestRelayCrashAfterPublishNoDuplicateDelivery` (publish, skip the mark, restart: JetStream dedupes, one stream message)
+  - [x] 4.2.1 `internal/events` wrapper over `nats.go`; the worker ensures stream `AGENTPAY_EVENTS` on start (subjects `agentpay.events.>`, file storage, 7-day / 512 MiB limits, 2-minute duplicate window), idempotently → `TestEnsureStreamIdempotent` (integration, compose NATS; second call changes nothing) (#37)
+  - [x] 4.2.2 Relay publishes each row with `Nats-Msg-Id = event_id`, waits for the PubAck, then marks the row published → `TestRelayPublishesAndMarks`, `TestRelayCrashAfterPublishNoDuplicateDelivery` (publish, skip the mark, restart: JetStream dedupes, one stream message) (#37)
   - [ ] 4.2.3 Durable consumers in the worker, explicit ack, max 8 deliveries: `reconcile-trigger` (`payment.unknown` → immediate reconcile attempt; polling stays the backstop, D-18) and `stats` (in `internal/cache`, refreshes dashboard aggregates and the Demo screen's live feed) → `TestConsumersSurviveRestart`, `TestUnknownEventTriggersReconcile`
-  - [ ] 4.2.4 Idempotent consumers: `processed_events (consumer, event_id)` row inserted in the same transaction as the handler's effect; a duplicate is acked and skipped → `TestConsumerRedeliveryIsIdempotent`
-  - [ ] 4.2.5 NATS-down test: stop the NATS container, purchases still succeed, outbox backlog grows (`agentpay_outbox_pending`), restart NATS, backlog drains → `TestOutboxDrainsAfterNatsOutage` (each event once in the stream and once per consumer in `processed_events`, none lost)
+  - [x] 4.2.4 Idempotent consumers: `processed_events (consumer, event_id)` row inserted in the same transaction as the handler's effect; a duplicate is acked and skipped → `TestConsumerRedeliveryIsIdempotent` (#37)
+  - [x] 4.2.5 NATS-down test: stop the NATS container, purchases still succeed, outbox backlog grows (`agentpay_outbox_pending`), restart NATS, backlog drains → `TestOutboxDrainsAfterNatsOutage` (each event once in the stream and once per consumer in `processed_events`, none lost) (#37)
   - [ ] 4.2.6 `agentpayd relay --republish-since <t>` for a lost JetStream volume (D-49) → `TestRepublishSinceIsDedupedByConsumers`: wipe the stream, republish, every consumer sees each `event_id` once
 - [ ] **4.3 Docs sync and exit review**
   - [ ] 4.3.1 Re-read api-design.md (event payloads) and system-design.md (outbox, relay, stream and the two consumers) against the code → diff reviewed
@@ -218,8 +218,8 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 ## 5. M5 — Dashboard and demo: operator screens, stats API, demo runner, Demo screen
 
-- [ ] **5.1 Admin and stats API**
-  - [ ] 5.1.1 `GET /v1/admin/stats/overview` and `GET /v1/admin/stats/volume` (SQL aggregates, money as unit strings), cached 30 s via `cache.Cache` and refreshed by the `stats` consumer (D-42, D-43) → `TestStatsOverview` (integration, seeded data)
+- [x] **5.1 Admin and stats API**
+  - [x] 5.1.1 `GET /v1/admin/stats/overview` and `GET /v1/admin/stats/volume` (SQL aggregates, money as unit strings), cached 30 s via `cache.Cache` and refreshed by the `stats` consumer (D-42, D-43) → `TestStatsOverview` (integration, seeded data) (#37)
   - [x] 5.1.2 `GET /v1/admin/payments` filters + cursor pagination, `/events` and `/ledger` sub-resources → `TestPaymentsCursorPagination` (#34)
   - [x] 5.1.3 Admin agent list and detail (budget, policy, recent payments) → handler tests (#34)
   - [x] 5.1.4 Admin token and localhost CORS for the dashboard (D-20) → `TestAdminRoutesRequireToken` (#34)
@@ -277,7 +277,7 @@ nothing is debugged on a cluster that bills by the hour.
   - [ ] 6.2.5 kind smoke test (plain Helm path): `make kind-up` creates a kind cluster, loads the images, `make k8s-secrets`, installs `agentpay-platform` then `agentpay` with `values-kind.yaml`, runs `helm test`, one mock purchase over `kubectl port-forward`, then `make audit`; added to `nightly.yml` → first nightly run green
   - [ ] 6.2.6 Artifact Hub listing (D-45): `artifacthub.io/*` annotations in both `Chart.yaml`s, `artifacthub-repo.yml` pushed with `oras` under the `artifacthub.io` tag, both charts added on artifacthub.io as OCI Helm repos → both charts visible on Artifact Hub with the Verified Publisher badge and the current version
 - [ ] **6.3 GitOps layout and kind rehearsal (infra/gitops, D-48, D-50)**
-  - [ ] 6.3.1 `make k8s-secrets` (kind only): builds `agentpay-secrets` (`POSTGRES_PASSWORD`, `DATABASE_URL`, admin token, wallet master key) from local `.env` with `kubectl create secret … --dry-run=client -o yaml | kubectl apply -f -`; never echoes values → re-run is a no-op; `kubectl describe secret` lists the keys
+  - [x] 6.3.1 `make k8s-secrets` (kind only): builds `agentpay-secrets` (`POSTGRES_PASSWORD`, `DATABASE_URL`, admin token, wallet master key) from local `.env` with `kubectl create secret … --dry-run=client -o yaml | kubectl apply -f -`; never echoes values → re-run is a no-op; `kubectl describe secret` lists the keys (#36)
   - [x] 6.3.2 `infra/gitops/{kind,eks}/`: a root Application (app-of-apps) and two multi-source Applications, `agentpay-platform` (sync-wave 0) and `agentpay` (sync-wave 1), each with the chart from GHCR OCI at a pinned version plus its `values-<env>.yaml` from git; sync policy automated, `prune: true`, `selfHeal: true`, `ServerSideApply=true`; `Prune=false` on the platform PVCs → `kubeconform` (Argo CD CRD schemas) passes; `git grep` finds no Secret and no floating version under `infra/gitops/` (#35)
   - [ ] 6.3.3 `make kind-argocd`: kind cluster, Argo CD from the same pinned chart and minimal values file Terraform uses (6.4.7), `make k8s-secrets`, then the kind root Application → `argocd app list` shows root, `agentpay-platform` and `agentpay` Synced/Healthy; **wave order observed**: `agentpay-platform` Healthy before `agentpay` starts syncing, and the PreSync migrate Job ran and completed before the app Deployments rolled (`TestArgoWaveOrder`, `k8s` tag, from Application and Job timestamps)
   - [ ] 6.3.4 Rehearse the release loop on kind: merge a bump to a second RC, check it first with `argocd app diff` (only versions change), watch the sync (PreSync migrate re-runs, PostSync smoke passes), then a `kubectl scale` drift and a `git revert` rollback → `TestArgoDriftSelfHeal` and `TestArgoRollbackByRevert` (`k8s` tag) green on kind; output saved for comparison with EKS

@@ -766,14 +766,11 @@ for k in POSTGRES_PASSWORD DATABASE_URL AGENTPAY_ADMIN_TOKEN AGENTPAY_MASTER_KEY
 done
 ```
 
-Terraform turns them into `agentpay-secrets` (§6). **Secrets on kind:** `make k8s-secrets` builds the same Secret
-from `.env`:
-
-```bash
-kubectl -n agentpay create secret generic agentpay-secrets --from-env-file=.env.k8s \
-  --dry-run=client -o yaml | kubectl apply -f -
-# keys: POSTGRES_PASSWORD, DATABASE_URL, AGENTPAY_ADMIN_TOKEN, AGENTPAY_MASTER_KEY
-```
+Terraform turns them into `agentpay-secrets` (§6). For kind, copy
+[`infra/kind/env.example`](../infra/kind/env.example) to the git-ignored `.env.k8s`, fill in the master key
+with `openssl rand -base64 32`, and run `make k8s-secrets`. The target selects the local
+`kind-agentpay` context and the `agentpay` namespace. Override `KIND_CLUSTER`, `K8S_NAMESPACE`,
+or `K8S_ENV_FILE` for a named rehearsal.
 
 The charts read the Secret through `envFrom`/`secretKeyRef` and never render secret values; `values*.yaml` and
 `infra/gitops/` contain no secrets. `POSTGRES_PASSWORD` is the in-cluster Postgres superuser password (the same
@@ -834,7 +831,7 @@ Every target below is added in M6; the targets that exist today are listed in [`
 | `make helm-lint` | `helm dependency build` + `helm lint` for both charts with each values file |
 | `make helm-template` | `helm template` × {platform, app} × {default, kind, eks} + `infra/gitops/**` piped to `kubeconform -strict` (Argo CD CRD schemas included) (D-35, D-37) |
 | `make chart-push` | `helm package --version $(VERSION)` + `helm push oci://ghcr.io/bibekgupta3333/charts` for both charts (CI on tag) |
-| `make k8s-secrets` | Create/update `agentpay-secrets` from `.env` (kind only, §8) |
+| `make k8s-secrets` | Create/update `agentpay-secrets` from `.env.k8s` (kind only, §8) |
 | `make deploy-kind` | `helm upgrade --install` platform then app from the local chart dirs with `values-kind.yaml`, then the smoke Jobs (§8) |
 | `make deploy-eks` | **Not a Helm install.** Prints the steps (merge the bump PR) and, with `SYNC=1`, runs `argocd app sync root` through `make argocd-ui`'s port-forward to skip the 3-minute poll |
 | `make eks-up` | `terraform apply` in `infra/terraform/eks` + `aws eks update-kubeconfig` (Argo CD and the root app included); `bootstrap` is applied once by hand |

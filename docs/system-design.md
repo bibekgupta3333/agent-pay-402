@@ -422,22 +422,18 @@ claim lease expires, the next claim publishes it again with the same `Nats-Msg-I
 window (NATS or Postgres outage), a second copy can be stored; consumers absorb it because every handler is idempotent
 on `event_id`. Either way consumers observe each event's effect once.
 
-**Consumers.** Both are durable pull consumers in the worker with explicit ack, AckWait 30 s and **max 8
-deliveries** (D-43). A message that is not acked in time (crash, pod eviction) is redelivered.
+**Consumers.** The worker uses durable pull consumers, explicit acknowledgement, retry backoff, and an
+eight-delivery limit. Each effect and its `processed_events` row commit together before acknowledgement.
 
-| Consumer | Filter | Idempotent on `event_id` because | After 8 deliveries |
-|----------|--------|----------------------------------|--------------------|
-| `reconcile-trigger` | `agentpay.events.payment.unknown` | `ResolveOne` reads current state; the resolving update is guarded by `WHERE state = 'UNKNOWN'` | `Term` + log; the 10 s polling loop is the backstop (D-18) |
-| `stats` | `agentpay.events.>` | Recomputes aggregates from Postgres; a repeat is a no-op. Also feeds the Demo screen's live payment feed (D-43, D-51) | `Term`; the 30 s cache TTL covers it |
+| Consumer | Effect |
+|----------|--------|
+| `reconcile-trigger` | Clear the retry time for an unknown payment and wake the reconciler after commit. Polling remains the backstop. |
+| `stats` | Persist the current aggregate snapshot, then refresh the dashboard cache. PostgreSQL remains the source during a Redis outage. |
+| `audit-sink` | Record each payment event once. A JetStream advisory consumer also records exhausted deliveries. |
 
-There are no webhooks in v1 (D-26 removed): nothing outside the cluster receives events, so there is no delivery
-table, backoff schedule or replay.
+**Outages.** Purchases continue while NATS is down. The worker exposes the number of queued rows as
+`agentpay_outbox_pending` and drains them after the broker reconnects.
 
-**Outages.** NATS down: payments are unaffected, rows accumulate (metric `outbox_oldest_unpublished_seconds`), and the
-relay drains them in order on recovery with no lost or duplicated effect (D-35). JetStream volume lost: events marked
-published but not yet consumed are gone from the stream; an operator resets `published_at` for the affected range and
-the relay republishes them (consumers dedupe). Redis down: the `stats` consumer still acks; only the cache write is
-skipped.
 
 ---
 

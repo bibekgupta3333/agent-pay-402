@@ -53,7 +53,9 @@ embedded versions are applied.
 | `0013_policy.sql` | M3 | Per-agent rules, default policy creation, and backfill |
 | `0014_policy_reservation_fence.sql` | M3 | Transaction-local writer fence for new approval and reservation transitions |
 | `0015_reconciliation.sql` | M3 | Submission block hint, reconciliation scheduling and latest attempt |
-| `NNNN_outbox.sql` | M4 | `outbox_events` |
+| `0016_outbox.sql` | M4 | Transactional outbox and payment state trigger |
+| `0017_event_consumers.sql` | M4 | Processed event, audit sink, and dead-letter records |
+| `0018_event_projections.sql` | M4 | Durable aggregate snapshot for event-driven statistics |
 
 Rows after `0003` take the next free number when they merge (the runner refuses gaps and duplicates), in the
 order listed.
@@ -428,7 +430,7 @@ CREATE INDEX reconciliation_results_mismatch ON reconciliation_results (created_
 
 Sweep runs that changed nothing are not recorded (one row every 30 s would be noise).
 
-### 2.7 `NNNN_outbox.sql` (M4)
+### 2.7 `0016_outbox.sql` (M4)
 
 ```sql
 CREATE TABLE outbox_events (                  -- inserted in the same tx as the state change (D-25)
@@ -444,11 +446,11 @@ CREATE TABLE outbox_events (                  -- inserted in the same tx as the 
   publish_attempts INT NOT NULL DEFAULT 0,
   last_error   TEXT
 );
-CREATE INDEX outbox_unpublished ON outbox_events (created_at) WHERE published_at IS NULL;
+CREATE INDEX outbox_unpublished ON outbox_events (created_at, id) WHERE published_at IS NULL;
 ```
 
-There are no webhook tables: webhooks were removed (D-26), and the two JetStream consumers (`reconcile-trigger`,
-`stats`) need no delivery state of their own; both re-read Postgres and are idempotent on `event_id` (D-43).
+The payment state trigger inserts the outbox row for each outcome transition. Consumers commit
+`processed_events` with their effects. The worker also stores audit events and failures that exhaust delivery.
 
 ### 2.8 Demo data (D-51)
 
@@ -523,7 +525,7 @@ UPDATE budgets SET reserved = reserved - $5, spent = spent + $5, updated_at = $3
 INSERT INTO journal_entries (kind, payment_id) VALUES ('settle', $1) RETURNING id;
 INSERT INTO postings (entry_id, account_id, amount) VALUES ($e, $reserved_acct, -$5), ($e, $spent_acct, $5);
 INSERT INTO payment_events (payment_id, from_state, to_state, event) VALUES ($1, $old_state, 'SETTLED', 'settle_ok');
-INSERT INTO outbox_events (id, type, payment_id, payload) VALUES ($evt, 'payment.settled', $1, $payload);
+-- The payment state trigger inserts the outbox row in this transaction.
 ```
 
 ### 4.3 Release (`→ FAILED`)

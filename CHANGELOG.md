@@ -14,6 +14,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Publish sandbox payment outcomes from a transactional outbox to NATS JetStream. Durable worker consumers refresh stats, wake reconciliation and record delivery outcomes.
+
+- Add repeatable local kind targets to build and load images, apply the sandbox Secret, and install both Helm releases.
+
 - Add pinned Argo CD Applications for kind and EKS and strict chart and GitOps validation in CI.
 
 - Connect the sandbox operator dashboard to agent, budget, payment history, ledger, and statistics APIs.

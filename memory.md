@@ -2,6 +2,17 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Sandbox payment events
+
+- The payment state trigger stores a frozen event with the payment transition. Relay claims commit before publish, and an outbox row is marked only after a JetStream PubAck.
+- The consumer effect and processed-event row share a transaction. After that commit the worker can refresh Redis and wake reconciliation.
+- A local Compose run settled 50 purchases during a NATS outage. The queue drained after restart, broker and effect counts matched, the dashboard cache refreshed, and the audit passed. The worker exposes the backlog metric.
+
+## Local kind workflow
+
+- `make kind-up`, `make k8s-secrets`, and `make deploy-kind` ran in a fresh namespace on a disposable kind cluster. Helm readiness and the worker audit passed.
+- The Secret target copied exactly four keys. Applying the same file again preserved the Kubernetes resource version.
+
 ## GitOps manifests
 
 - Kind and EKS pin both OCI charts to 0.6.0. Their root Applications follow main for configuration. Child status gates the platform before the app.
