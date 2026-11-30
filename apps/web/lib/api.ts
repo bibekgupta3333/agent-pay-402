@@ -1,8 +1,11 @@
 import type {
-  AdminService, Agent, AgentFilters, AgentRegistration, AgentStatus, AtomicUnits,
+  AdminService, Agent, AgentFilters, AgentRegistration, AgentStatus, AtomicUnits, Budget,
   DailyVolume, DemoReset, DemoRun, DemoScenario, LedgerPosting, OverviewStats,
   Page, Payment, PaymentDetail, PaymentEvent, PaymentFilters, Policy, ProblemDetails,
 } from "./api-types";
+
+// The shared Policy field rename can land independently of this wire contract.
+export type AgentPolicy = Pick<Policy, "daily_limit"> & { per_purchase_max?: AtomicUnits | null };
 
 export class ApiError extends Error {
   constructor(
@@ -127,18 +130,21 @@ export function createAdminApi({ baseUrl, token, fetch: fetchImpl = fetch }: Adm
     return response;
   }
 
-  async function json<T>(path: string, options?: RequestOptions): Promise<T> {
-    const response = await send(path, options);
+  async function readJson<T>(response: Response, signal?: AbortSignal): Promise<T> {
     if (responseMediaType(response) === "application/json") {
       try {
         return await response.json() as T;
       } catch (error) {
-        if (wasAborted(error, options?.signal)) throw error;
+        if (wasAborted(error, signal)) throw error;
       }
     }
 
     throw new ApiError("AgentPay API returned an invalid JSON response.", response.status, "invalid_response",
       response.headers.get("X-Request-Id") ?? undefined);
+  }
+
+  async function json<T>(path: string, options?: RequestOptions): Promise<T> {
+    return readJson<T>(await send(path, options), options?.signal);
   }
 
   const agentPath = (id: string) => `/agents/${pathSegment(id)}`;
@@ -166,16 +172,17 @@ export function createAdminApi({ baseUrl, token, fetch: fetchImpl = fetch }: Adm
       json<{ api_key: string }>(agentPath(id) + "/rotate-key", { method: "POST", signal }),
     async fundAgent(id: string, amount: AtomicUnits, idempotencyKey: string, signal?: AbortSignal) {
       if (!idempotencyKey.trim()) throw new TypeError("An idempotency key is required to fund an agent.");
-      await send(agentPath(id) + "/fund", {
+      const response = await send(agentPath(id) + "/fund", {
         method: "POST",
         body: { amount },
         headers: { "Idempotency-Key": idempotencyKey },
         signal,
       });
+      return response.status === 204 ? undefined : readJson<Budget>(response, signal);
     },
     getPolicy: (id: string, signal?: AbortSignal) =>
-      json<Policy>(agentPath(id) + "/policy", { signal }),
-    async replacePolicy(id: string, policy: Policy, signal?: AbortSignal) {
+      json<AgentPolicy>(agentPath(id) + "/policy", { signal }),
+    async replacePolicy(id: string, policy: AgentPolicy, signal?: AbortSignal) {
       await send(agentPath(id) + "/policy", { method: "PUT", body: policy, signal });
     },
     listServices: (signal?: AbortSignal) => json<Page<AdminService>>("/services", { signal }),
@@ -195,3 +202,5 @@ export function createAdminApi({ baseUrl, token, fetch: fetchImpl = fetch }: Adm
       json<DemoRun>(`/demo/scenarios/${pathSegment(name)}`, { method: "POST", signal }),
   };
 }
+
+export type AdminApi = ReturnType<typeof createAdminApi>;

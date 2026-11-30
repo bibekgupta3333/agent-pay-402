@@ -74,6 +74,8 @@ Catalog addresses and admin agent wallet addresses are lowercase hex. The purcha
 - Key: 1–128 printable ASCII chars, scoped per agent. The purchase hash is SHA-256 of the literal `POST/v1/purchases` followed by the canonical request JSON.
 - Same key + same body, settled request ⇒ the stored status and body are replayed, plus
   `Idempotent-Replayed: true`.
+- A policy denial is recorded before contacting the gateway. A retry with the same key and body replays
+  its `422 policy_denied`, payment ID, and reason even after the agent's policy or status changes.
 - While the original request holds the processing lease, a retry gets `409 request_in_progress` and
   `Retry-After: 1`. Only a claim with an expired lease is eligible for recovery.
 - When processing returns without proof of settlement, the row moves to `UNKNOWN`; the original response and retries
@@ -162,7 +164,7 @@ field list. Later payment and policy problems can include `payment_id` and `reas
 | `payload_too_large` | 413 | Body over 1 MiB |
 | `rate_limited` (planned API use) | 429 | Agent's token bucket is empty (D-42); `Retry-After` + `RateLimit-*` set (§1.5) |
 | `insufficient_budget` | 422 | D-12 reservation updated zero rows |
-| `policy_denied` (planned API use) | 422 | Policy said deny; `reason` ∈ `agent_paused`, `per_tx_max`, `daily_limit` (D-22) |
+| `policy_denied` | 422 | Policy said deny; `reason` ∈ `agent_paused`, `per_tx_max`, `daily_limit` (D-22) |
 | `price_exceeds_max` | 422 | Catalog price above the requested `max_amount` |
 | `internal` | 500 | Internal failure or processor error before payment can proceed. Details stay in logs |
 | `upstream_failed` (planned API use) | 502 | Seller's upstream returned non-2xx or was unreachable; nothing settled (D-05); `response` member holds the upstream reply |
@@ -304,32 +306,33 @@ write ledger entries in one transaction in that design (D-31).
 |---------------|---------|-------|
 | `POST /agents` | Create agent and wallet | `{name}` ⇒ `201 {agent, wallet_address, api_key}`, `Cache-Control: no-store`. Key shown **once**. Taken name ⇒ `400 invalid_request` (field `name`) |
 | `GET /agents` | List | `?status=&q=` (name prefix), paginated (§1.6) |
-| `GET /agents/{id}` | Detail | Agent view with wallet address |
+| `GET /agents/{id}` | Detail | Agent view with wallet address, budget, policy and up to 20 recent payments |
 | `PATCH /agents/{id}` | Pause/resume | `{status: "paused"}`; `If-Match: <version>` optional (stale ⇒ `409 version_conflict`) |
 | `POST /agents/{id}/rotate-key` (planned) | New key, old one revoked | `201 {api_key}` |
-| `POST /agents/{id}/fund` † (planned) | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
-| `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` (planned) | Read / replace policy JSON (D-22) | Body below; `PUT` bumps `version` |
+| `POST /agents/{id}/fund` † | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
+| `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` | Read / replace policy JSON (D-22) | Body below; `PUT` bumps the revision reported in `ETag` |
 | `GET /services` | Seeded catalog, read-only (D-24) | Admin view adds `gateway_path` and `upstream_url`. No create/patch: the catalog changes only by migration |
-| `GET /payments` (planned) | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
-| `GET /payments/{id}` (planned) | Detail | payment + `x402` + `events` + `ledger` |
-| `GET /payments/{id}/events` (planned) | State history only | `[{from, to, event, at, note}]` |
-| `GET /payments/{id}/ledger` (planned) | Ledger postings only | `[{entry_id, kind, account, amount, at}]` (signed amounts) |
+| `GET /payments` | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
+| `GET /payments/{id}` | Detail | payment + `x402` + `events` + `ledger` |
+| `GET /payments/{id}/events` | State history only | `[{from, to, event, at, note}]` |
+| `GET /payments/{id}/ledger` | Ledger postings only | `[{entry_id, kind, account, amount, at}]` (signed amounts) |
 | `POST /reconciliation/{payment_id}/recheck` † (planned) | Payment detail's **Recheck** button, shown only for `UNKNOWN` | Queries `authorizationState` now and applies the D-18 rules; inconclusive ⇒ unchanged (`200` with current state). Not `UNKNOWN` ⇒ `409 invalid_state`. No manual resolve exists (D-17) |
-| `GET /stats/overview` (planned) | KPI tiles | `?days=7` (1–90) |
-| `GET /stats/volume` (planned) | Daily settled volume | `?days=7` ⇒ `[{date, volume, tx_count}]`, UTC days, zero-filled |
+| `GET /stats/overview` | KPI tiles | `?days=7` (1–90) |
+| `GET /stats/volume` | Daily settled volume | `?days=7` ⇒ `[{date, volume, tx_count}]`, UTC days, zero-filled |
 | `POST /demo/reset` † (planned) | Fresh demo agent + budget (D-51) | `DEMO_MODE` only (else `404`). §3.4 |
 | `POST /demo/scenarios/{name}` † (planned) | Run one demo scenario, return steps and checks (D-51) | `DEMO_MODE` only. §3.4 |
 
 Each agent view includes `id`, `name`, `status`, `version`, `wallet_address`, `created_at` and `updated_at`.
 The create response also includes the wallet address at the top level and reveals the key once. `PATCH`
 requires `status` of `active` or `paused` and accepts a positive integer version in `If-Match`, optionally quoted.
-A changed status increments the version. Reapplying the current status preserves it. Budget creation and default policy are planned for M2/M3.
+A changed status increments the version. Reapplying the current status preserves it. New agents start with a zero
+budget and neither policy cap set.
 
 ### 3.1 Policy body (`PUT /v1/admin/agents/{id}/policy`)
 
 ```json
 {
-  "per_tx_max": "200000",
+  "per_purchase_max": "200000",
   "daily_limit": "500000"
 }
 ```

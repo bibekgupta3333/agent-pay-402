@@ -42,6 +42,7 @@ const (
 	// DefaultPublicFacilitatorURL is the public testnet facilitator; its /supported lists v2
 	// exact on eip155:84532 (validated live, docs/x402-protocol.md §5).
 	DefaultPublicFacilitatorURL = "https://x402.org/facilitator"
+	DefaultBaseSepoliaRPCURL    = "https://sepolia.base.org"
 )
 
 // Sentinel errors returned (wrapped) by Load and Validate.
@@ -84,8 +85,10 @@ type Config struct {
 	// FacilitatorURL is the facilitator base URL (FACILITATOR_URL). The default depends on
 	// Facilitator; public must be https, mock may be any http(s) URL.
 	FacilitatorURL string
-	DemoMode       bool
-	LogLevel       slog.Level
+	// ChainRPCURL is the read-only RPC endpoint. It may contain a provider credential.
+	ChainRPCURL string `json:"-"`
+	DemoMode    bool
+	LogLevel    slog.Level
 }
 
 // Load reads every variable through lookup, applies defaults and validates the result.
@@ -117,6 +120,11 @@ func Load(lookup LookupFunc) (Config, error) {
 		def = DefaultPublicFacilitatorURL
 	}
 	c.FacilitatorURL = get("FACILITATOR_URL", def)
+	rpcURL := strings.TrimRight(c.FacilitatorURL, "/") + "/rpc"
+	if c.Facilitator == FacilitatorPublic {
+		rpcURL = DefaultBaseSepoliaRPCURL
+	}
+	c.ChainRPCURL = get("CHAIN_RPC_URL", rpcURL)
 
 	var errs []error
 	readLimit := func(name string, fallback uint32) uint32 {
@@ -196,6 +204,12 @@ func (c Config) validate(skip map[string]bool) []error {
 	}
 	if err := checkFacilitatorURL(c.Facilitator, c.FacilitatorURL); err != nil {
 		errs = append(errs, err)
+	}
+	if c.ChainRPCURL != "" {
+		u, err := url.Parse(c.ChainRPCURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.Fragment != "" {
+			errs = append(errs, fmt.Errorf("CHAIN_RPC_URL: want an absolute http(s) URL without a fragment: %w", ErrInvalid))
+		}
 	}
 	return errs
 }

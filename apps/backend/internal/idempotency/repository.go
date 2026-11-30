@@ -204,6 +204,26 @@ func (r *Repository) Complete(ctx context.Context, tx pgx.Tx, agentID, key, toke
 	return nil
 }
 
+// CompleteReconciledPayment records the terminal reply for an attached payment
+// in the transaction that resolved it. A reconciler owns the payment transition,
+// so completion does not depend on the request lease. Missing, unattached, or
+// already completed claims are left alone.
+func CompleteReconciledPayment(ctx context.Context, tx pgx.Tx, paymentID string, completedAt time.Time, response Response) error {
+	const query = `
+		UPDATE idempotency_keys AS k
+		SET status = 'completed', status_code = $2, response = $3,
+		    lease_token = NULL, locked_until = NULL,
+		    expires_at = GREATEST(k.expires_at, $4)
+		FROM payments AS p
+		WHERE p.id = $1 AND p.state IN ('SETTLED', 'FAILED')
+		  AND k.agent_id = p.agent_id AND k.key = p.idempotency_key
+		  AND k.payment_id = p.id AND k.status = 'in_progress'`
+	if _, err := tx.Exec(ctx, query, paymentID, response.StatusCode, response.Body, completedAt.Add(retention)); err != nil {
+		return fmt.Errorf("complete reconciled payment claim: %w", err)
+	}
+	return nil
+}
+
 // PurgeExpired deletes completed keys at or past their retention deadline and
 // returns the number deleted. In-progress claims remain available for recovery.
 func (r *Repository) PurgeExpired(ctx context.Context) (int64, error) {

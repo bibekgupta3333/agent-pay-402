@@ -1,0 +1,58 @@
+.actions,
+.budgetAmounts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.status {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.status[data-status="paused"] {
+  background: var(--fill);
+}
+
+.compactBudget {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 8rem;
+}
+
+.budgetAmounts {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  font-size: 0.875rem;
+}
+
+.budgetMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem 1rem;
+  margin: 0.75rem 0;
+}
+
+.budgetMetrics dt {
+  color: var(--muted);
+}
+
+.budgetMetrics dd {
+  margin: 0;
+}
+
+.budgetMetrics dd > span {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.search {
+  align-items: flex-end;
+}

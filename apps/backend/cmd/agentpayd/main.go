@@ -6,18 +6,23 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/adminpayments"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/app"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budget"
@@ -30,9 +35,14 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/gateway"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/idempotency"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ledger"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/policy"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/policyapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/purchase"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ratelimit"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/reconcile"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/signer"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/statsapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/version"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/migrations"
@@ -118,8 +128,24 @@ func run() int {
 		return 1
 	}
 	defer pool.Close()
+	if cmd.Mode == app.ModeAPI || cmd.Mode == app.ModeAll {
+		deps.AdminPayments = adminpayments.NewHandler(pool)
+		deps.Stats = statsapi.NewHandler(pool, deps.Clock, deps.CatalogCache)
+	}
 	deps.Catalog = catalog.NewPostgresRepository(pool) // D-24: read-only, seeded by migration
-	if err := configurePurchases(cmd.Mode, pool, &deps); err != nil {
+	var chain *reconcile.RPCReader
+	if cmd.Mode == app.ModeAPI || cmd.Mode == app.ModeWorker || cmd.Mode == app.ModeAll {
+		httpClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client, err := rpc.DialOptions(ctx, cfg.ChainRPCURL, rpc.WithHTTPClient(httpClient))
+		if err != nil {
+			log.ErrorContext(ctx, "configure CHAIN_RPC_URL")
+			return 1
+		}
+		defer client.Close()
+		defer httpClient.CloseIdleConnections()
+		chain = reconcile.NewRPCReader(chainRPC{client}, 0)
+	}
+	if err := configurePurchases(cmd.Mode, pool, &deps, chain); err != nil {
 		log.ErrorContext(ctx, "configure purchases", "err", err)
 		return 1
 	}
@@ -160,7 +186,7 @@ func run() int {
 	return 0
 }
 
-func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps) error {
+func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps, chain *reconcile.RPCReader) error {
 	if mode != app.ModeAPI && mode != app.ModeAll && mode != app.ModeWorker {
 		return nil
 	}
@@ -175,17 +201,52 @@ func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps) error
 	}
 	keys := idempotency.New(store.New(pool), deps.Clock)
 	budgets := budget.New(ledger.New(pool), deps.Clock)
-	financial := purchase.NewFinancialService(purchase.NewFinancialPostgres(pool, budgets, keys), keys,
+	paymentStore := purchase.NewFinancialPostgres(pool, budgets, keys).WithPolicy(
+		func(ctx context.Context, tx pgx.Tx, agentID string, amount money.Amount) (policy.Decision, error) {
+			return policyapi.Evaluate(ctx, tx, agentID, amount, deps.Clock.Now())
+		},
+	)
+	financial := purchase.NewFinancialService(paymentStore, keys,
 		purchase.NewPostgresRepository(pool), deps.Catalog, processor, deps.Clock, rand.Reader)
+	financial.SetSubmissionBlockReader(func(ctx context.Context) (uint64, error) {
+		block, err := chain.ConfirmedBlock(ctx)
+		return block.Number, err
+	})
 	if mode == app.ModeAPI || mode == app.ModeAll {
 		deps.Purchases = financial
-		deps.Budgets = budgetapi.NewHandler(store.New(pool), budgets, keys)
+		deps.Budgets = budgetapi.NewHandlerWithClock(store.New(pool), budgets, keys, deps.Clock)
+		deps.Policies = policyapi.NewHandler(pool, deps.Clock)
 	}
 	if mode == app.ModeWorker || mode == app.ModeAll {
 		deps.PurgeExpiredKeys = keys.PurgeExpired
 		deps.RecoverPurchases = financial.Recover
+		deps.Reconciler = reconcile.NewService(reconcile.NewPostgresRepository(pool, budgets), chain, deps.Clock, deps.Log)
 	}
 	return nil
+}
+
+// chainRPC keeps provider URLs and response bodies out of logs and retry metadata.
+type chainRPC struct{ *rpc.Client }
+
+func (c chainRPC) CallContext(ctx context.Context, result any, method string, args ...any) error {
+	err := c.Client.CallContext(ctx, result, method, args...)
+	var urlErr *url.Error
+	var httpErr rpc.HTTPError
+	var rpcErr rpc.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.As(err, &urlErr):
+		return errors.New("chain RPC transport failed")
+	case errors.As(err, &httpErr):
+		return fmt.Errorf("chain RPC HTTP status %d", httpErr.StatusCode)
+	case errors.As(err, &rpcErr):
+		return fmt.Errorf("chain RPC error code %d", rpcErr.ErrorCode())
+	default:
+		return err
+	}
 }
 
 func schemaVersion(pool *pgxpool.Pool) func(context.Context) (int, error) {

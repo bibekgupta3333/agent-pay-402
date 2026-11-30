@@ -18,10 +18,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/budget"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/idempotency"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ids"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/policyapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 )
 
@@ -38,14 +40,20 @@ type Handler struct {
 	db      *store.Store
 	budgets *budget.Repository
 	claims  Claims
+	clock   clock.Clock
 }
 
-// NewHandler constructs the handlers over the same store used by the claims repository.
+// NewHandler constructs the handlers with the system clock.
 func NewHandler(db *store.Store, budgets *budget.Repository, claims Claims) *Handler {
-	if db == nil || budgets == nil || claims == nil {
-		panic("budgetapi.NewHandler: store, budget repository and claims are required")
+	return NewHandlerWithClock(db, budgets, claims, clock.System{})
+}
+
+// NewHandlerWithClock constructs the handlers with a clock for the daily budget projection.
+func NewHandlerWithClock(db *store.Store, budgets *budget.Repository, claims Claims, clk clock.Clock) *Handler {
+	if db == nil || budgets == nil || claims == nil || clk == nil {
+		panic("budgetapi.NewHandlerWithClock: store, budget repository, claims and clock are required")
 	}
-	return &Handler{db: db, budgets: budgets, claims: claims}
+	return &Handler{db: db, budgets: budgets, claims: claims, clock: clk}
 }
 
 // Register mounts the endpoints on the existing agent-authenticated and admin-authenticated groups.
@@ -70,21 +78,21 @@ type dailyBudget struct {
 	ResetsAt time.Time    `json:"resets_at"`
 }
 
-type rowQuerier interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}
-
-// readBudget takes one snapshot of the counters and status. Daily policy arrives in M3.
-func readBudget(ctx context.Context, db rowQuerier, agentID string) (budgetView, error) {
-	const query = `
-SELECT a.status, b.limit_amount, b.reserved, b.spent, b.limit_amount - b.reserved - b.spent
-FROM budgets b JOIN agents a ON a.id = b.agent_id
-WHERE b.agent_id = $1`
-	view := budgetView{AgentID: agentID}
-	err := db.QueryRow(ctx, query, agentID).Scan(
-		&view.Status, &view.Limit, &view.Reserved, &view.Spent, &view.Available,
-	)
-	return view, err
+// readBudget projects the budget and daily cap from one database snapshot.
+func readBudget(ctx context.Context, db policyapi.Querier, agentID string, at time.Time) (budgetView, error) {
+	current, err := policyapi.ReadContext(ctx, db, agentID, at)
+	if err != nil {
+		return budgetView{}, err
+	}
+	view := budgetView{
+		AgentID: agentID, Status: httpapi.AgentStatus(current.Status),
+		Limit: current.Budget.Limit, Reserved: current.Budget.Reserved,
+		Spent: current.Budget.Spent, Available: current.Budget.Available,
+	}
+	if current.Rules.DailyLimit != nil {
+		view.Daily = &dailyBudget{Limit: *current.Rules.DailyLimit, Used: current.Usage.Today, ResetsAt: current.DayResetsAt}
+	}
+	return view, nil
 }
 
 // Get returns the authenticated agent's current budget.
@@ -94,7 +102,7 @@ func (h *Handler) Get(c *gin.Context) {
 		httpapi.Abort(c, httpapi.NewError(httpapi.CodeUnauthenticated, "agent identity is required"))
 		return
 	}
-	view, err := readBudget(c.Request.Context(), h.db.Pool(), principal.AgentID)
+	view, err := readBudget(c.Request.Context(), h.db.Pool(), principal.AgentID, h.clock.Now())
 	if err != nil {
 		abortBudgetError(c, err)
 		return
@@ -159,7 +167,7 @@ func (h *Handler) Fund(c *gin.Context) {
 		if err := h.budgets.Fund(ctx, tx, agentID, amount); err != nil {
 			return err
 		}
-		view, err := readBudget(ctx, tx, agentID)
+		view, err := readBudget(ctx, tx, agentID, h.clock.Now())
 		if err != nil {
 			return err
 		}

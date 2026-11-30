@@ -86,18 +86,19 @@ sequenceDiagram
     alt completed / conflict / in progress
         I-->>A: replay stored response / 409 idempotency_conflict / 409 request_in_progress
     end
-    O->>G: GET resource (unpaid probe)
-    G-->>O: 402 PAYMENT-REQUIRED
-    O->>O: requirements must equal catalog price, payTo, network, asset (else 409 price_mismatch, D-24)
     O->>DB: tx: INSERT payment CREATED, link idempotency row
-    O->>O: policy.Evaluate(policy, req, usage)
-    alt deny (agent_paused / per_tx_max / daily_limit)
-        O->>DB: tx: CREATED→DENIED, outbox payment.denied, complete key (422 policy_denied)
+    O->>DB: read policy and usage inside reservation transaction
+    break deny (agent_paused / per_tx_max / daily_limit)
+        O->>DB: tx: CREATED→DENIED and complete key (422 policy_denied)
     end
-    O->>DB: tx: CREATED→APPROVED→RESERVED, UPDATE budgets (D-12), ReserveEntry, store nonce + validBefore
-    alt UPDATE affected 0 rows
+    O->>DB: tx: CREATED→APPROVED→RESERVED, UPDATE budgets (D-12), ReserveEntry
+    break UPDATE affected 0 rows
         O->>DB: rollback; tx: CREATED→DENIED (insufficient_budget)
     end
+    O->>G: GET resource (unpaid probe)
+    G-->>O: 402 PAYMENT-REQUIRED
+    O->>O: Validate terms against the catalog purchase
+    O->>DB: tx: persist nonce and authorization window while RESERVED
     O->>S: Sign(TransferWithAuthorization{nonce, validBefore})
     O->>DB: tx: RESERVED→SIGNED, store signature
     O->>DB: tx: SIGNED→SUBMITTED   (committed before the call, D-14)
@@ -297,26 +298,19 @@ for p in payments where state in (CREATED, RESERVED, SIGNED, SUBMITTED)
 // 30 s = seller timeout (20 s) + margin: too little time left to submit and settle safely.
 ```
 
-### 6.2 Resolving `UNKNOWN` (every 10 s, plus on `payment.unknown` via the `reconcile-trigger` consumer, §9)
+### 6.2 Resolving `UNKNOWN`
 
-`transferWithAuthorization` reverts once `block.timestamp ≥ validBefore`, so "unused at a block past `validBefore`" is
-proof that the transfer can never happen.
+The worker checks due payments at startup and every ten seconds with `CHAIN_RPC_URL`. It checks the chain ID and
+uses the block two behind the Base Sepolia tip. The API records a confirmed block hint before submitting an
+authorization so the worker can search for its event even if the settle response is lost.
 
-```text
-for p in payments where state = UNKNOWN order by updated_at limit 100:
-  head := evm.HeaderByNumber(latest - confirmations)      // confirmations = 2, absorbs RPC lag
-  used := evm.AuthorizationState(usdc, p.payer, p.nonce, at=head.Number)
-  switch Resolve(used, head.Time, p.validBefore):          // pure
-    case chain_used:
-      tx := evm.FindAuthorizationUsed(p.payer, p.nonce, fromBlock=p.submitted_block_hint)  // may be nil
-      store.WithTx: Next(UNKNOWN, chain_used); SettleEntry; budgets; tx_hash=tx;
-                    outbox payment.settled                 // UPDATE ... WHERE state='UNKNOWN'
-    case chain_expired_unused:                            // !used && head.Time >= validBefore
-      store.WithTx: Next(UNKNOWN, chain_expired_unused); ReleaseEntry; budgets; outbox payment.failed
-    default:                                              // !used && still valid
-      p.next_check_at = now + 10s
-  on RPC error: log, metric reconcile_rpc_errors_total, try next tick
-```
+- **Used with an `AuthorizationUsed` event.** Find the transaction in the stored receipt or search from the
+  submission hint. Commit `SETTLED`, spend the hold, and complete the same-key replay atomically.
+- **Unused at or after expiry.** Commit `FAILED`, release the hold, and complete the same-key replay atomically.
+- **Inconclusive.** Keep the hold and schedule another check. A cancellation can set
+  `authorizationState` too, so a true result alone cannot prove settlement.
+
+Reconciliation never submits a payment. The row version guards each result against concurrent updates.
 
 ### 6.3 Daily report (00:10 UTC)
 
@@ -366,12 +360,14 @@ insert; a deferred constraint trigger checks again in SQL (D-09). `chain:inbound
 | # | Rule | Deny reason code |
 |---|------|------------------|
 | 1 | Agent status is `active` | `agent_paused` |
-| 2 | `amount ≤ per_tx_max` (per-purchase max) | `per_tx_max` |
+| 2 | `amount ≤ per_purchase_max` | `per_tx_max` |
 | 3 | `usage.today + amount ≤ daily_limit` (UTC day; usage = spent + reserved of today's payments) | `daily_limit` |
 
-An omitted (`null`) limit means "no limit". Every deny ends `CREATED → DENIED` (`policy_deny`) with `422 policy_denied`
-and the reason code. There are no allowlists and no approval step (D-22, D-23); the catalog itself is the list of
-things an agent can buy (D-24), and the broker's probe rejects any seller quote that doesn't match it (`price_mismatch`).
+An omitted (`null`) limit means "no limit". The orchestrator attaches a `CREATED` payment to the idempotency
+claim, then evaluates policy before probing the gateway. Each policy denial records `CREATED → DENIED`
+(`policy_deny`) and completes the claim with `422 policy_denied` and the reason code in the same transaction.
+An allowed purchase reserves budget before the unpaid probe. A retryable probe failure leaves a
+recoverable `RESERVED` payment. The probe validates the seller's quote against the catalog terms (D-24).
 
 The **hard** budget guarantee is D-12, not rule 3: `usage` is read before the reservation, so concurrent requests can
 pass rule 3 together. The daily limit is therefore soft (D-22) by up to (in-flight requests × `per_tx_max`).

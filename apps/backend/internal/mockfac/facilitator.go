@@ -2,6 +2,7 @@ package mockfac
 
 import (
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -29,8 +30,13 @@ type authKey struct {
 type Facilitator struct {
 	clock clock.Clock
 
-	mu            sync.Mutex
-	used          map[authKey]common.Hash // (payer, nonce) → fake tx hash
+	mu          sync.Mutex
+	genesis     int64
+	tip         uint64
+	used        map[authKey]int
+	byHash      map[common.Hash]int
+	settlements []chainSettlement
+
 	scenario      Scenario
 	scenarioCount int
 }
@@ -40,7 +46,10 @@ func NewFacilitator(clk clock.Clock) *Facilitator {
 	if clk == nil {
 		panic("mockfac.NewFacilitator: clock is required")
 	}
-	return &Facilitator{clock: clk, used: map[authKey]common.Hash{}, scenario: ScenarioOK}
+	return &Facilitator{
+		clock: clk, genesis: clk.Now().Add(-initialTip * time.Second).Unix(), tip: initialTip,
+		used: make(map[authKey]int), byHash: make(map[common.Hash]int), scenario: ScenarioOK,
+	}
 }
 
 // Verify runs every check, including that the nonce is unused, and writes nothing (SPEC §7.1: /verify is
@@ -66,21 +75,29 @@ func (f *Facilitator) Settle(req Request) x402.SettlementResponse {
 	fail := func(reason, msg string) x402.SettlementResponse {
 		return x402.SettlementResponse{ErrorReason: reason, ErrorMessage: msg, Payer: payer, Network: x402.NetworkBaseSepolia}
 	}
-	c, rej := Check(req, f.clock.Now())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	now := f.clock.Now()
+	block := f.advanceTip(now)
+	c, rej := Check(req, now)
 	if rej != nil {
 		return fail(rej.Reason, rej.Message)
 	}
-	tx := TxHash(c.Payer, c.Nonce)
-	f.mu.Lock()
 	k := authKey{c.Payer, c.Nonce}
-	_, dup := f.used[k]
-	if !dup {
-		f.used[k] = tx
-	}
-	f.mu.Unlock()
-	if dup {
+	if _, dup := f.used[k]; dup {
 		return fail(ReasonNonceUsed, "authorization is used or canceled")
 	}
+
+	tx := TxHash(c.Payer, c.Nonce)
+	index := len(f.settlements)
+	f.used[k] = index
+	f.byHash[tx] = index
+	f.settlements = append(f.settlements, chainSettlement{
+		auth: k, hash: tx, block: block,
+		payTo:  common.HexToAddress(req.PaymentPayload.Payload.Authorization.To),
+		amount: c.Value,
+	})
 	amount := c.Value
 	return x402.SettlementResponse{
 		Success: true, Payer: payer, Transaction: tx.Hex(), Network: x402.NetworkBaseSepolia, Amount: &amount,

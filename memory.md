@@ -2,6 +2,31 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## GitOps manifests
+
+- Kind and EKS pin both OCI charts to 0.6.0. Their root Applications follow main for configuration. Child status gates the platform before the app.
+- The lint gate validated six chart profiles and rejected planted wildcard revisions, an invalid Argo CD Boolean, and an invalid Kubernetes Service port. Live Argo CD sync requires the referenced OCI artifacts.
+
+## Live operator dashboard
+
+- The admin token stays in tab memory. Only the two local dashboard origins get admin CORS headers. Actual API calls still require bearer authentication.
+- Stats read PostgreSQL and cache successful results for 30 seconds. The future stats consumer can refresh those aggregates early.
+- Agent detail uses a repeatable-read transaction for the budget, policy and 20 recent payments. The 375 px browser check used the live sandbox API.
+
+## Settlement reconciliation
+
+- Persist a confirmed-block lower bound before transmitting a signed authorization. The worker polls due unknown payments every ten seconds using `CHAIN_RPC_URL`.
+- An `AuthorizationUsed` event is required to settle. An unused authorization can only release its hold after the confirmed block time reaches expiry. The terminal outcome and same-key replay commit together.
+- A Compose run lost the response after settlement. The same payment advanced from `UNKNOWN` to `SETTLED`, with one chain event, one settlement journal entry and a clean audit.
+
+## Spending policy
+
+- Check agent status, per-purchase cap, and UTC daily cap in that order inside the reservation transaction.
+  A denial writes the payment event but leaves the budget and ledger unchanged.
+- Outstanding reservations, unresolved submissions, and settled purchases contribute to daily usage. The daily
+  policy is soft under concurrency. The lifetime budget's conditional update is the hard limit.
+- Policy denial is durable before the gateway probe. A transaction marker and database trigger fence older binaries from creating policy-free holds while allowing them to settle or release existing holds.
+- Planted checks confirmed the tests catch a disabled per-purchase rule and the wrong rule order.
 ## App Helm chart
 
 - The worker serves probes and metrics on port 8082. Its readiness includes the same minimum schema version check as the API and gateway.

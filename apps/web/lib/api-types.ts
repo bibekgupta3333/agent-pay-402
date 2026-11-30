@@ -16,7 +16,7 @@ export type Budget = {
 };
 
 export type Policy = {
-  per_tx_max?: AtomicUnits | null;
+  per_purchase_max?: AtomicUnits | null;
   daily_limit?: AtomicUnits | null;
 };
 
@@ -31,9 +31,10 @@ export type Agent = AgentIdentity & {
   wallet_address: string;
   created_at: string;
   updated_at: string;
-  // Budget, policy and activity are planned additions to the existing admin view.
+  // These projections are returned by the agent detail endpoint.
   budget?: Budget;
   policy?: Policy;
+  recent_payments?: Payment[];
   last_activity_at?: string | null;
 };
 

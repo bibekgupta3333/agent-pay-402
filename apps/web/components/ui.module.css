@@ -57,6 +57,8 @@
 }
 
 .hash code {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-family: var(--mono-font);
   font-size: 0.875rem;
 }

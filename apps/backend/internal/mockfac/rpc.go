@@ -125,10 +125,17 @@ func (h *handler) dispatch(req rpcRequest) (any, *rpcError) {
 		return hexutil.EncodeUint64(evm.BaseSepoliaChainID), nil
 	case "eth_call":
 		return h.ethCall(req.Params)
-	case "eth_getTransactionReceipt", "eth_getBlockByNumber":
-		// TODO(M3): the reconciler's receipt check and block-timestamp expiry (D-18) need these, served from
-		// the same record (tx hash = TxHash(payer, nonce)) and the injected clock.
-		return nil, &rpcError{Code: rpcMethodNotFound, Message: "method not supported by the mock yet: " + req.Method}
+	case "eth_blockNumber":
+		if len(req.Params) != 0 {
+			return nil, &rpcError{Code: rpcInvalidParams, Message: "eth_blockNumber takes no parameters"}
+		}
+		return hexutil.Uint64(h.fac.chainTip()), nil
+	case "eth_getBlockByNumber":
+		return h.ethGetBlock(req.Params)
+	case "eth_getLogs":
+		return h.ethGetLogs(req.Params)
+	case "eth_getTransactionReceipt":
+		return h.ethGetReceipt(req.Params)
 	}
 	return nil, &rpcError{Code: rpcMethodNotFound, Message: fmt.Sprintf("method %.64q not supported", req.Method)}
 }
@@ -136,8 +143,8 @@ func (h *handler) dispatch(req rpcRequest) (any, *rpcError) {
 // ethCall answers USDC authorizationState(payer, nonce) from the record; any other call is an error, so a
 // reconciler bug that calls something else fails loudly instead of reading a made-up answer.
 func (h *handler) ethCall(params []json.RawMessage) (any, *rpcError) {
-	if len(params) == 0 {
-		return nil, &rpcError{Code: rpcInvalidParams, Message: "eth_call needs a call object"}
+	if len(params) == 0 || len(params) > 2 {
+		return nil, &rpcError{Code: rpcInvalidParams, Message: "eth_call needs a call object and optional block"}
 	}
 	var args callArgs
 	if err := json.Unmarshal(params[0], &args); err != nil {
@@ -158,5 +165,16 @@ func (h *handler) ethCall(params []json.RawMessage) (any, *rpcError) {
 	if err != nil {
 		return nil, &rpcError{Code: rpcExecution, Message: "execution reverted: " + err.Error()}
 	}
-	return EncodeBool(h.fac.AuthorizationState(payer, nonce)), nil
+	if len(params) == 1 {
+		return EncodeBool(h.fac.AuthorizationState(payer, nonce)), nil
+	}
+	tip := h.fac.chainTip()
+	block, err := decodeBlock(params[1], tip)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInvalidParams, Message: "eth_call: " + err.Error()}
+	}
+	if block > tip {
+		return nil, &rpcError{Code: rpcExecution, Message: "header not found"}
+	}
+	return EncodeBool(h.fac.authorizationStateAt(authKey{payer, nonce}, block)), nil
 }

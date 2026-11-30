@@ -25,6 +25,7 @@ x-agentpayd-env: &agentpayd-env
   GATEWAY_INTERNAL_URL: http://agentpayd:8081
   NETWORK: eip155:84532
   FACILITATOR: ${FACILITATOR:-mock}
+  CHAIN_RPC_URL: ${CHAIN_RPC_URL:-}
   DEMO_MODE: "false"
   LOG_LEVEL: info
 

@@ -8,6 +8,7 @@ type ConfirmDialogProps = {
   title: string;
   children: ReactNode;
   confirmLabel: string;
+  cancelLabel?: string | null;
   pending?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -19,6 +20,7 @@ export function ConfirmDialog({
   title,
   children,
   confirmLabel,
+  cancelLabel = "Cancel",
   pending = false,
   onCancel,
   onConfirm,
@@ -51,9 +53,11 @@ export function ConfirmDialog({
       <h2 id={titleId}>{title}</h2>
       <div>{children}</div>
       <div className={styles.actions}>
-        <button type="button" className={styles.button} onClick={onCancel} disabled={pending} autoFocus>
-          Cancel
-        </button>
+        {cancelLabel && (
+          <button type="button" className={styles.button} onClick={onCancel} disabled={pending} autoFocus>
+            {cancelLabel}
+          </button>
+        )}
         <button type="button" className={`${styles.button} ${styles.primary}`} onClick={onConfirm} disabled={pending}>
           {confirmLabel}
         </button>

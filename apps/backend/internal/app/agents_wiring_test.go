@@ -31,11 +31,11 @@ func (fakeAgents) List(context.Context, agent.ListQuery) (agent.Page, error) {
 	return agent.Page{}, nil
 }
 
-func (fakeAgents) Get(_ context.Context, id string) (agent.Agent, error) {
+func (fakeAgents) GetDetail(_ context.Context, id string) (agent.Detail, error) {
 	if id != wiredAgentID {
-		return agent.Agent{}, agent.ErrNotFound
+		return agent.Detail{}, agent.ErrNotFound
 	}
-	return agent.Agent{ID: id, Name: "wired", Status: agent.StatusActive, Version: 1}, nil
+	return agent.Detail{Agent: agent.Agent{ID: id, Name: "wired", Status: agent.StatusActive, Version: 1}}, nil
 }
 
 func (fakeAgents) SetStatus(context.Context, string, agent.Status, *int) (agent.Agent, error) {

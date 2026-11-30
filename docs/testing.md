@@ -327,10 +327,6 @@ test-only hook) so it never ships. The rule is checked when the check is written
 | D-05 settle after upstream | Settle before forwarding | `TestGatewayNoSettleOnUpstreamFailure` |
 | D-22 policy order | Swap the two rules or drop per-purchase max | `TestEvaluateOrder`, `TestRulePerPurchaseMax`; `TestDemoResearchAgent` (premium report no longer denied) |
 | `make audit` itself | Fixtures in `TestAuditDetectsPlantedViolations` | each INV reported |
-
-The M2 budget test admitted 200 of 1,000 concurrent $0.05 reservations against a $10.00 budget. With
-`plant_noguard`, it failed as expected. The other 800 attempts reached the database's `budgets_within_limit` check
-instead of returning `ErrInsufficientBudget` from the guarded update.
 | D-32 no `time.Now` in domain code | Throwaway `time.Now()` in `internal/policy` | `make lint` (forbidigo) |
 | D-42 Redis fails open | `-tags plant_failclosed`: limiter returns an error on Redis failure | `TestPurchaseSucceedsWhenRedisDown` |
 | D-25 / D-43 publish dedupe | Publish without `Nats-Msg-Id` | `TestRelayCrashAfterPublishNoDuplicateDelivery` (two stream messages) |
@@ -344,6 +340,13 @@ instead of returning `ErrInsufficientBudget` from the guarded update.
 | D-50 post-sync smoke | `smoke.enabled` with a wrong api Service name | PostSync Job fails and the Application sync is marked failed |
 | D-51 demo off by default | Default `DEMO_MODE` to `true` in config | `TestDemoModeOffByDefault` |
 | D-51 demo checks can fail | A wrong expectation (5 settles in `concurrent-burst`), or the D-12 guard removed with `plant_noguard` | `make demo` exits non-zero; `TestDemoConcurrentBurst` |
+
+The M2 budget test admitted 200 of 1,000 concurrent $0.05 reservations against a $10.00 budget. With
+`plant_noguard`, it failed as expected. The other 800 attempts reached the database's `budgets_within_limit` check
+instead of returning `ErrInsufficientBudget` from the guarded update.
+
+Removing the per-purchase rule and changing the rule order separately made the named D-22 unit tests fail.
+The mock sandbox also returned `per_tx_max` and `agent_paused` for a funded agent and kept its full $1.00 available.
 
 ---
 

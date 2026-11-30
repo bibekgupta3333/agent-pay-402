@@ -52,12 +52,12 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
-| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 4/20 | 0.5 | In progress | `v0.3.0` |
+| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 14/20 | 0.5 | In progress | `v0.3.0` |
 | M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 0/10 | 0.5 | Not started | `v0.4.0` |
-| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 5/25 | 1 | In progress | `v0.5.0` |
-| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 5/35 | 1.5 | In progress | `v0.6.0` |
+| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 12/25 | 1 | In progress | `v0.5.0` |
+| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 7/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 0/12 | 0.5 | Not started | `v1.0.0` |
-| **Total** | | **81/173** | **6.5** | | |
+| **Total** | | **100/173** | **6.5** | | |
 
 ---
 
@@ -170,18 +170,18 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 ## 3. M3 — Guardrails: simple policy, Redis rate limit, reconciliation
 
-- [ ] **3.1 Policy engine (internal/policy, D-22)**
-  - [ ] 3.1.1 Policy JSON type with exactly two rules (`per_purchase_max`, `daily_limit`, both `money.Amount`) and validation; set when an agent is created and with `PUT /v1/admin/agents/{id}/policy` (admin) → `TestPolicyValidation`
-  - [ ] 3.1.2 Pure rules, each with a reason code: agent status (`active`/`paused`), per-purchase max, daily limit (UTC day, soft under concurrency) → `TestRuleStatus`, `TestRulePerPurchaseMax`, `TestRuleDailyLimit`, incl. boundaries (`= limit` allowed, `limit + 1 unit` denied)
-  - [ ] 3.1.3 `Evaluate(policy, request, usage) Decision` applies the rules in order, first failure wins → `TestEvaluateOrder`
-  - [ ] 3.1.4 Usage (today's spent + reserved, UTC day) read inside the purchase transaction; `CREATED → APPROVED | DENIED`; a denial writes no ledger rows → `TestPolicyDeniedWritesNoLedger` (integration)
-  - [ ] 3.1.5 Admin pause/resume and budget top-up endpoints (wireframes Agents screen); a paused agent is denied by the status rule; agents never touch each other's accounts → `TestPausedAgentDenied`, `TestAgentsIsolated` (3 agents in parallel)
-  - [ ] 3.1.6 Planted failure: drop the per-purchase rule or swap the two rules → `TestEvaluateOrder` and `TestRulePerPurchaseMax` fail; noted in testing.md §7
+- [x] **3.1 Policy engine (internal/policy, D-22)**
+  - [x] 3.1.1 Policy JSON type with exactly two rules (`per_purchase_max`, `daily_limit`, both `money.Amount`) and validation; set when an agent is created and with `PUT /v1/admin/agents/{id}/policy` (admin) → `TestPolicyValidation` (#30)
+  - [x] 3.1.2 Pure rules, each with a reason code: agent status (`active`/`paused`), per-purchase max, daily limit (UTC day, soft under concurrency) → `TestRuleStatus`, `TestRulePerPurchaseMax`, `TestRuleDailyLimit`, incl. boundaries (`= limit` allowed, `limit + 1 unit` denied) (#30)
+  - [x] 3.1.3 `Evaluate(policy, request, usage) Decision` applies the rules in order, first failure wins → `TestEvaluateOrder` (#30)
+  - [x] 3.1.4 Usage (today's spent + reserved, UTC day) read inside the purchase transaction; `CREATED → APPROVED | DENIED`; a denial writes no ledger rows → `TestPolicyDeniedWritesNoLedger` (integration) (#30)
+  - [x] 3.1.5 Admin pause/resume and budget top-up endpoints (wireframes Agents screen); a paused agent is denied by the status rule; agents never touch each other's accounts → `TestPausedAgentDenied`, `TestAgentsIsolated` (3 agents in parallel) (#30)
+  - [x] 3.1.6 Planted failure: drop the per-purchase rule or swap the two rules → `TestEvaluateOrder` and `TestRulePerPurchaseMax` fail; noted in testing.md §7 (#30)
 - [ ] **3.2 Reconciler (internal/reconcile, D-18)**
-  - [ ] 3.2.1 `AuthorizationReader` interface: real `authorizationState(payer, nonce)` via go-ethereum RPC, fake backed by mockfacilitator's used-nonce set → `TestAuthorizationStateRPC` (recorded response), fake unit tests
-  - [ ] 3.2.2 Reconciler goroutine (in the `worker` mode): used → `SETTLED`; unused and `validBefore` passed (block timestamp) → `FAILED` + release; unused and still valid → recheck later → `TestReconcileBranches` table with fake reader and fake clock
-  - [ ] 3.2.3 Best-effort tx hash from the `AuthorizationUsed` log or the stored settle response → `TestFindTxHashFromLog` with a recorded log fixture
-  - [ ] 3.2.4 `TestSettleLostResponseReconcilesToSettled`: `settle_lost_response` → `UNKNOWN` → reconciler → `SETTLED`, exactly one settlement, `make audit` clean
+  - [x] 3.2.1 `AuthorizationReader` interface: real `authorizationState(payer, nonce)` via go-ethereum RPC, fake backed by mockfacilitator's used-nonce set → `TestAuthorizationStateRPC` (recorded response), fake unit tests (#33)
+  - [x] 3.2.2 Reconciler goroutine (in the `worker` mode): used → `SETTLED`; unused and `validBefore` passed (block timestamp) → `FAILED` + release; unused and still valid → recheck later → `TestReconcileBranches` table with fake reader and fake clock (#33)
+  - [x] 3.2.3 Best-effort tx hash from the `AuthorizationUsed` log or the stored settle response → `TestFindTxHashFromLog` with a recorded log fixture (#33)
+  - [x] 3.2.4 `TestSettleLostResponseReconcilesToSettled`: `settle_lost_response` → `UNKNOWN` → reconciler → `SETTLED`, exactly one settlement, `make audit` clean (#33)
   - [ ] 3.2.5 Daily report (`agentpayd report`): settled payments vs on-chain USDC transfers to each `payTo` for the day; mismatches stored and printed → `TestDailyReportFlagsMismatch` with fixtures; one real report against Base Sepolia saved as evidence
 - [ ] **3.3 Fault and crash suite (test/faults, nightly)**
   - [ ] 3.3.1 Fault scenarios end to end: `verify_5xx`, `settle_timeout`, `settle_lost_response`, slow upstream (demo-merchant `delay_ms` past the gateway timeout), plus a retry storm (50 concurrent retries of one key with random disconnects) → `TestFaultVerify5xx`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse`, `TestFaultSlowUpstreamNoSettle`, `TestRetryStormNoDuplicateSettlement`; `make audit` clean after each
@@ -220,20 +220,20 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 
 - [ ] **5.1 Admin and stats API**
   - [ ] 5.1.1 `GET /v1/admin/stats/overview` and `GET /v1/admin/stats/volume` (SQL aggregates, money as unit strings), cached 30 s via `cache.Cache` and refreshed by the `stats` consumer (D-42, D-43) → `TestStatsOverview` (integration, seeded data)
-  - [ ] 5.1.2 `GET /v1/admin/payments` filters + cursor pagination, `/events` and `/ledger` sub-resources → `TestPaymentsCursorPagination`
-  - [ ] 5.1.3 Admin agent list and detail (budget, policy, recent payments) → handler tests
-  - [ ] 5.1.4 Admin token and localhost CORS for the dashboard (D-20) → `TestAdminRoutesRequireToken`
+  - [x] 5.1.2 `GET /v1/admin/payments` filters + cursor pagination, `/events` and `/ledger` sub-resources → `TestPaymentsCursorPagination` (#34)
+  - [x] 5.1.3 Admin agent list and detail (budget, policy, recent payments) → handler tests (#34)
+  - [x] 5.1.4 Admin token and localhost CORS for the dashboard (D-20) → `TestAdminRoutesRequireToken` (#34)
 - [ ] **5.2 App shell and own components (apps/web/, D-28)**
   - [x] 5.2.1 Next.js App Router + TypeScript on Node 22 (D-39), ESLint; web job in `pr.yml` runs lint, build and tests → web job green (#27)
   - [x] 5.2.2 Shell: left nav (four screens), `Sandbox · Base Sepolia` badge, phone-width collapse (wireframes "Shared shell") → manual check at 375 px, [screenshot](docs/evidence/operator-shell-375px.png) (#27)
   - [x] 5.2.3 Own components (no UI kit): `Table` (empty/loading/error), `StatusChip` (fixed colour map), `Money` (BigInt formatting, no `parseFloat`), `Hash` (middle-truncate + copy), `ConfirmDialog` → `Money.test.tsx`, `StatusChip.test.tsx` (#27)
   - [x] 5.2.4 Typed API client (admin token, problem+json → error banner) → `api.test.ts` (#27)
   - [x] 5.2.5 Hand-written SVG volume chart and budget bar → renders sample data, `Chart.test.tsx` snapshot (#27)
-- [ ] **5.3 Operator screens (one per wireframes.md section)**
-  - [ ] 5.3.1 Overview: KPIs, volume chart, recent payments → matches wireframes Overview
-  - [ ] 5.3.2 Agents: list, register-agent modal (key shown once), budget top-up modal, pause/resume → matches wireframes Agents
-  - [ ] 5.3.3 Transactions: filtered list → matches wireframes Transactions
-  - [ ] 5.3.4 Payment detail: state timeline, x402 details, ledger lines, tx hash linked to sepolia.basescan.org → matches wireframes Payment detail
+- [x] **5.3 Operator screens (one per wireframes.md section)**
+  - [x] 5.3.1 Overview: KPIs, volume chart, recent payments → [live 375 px check](docs/evidence/operator-overview-375px.png) (#34)
+  - [x] 5.3.2 Agents: list, register-agent modal (key shown once), budget top-up modal, pause/resume → matches wireframes Agents (#34)
+  - [x] 5.3.3 Transactions: filtered list → matches wireframes Transactions (#34)
+  - [x] 5.3.4 Payment detail: state timeline, x402 details, ledger lines, tx hash linked to sepolia.basescan.org → matches wireframes Payment detail (#34)
 - [ ] **5.4 Demo runner (internal/demo, D-51)**
   - [ ] 5.4.1 `internal/demo` package, constructed only when `DEMO_MODE=true` (sandbox config only; default `false`), with a dedicated demo agent driving the **real** `POST /v1/purchases` path → `TestDemoModeOffByDefault` (flag unset: no runner, demo routes return 404)
   - [ ] 5.4.2 Scenario model: each scenario is a pure script of steps plus expected outcomes; a pure `Compare(expected, observed) []Check` gives one pass/fail per expected outcome; every scenario ends with the INV-1..INV-6 audit as a check → `TestCompareOutcomes` table
@@ -271,14 +271,14 @@ nothing is debugged on a cluster that bills by the hour.
   - [ ] 6.1.10 Expand/contract migration rule (D-44) documented in `migrations/README.md` and checked: readiness requires schema `>=` built version → `TestReadyzAcceptsNewerSchema`; a CI check fails a migration that drops/renames a column in the same release that stops using it
 - [ ] **6.2 Images, CI checks, OCI store and the bump PR (D-37, D-45)**
   - [ ] 6.2.1 Multi-arch Dockerfiles (distroless `nonroot`): `apps/backend/Dockerfile` (`--build-arg CMD=` for `agentpayd`, `demo-merchant`, `mockfacilitator`) and `apps/web/Dockerfile`, built with `docker buildx` for `linux/amd64,linux/arm64` → `docker buildx imagetools inspect` lists both platforms; the arm64 image starts under emulation
-  - [ ] 6.2.2 `pr.yml` chart job: `helm lint` + `helm template … | kubeconform -strict -summary` for both charts and each values file, plus `kubeconform` on `infra/gitops/**` with the Argo CD CRD schemas and a check that every `targetRevision` is an exact SemVer → job green; a planted invalid manifest and a planted `targetRevision: "*"` each fail it
+  - [x] 6.2.2 `pr.yml` chart job: `helm lint` + `helm template … | kubeconform -strict -summary` for both charts and each values file, plus `kubeconform` on `infra/gitops/**` with the Argo CD CRD schemas and a check that every `targetRevision` is an exact SemVer → job green; a planted invalid manifest and a planted `targetRevision: "*"` each fail it (#35)
   - [ ] 6.2.3 `release.yml` on a `v*` tag: push images to `ghcr.io/bibekgupta3333/agentpay-*` and `helm package` + `helm push` **both** charts to `oci://ghcr.io/bibekgupta3333/charts`, chart version and `appVersion` from the tag; packages set to public → `helm show chart oci://ghcr.io/bibekgupta3333/charts/{agentpay-platform,agentpay} --version X.Y.Z` works from a clean machine without `helm registry login`
   - [ ] 6.2.4 `release.yml` bump step: after the push, open a PR that bumps `targetRevision` and image tags in `infra/gitops/{kind,eks}/` to the new version, using only `GITHUB_TOKEN` (no AWS or cluster credentials, D-37, D-46) → a test tag (`v0.6.0-rc.1`) opens a PR whose diff touches only version fields
   - [ ] 6.2.5 kind smoke test (plain Helm path): `make kind-up` creates a kind cluster, loads the images, `make k8s-secrets`, installs `agentpay-platform` then `agentpay` with `values-kind.yaml`, runs `helm test`, one mock purchase over `kubectl port-forward`, then `make audit`; added to `nightly.yml` → first nightly run green
   - [ ] 6.2.6 Artifact Hub listing (D-45): `artifacthub.io/*` annotations in both `Chart.yaml`s, `artifacthub-repo.yml` pushed with `oras` under the `artifacthub.io` tag, both charts added on artifacthub.io as OCI Helm repos → both charts visible on Artifact Hub with the Verified Publisher badge and the current version
 - [ ] **6.3 GitOps layout and kind rehearsal (infra/gitops, D-48, D-50)**
   - [ ] 6.3.1 `make k8s-secrets` (kind only): builds `agentpay-secrets` (`POSTGRES_PASSWORD`, `DATABASE_URL`, admin token, wallet master key) from local `.env` with `kubectl create secret … --dry-run=client -o yaml | kubectl apply -f -`; never echoes values → re-run is a no-op; `kubectl describe secret` lists the keys
-  - [ ] 6.3.2 `infra/gitops/{kind,eks}/`: a root Application (app-of-apps) and two multi-source Applications, `agentpay-platform` (sync-wave 0) and `agentpay` (sync-wave 1), each with the chart from GHCR OCI at a pinned version plus its `values-<env>.yaml` from git; sync policy automated, `prune: true`, `selfHeal: true`, `ServerSideApply=true`; `Prune=false` on the platform PVCs → `kubeconform` (Argo CD CRD schemas) passes; `git grep` finds no Secret and no floating version under `infra/gitops/`
+  - [x] 6.3.2 `infra/gitops/{kind,eks}/`: a root Application (app-of-apps) and two multi-source Applications, `agentpay-platform` (sync-wave 0) and `agentpay` (sync-wave 1), each with the chart from GHCR OCI at a pinned version plus its `values-<env>.yaml` from git; sync policy automated, `prune: true`, `selfHeal: true`, `ServerSideApply=true`; `Prune=false` on the platform PVCs → `kubeconform` (Argo CD CRD schemas) passes; `git grep` finds no Secret and no floating version under `infra/gitops/` (#35)
   - [ ] 6.3.3 `make kind-argocd`: kind cluster, Argo CD from the same pinned chart and minimal values file Terraform uses (6.4.7), `make k8s-secrets`, then the kind root Application → `argocd app list` shows root, `agentpay-platform` and `agentpay` Synced/Healthy; **wave order observed**: `agentpay-platform` Healthy before `agentpay` starts syncing, and the PreSync migrate Job ran and completed before the app Deployments rolled (`TestArgoWaveOrder`, `k8s` tag, from Application and Job timestamps)
   - [ ] 6.3.4 Rehearse the release loop on kind: merge a bump to a second RC, check it first with `argocd app diff` (only versions change), watch the sync (PreSync migrate re-runs, PostSync smoke passes), then a `kubectl scale` drift and a `git revert` rollback → `TestArgoDriftSelfHeal` and `TestArgoRollbackByRevert` (`k8s` tag) green on kind; output saved for comparison with EKS
 - [ ] **6.4 Minimal EKS with Terraform (infra/terraform/bootstrap + infra/terraform/eks, D-46, D-48, D-50)**
