@@ -41,7 +41,7 @@ func TestPurchaseSucceedsWhenRedisDown(t *testing.T) {
 	if adminToken == "" {
 		t.Fatal("set AGENTPAY_ADMIN_TOKEN for the dedicated mock stack")
 	}
-	stack := redisOutageStack{project: project}
+	stack := outageStack{project: project}
 	if mode := stack.mustRun(t, "exec", "-T", "agentpayd", "printenv", "FACILITATOR"); mode != "mock" {
 		t.Fatal("the dedicated agentpayd container must run with FACILITATOR=mock")
 	}
@@ -174,6 +174,11 @@ func outageCatalog(t *testing.T, api purchaseAPI, key string) []outageService {
 
 func readFailOpenMetric(t *testing.T, api purchaseAPI) float64 {
 	t.Helper()
+	return readOutageMetric(t, api, failOpenMetric)
+}
+
+func readOutageMetric(t *testing.T, api purchaseAPI, metric string) float64 {
+	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api.baseURL+"/metrics", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +194,7 @@ func readFailOpenMetric(t *testing.T, api purchaseAPI) float64 {
 	scanner := bufio.NewScanner(resp.Body)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
-		if len(fields) >= 2 && fields[0] == failOpenMetric {
+		if len(fields) >= 2 && fields[0] == metric {
 			value, err := strconv.ParseFloat(fields[1], 64)
 			if err != nil {
 				t.Fatal(err)
@@ -200,13 +205,13 @@ func readFailOpenMetric(t *testing.T, api purchaseAPI) float64 {
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
 	}
-	t.Fatalf("/metrics is missing %s", failOpenMetric)
+	t.Fatalf("/metrics is missing %s", metric)
 	return 0
 }
 
-type redisOutageStack struct{ project string }
+type outageStack struct{ project string }
 
-func (s redisOutageStack) apiURL(t *testing.T) string {
+func (s outageStack) apiURL(t *testing.T) string {
 	t.Helper()
 	binding := s.mustRun(t, "port", "agentpayd", "8080")
 	host, port, err := net.SplitHostPort(binding)
@@ -224,7 +229,7 @@ func (s redisOutageStack) apiURL(t *testing.T) string {
 	return "http://" + net.JoinHostPort(host, port)
 }
 
-func (s redisOutageStack) mustRun(t *testing.T, args ...string) string {
+func (s outageStack) mustRun(t *testing.T, args ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -235,7 +240,7 @@ func (s redisOutageStack) mustRun(t *testing.T, args ...string) string {
 	return out
 }
 
-func (s redisOutageStack) restoreRedis(t *testing.T) {
+func (s outageStack) restoreRedis(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -258,7 +263,7 @@ func (s redisOutageStack) restoreRedis(t *testing.T) {
 	}
 }
 
-func (s redisOutageStack) run(ctx context.Context, args ...string) (string, error) {
+func (s outageStack) run(ctx context.Context, args ...string) (string, error) {
 	args = append([]string{"compose", "-p", s.project, "-f", "../infra/compose/docker-compose.yml"}, args...)
 	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // Validated project and fixed Compose arguments, passed without a shell.
 	var stderr bytes.Buffer

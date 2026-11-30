@@ -103,7 +103,8 @@ func run() int {
 		}
 		deps.Facilitator = pay
 	}
-	if cmd.Mode == app.ModeAPI || cmd.Mode == app.ModeAll {
+	var statsCache cache.Cache
+	if cmd.Mode == app.ModeAPI || cmd.Mode == app.ModeAll || cmd.Mode == app.ModeWorker {
 		opts, err := redis.ParseURL(cfg.RedisURL)
 		if err != nil {
 			// Parser errors can contain the input URL and its credentials.
@@ -119,8 +120,11 @@ func run() int {
 				log.WarnContext(ctx, "close Redis client", "err", err)
 			}
 		}()
-		deps.PurchaseLimiter = ratelimit.NewRedisLimiter(client)
-		deps.CatalogCache = cache.NewRedisCache(client)
+		statsCache = cache.NewRedisCache(client)
+		if cmd.Mode != app.ModeWorker {
+			deps.PurchaseLimiter = ratelimit.NewRedisLimiter(client)
+			deps.CatalogCache = statsCache
+		}
 	}
 	pool, err := store.NewPool(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -145,7 +149,7 @@ func run() int {
 		defer httpClient.CloseIdleConnections()
 		chain = reconcile.NewRPCReader(chainRPC{client}, 0)
 	}
-	if err := configurePurchases(cmd.Mode, pool, &deps, chain); err != nil {
+	if err := configurePurchases(cmd.Mode, pool, &deps, chain, statsCache); err != nil {
 		log.ErrorContext(ctx, "configure purchases", "err", err)
 		return 1
 	}
@@ -186,7 +190,7 @@ func run() int {
 	return 0
 }
 
-func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps, chain *reconcile.RPCReader) error {
+func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps, chain *reconcile.RPCReader, statsCache cache.Cache) error {
 	if mode != app.ModeAPI && mode != app.ModeAll && mode != app.ModeWorker {
 		return nil
 	}
@@ -220,7 +224,12 @@ func configurePurchases(mode app.Mode, pool *pgxpool.Pool, deps *app.Deps, chain
 	if mode == app.ModeWorker || mode == app.ModeAll {
 		deps.PurgeExpiredKeys = keys.PurgeExpired
 		deps.RecoverPurchases = financial.Recover
-		deps.Reconciler = reconcile.NewService(reconcile.NewPostgresRepository(pool, budgets), chain, deps.Clock, deps.Log)
+		reconciler := reconcile.NewService(reconcile.NewPostgresRepository(pool, budgets), chain, deps.Clock, deps.Log)
+		deps.Reconciler = reconciler
+		deps.EventWorker, err = app.NewEventWorker(pool, deps.Config.NATSURL, deps.Clock, deps.Log, deps.Registry, statsCache, reconciler.Notify, rand.Text())
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

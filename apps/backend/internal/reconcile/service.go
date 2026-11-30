@@ -67,6 +67,7 @@ type Service struct {
 	chain Chain
 	clock clock.Clock
 	log   *slog.Logger
+	wake  chan struct{}
 }
 
 // NewService creates an independent reconciliation worker. A nil logger uses slog.Default.
@@ -74,10 +75,18 @@ func NewService(repo Repository, chain Chain, clk clock.Clock, log *slog.Logger)
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{repo: repo, chain: chain, clock: clk, log: log}
+	return &Service{repo: repo, chain: chain, clock: clk, log: log, wake: make(chan struct{}, 1)}
 }
 
-// Run checks immediately and then every ten seconds until ctx is canceled.
+// Notify requests an immediate poll from the running reconciler.
+func (s *Service) Notify() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run checks immediately, after notifications, and every ten seconds.
 // Batch errors are logged so transient failures do not stop the worker.
 func (s *Service) Run(ctx context.Context) error {
 	ticker := time.NewTicker(pollInterval)
@@ -91,6 +100,7 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+		case <-s.wake:
 		}
 	}
 	return nil

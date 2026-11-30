@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,10 +54,12 @@ func (g *fixtureGateway) Prepare(_ context.Context, p Payment, _ json.RawMessage
 		return PreparedAuthorization{}, g.prepareErr
 	}
 	now := g.clock.Now().Unix()
+	var nonce [32]byte
+	binary.BigEndian.PutUint64(nonce[:], g.nonce.Add(1))
 	return PreparedAuthorization{Authorization: evm.Authorization{
 		From: common.HexToAddress("0x0000000000000000000000000000000000000001"),
 		To:   common.HexToAddress(p.PayTo), Value: p.Amount, ValidAfter: now - 1, ValidBefore: now + 180,
-		Nonce: [32]byte{byte(g.nonce.Add(1))},
+		Nonce: nonce,
 	}}, nil
 }
 
@@ -148,6 +151,7 @@ func TestPurchaseEventOrder(t *testing.T) {
 	if got, err := audit.Check(t.Context(), f.pool); err != nil || len(got) != 0 {
 		t.Fatalf("audit=%v err=%v", got, err)
 	}
+	assertFinancialOutbox(t, f, p.ID, "payment.settled")
 }
 
 func TestIdempotencyConcurrentSameKey(t *testing.T) {
@@ -210,6 +214,7 @@ func TestDefiniteFailureReleasesBudget(t *testing.T) {
 	if got, err := audit.Check(t.Context(), f.pool); err != nil || len(got) != 0 {
 		t.Fatalf("audit=%v err=%v", got, err)
 	}
+	assertFinancialOutbox(t, f, p.ID, "payment.failed")
 }
 
 func TestLiveSubmissionLeasePreventsRecovery(t *testing.T) {
@@ -261,6 +266,7 @@ func TestUnknownBlocksNewPaymentForKey(t *testing.T) {
 	if got, err := audit.Check(t.Context(), f.pool); err != nil || len(got) != 0 {
 		t.Fatalf("audit=%v err=%v", got, err)
 	}
+	assertFinancialOutbox(t, f, first.ID, "payment.unknown")
 }
 
 func TestStartupRecoverySweep(t *testing.T) {
@@ -353,5 +359,18 @@ func TestPurchaseRecoversReservedHoldAfterProbeTimeout(t *testing.T) {
 	}
 	if violations, err := audit.Check(ctx, f.pool); err != nil || len(violations) != 0 {
 		t.Fatalf("audit=%v err=%v", violations, err)
+	}
+}
+
+func assertFinancialOutbox(t *testing.T, f *financialFixture, paymentID, expected string) {
+	t.Helper()
+	var types string
+	var valid bool
+	err := f.pool.QueryRow(t.Context(), `
+SELECT COALESCE(string_agg(type, ',' ORDER BY type), ''),
+       COALESCE(bool_and(payload->>'event_id' = id::text AND payload->>'payment_id' = payment_id::text), false)
+FROM outbox_events WHERE payment_id = $1`, paymentID).Scan(&types, &valid)
+	if err != nil || types != expected || !valid {
+		t.Fatalf("purchase outbox types = %q, valid payload = %t, err = %v, want %s", types, valid, err, expected)
 	}
 }

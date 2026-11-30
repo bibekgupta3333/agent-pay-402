@@ -150,6 +150,7 @@ func TestPostgresReconcileDueAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.requirePayment(t, toFail, payment.StateFailed, 1, 1, payment.EventChainExpiredUnused)
+	f.requireOutbox(t, toFail.ID, "payment.failed,payment.unknown")
 
 	// Two workers can read the same row. Only one may post a terminal journal entry.
 	settlement := reconcile.Result{CheckedAt: retryAt, Event: payment.EventChainUsed, AuthState: new(true), TxHash: settled}
@@ -163,6 +164,7 @@ func TestPostgresReconcileDueAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := f.requirePayment(t, toSettle, payment.StateSettled, 2, 2, payment.EventChainUsed)
+	f.requireOutbox(t, toSettle.ID, "payment.settled,payment.unknown")
 	if row.TxHash == nil || *row.TxHash != settled.Hex() || string(row.UpstreamResponse) != upstream {
 		t.Fatalf("settled payment did not keep the expected evidence and response: %+v", row)
 	}
@@ -189,6 +191,7 @@ func TestPostgresReconcileRollsBackTerminalWrites(t *testing.T) {
 		t.Fatalf("wanted planted journal failure, got %v", err)
 	}
 	f.requirePayment(t, row, payment.StateUnknown, 0, 0, "")
+	f.requireOutbox(t, row.ID, "payment.unknown")
 	f.requireCleanAudit(t)
 	if _, err := f.pool.Exec(ctx, `ALTER TABLE journal_entries DROP CONSTRAINT fixture_no_settle`); err != nil {
 		t.Fatal(err)
@@ -197,6 +200,7 @@ func TestPostgresReconcileRollsBackTerminalWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.requirePayment(t, row, payment.StateSettled, 1, 1, payment.EventChainUsed)
+	f.requireOutbox(t, row.ID, "payment.settled,payment.unknown")
 	f.requireCleanAudit(t)
 }
 
@@ -262,5 +266,15 @@ func (f postgresFixture) requireCleanAudit(t *testing.T) {
 	t.Helper()
 	if violations, err := audit.Check(t.Context(), f.pool); err != nil || len(violations) != 0 {
 		t.Fatalf("audit = %v, %v", violations, err)
+	}
+}
+
+func (f postgresFixture) requireOutbox(t *testing.T, id, expected string) {
+	t.Helper()
+	var types string
+	err := f.pool.QueryRow(t.Context(), `
+SELECT COALESCE(string_agg(type, ',' ORDER BY type), '') FROM outbox_events WHERE payment_id = $1`, id).Scan(&types)
+	if err != nil || types != expected {
+		t.Fatalf("reconciliation outbox = %q, %v, want %q", types, err, expected)
 	}
 }

@@ -106,8 +106,7 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
-      nats:
-        condition: service_healthy
+    # The worker reconnects to NATS independently of API startup.
     # /readyz is 200 only once the schema is at the binary's version (D-44); check both servers.
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/readyz && wget -q -O /dev/null http://127.0.0.1:8081/readyz"]

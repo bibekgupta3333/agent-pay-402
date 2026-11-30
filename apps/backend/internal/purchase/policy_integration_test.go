@@ -23,7 +23,8 @@ func TestPolicyDeniedWritesNoLedger(t *testing.T) {
 	if _, err := policyapi.Replace(t.Context(), f.pool, f.agent, policy.Policy{PerPurchaseMax: &limit}, f.gateway.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
-	verifyPolicyDenial(t, f, "per_tx_max")
+	denied := verifyPolicyDenial(t, f, "per_tx_max")
+	assertFinancialOutbox(t, f, denied.ID, "payment.denied")
 }
 
 func TestPausedAgentDenied(t *testing.T) {

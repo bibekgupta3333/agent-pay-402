@@ -56,6 +56,8 @@ type Deps struct {
 	RecoverPurchases func(context.Context) error
 	// Reconciler independently polls UNKNOWN payments in worker and all mode.
 	Reconciler runner
+	// EventWorker submits outbox messages and consumes worker events.
+	EventWorker *EventWorker
 	// ReadinessCheck runs on each /readyz. Main passes
 	// the D-44 schema check (SchemaCheck). nil means readiness only tracks draining.
 	ReadinessCheck httpapi.ReadinessCheck
@@ -189,6 +191,9 @@ func (a *App) runWithWorker(ctx context.Context, runners ...runner) error {
 	runners = append(runners, a.worker(), a.workerServer())
 	if a.deps.Reconciler != nil {
 		runners = append(runners, a.deps.Reconciler)
+	}
+	if a.deps.EventWorker != nil {
+		runners = append(runners, a.deps.EventWorker)
 	}
 	return runAll(ctx, runners...)
 }
