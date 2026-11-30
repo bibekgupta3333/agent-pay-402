@@ -29,7 +29,7 @@ type AdminApiOptions = {
 
 type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "PUT";
-  query?: Record<string, string | number | undefined>;
+  query?: Record<string, string | number | boolean | undefined>;
   body?: object;
   headers?: Record<string, string>;
   signal?: AbortSignal;

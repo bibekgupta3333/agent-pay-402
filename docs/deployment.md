@@ -226,24 +226,28 @@ confirm with `kubectl describe node` after `make eks-up`. EKS values (mockfacili
 | App | `mockfacilitator` (D-51) | 25m | 32 Mi | 1 |
 | | **App subtotal** | **400m** | **608 Mi** | **6** |
 | | **Steady state, all groups** | **≈ 1315m** | **≈ 2100 Mi (≈ 2.1 GiB)** | **19** |
-| Transient | `migrate` Job (PreSync) + one rolling-update surge pod (`web`, the largest) | + 150m | + 256 Mi | + 2 |
-| Transient | `pg-dump` CronJob (nightly, not during a release) | + 50m | + 64 Mi | + 1 |
-| | **Peak (release + surge + nightly dump overlapping)** | **≈ 1515m** | **≈ 2420 Mi (≈ 2.4 GiB)** | **22** |
-| | `t4g.medium` allocatable | ≈ 1930m | ≈ 3.3 GiB (≈ 3380 Mi) | 110 with prefix delegation |
-| | **Headroom at peak** | **≈ 415m (78 % used)** | **≈ 960 Mi (72 % used)** | |
+| Modeled overlap | Migrate Job + one app surge pod + pg-dump | 1515m | 2420 Mi | 22 |
+| Modeled rollout | All app Deployment surges + pg-dump | 1715m | 2676 Mi | 25 |
+| | `t4g.medium` allocatable estimate | 1930m | 3380 Mi | 110 with prefix delegation |
+| | **Minimum modeled headroom** | **215m** | **704 Mi** | **85** |
 
-**Verdict: everything fits on one node.** Argo CD adds 200m / 480 Mi; our own pods (platform + app) request
-700m / 1120 Mi, so app + platform + Argo CD = 900m / 1600 Mi, against ≈ 1515m / ≈ 2.8 GiB left after system pods.
-The node group stays **desired 1**; `max 2` is only for Spot replacement and the occasional surge, not a steady
-second node. Limits are
-overcommitted (normal for a sandbox); a pod that bursts past its memory limit is OOM-killed and restarted, it does
-not starve Postgres, which has the largest request.
+Run the local checker with Helm and PyYAML installed:
 
-**Pod count.** Steady state is 19 pods and peak 22. The default VPC CNI limit for a
-`t4g.medium` is **17 pods**, so without prefix delegation the cluster would not even reach steady state. Prefix
-delegation (set on the `vpc-cni` add-on before the node group is created, §6) raises the limit to 110 at no cost;
-it is required, not optional. Check after `make eks-up`:
-`kubectl get node -o jsonpath='{.items[0].status.allocatable.pods}'` must print `110`.
+```sh
+python3 .github/scripts/check-helm-budget.py
+```
+
+The checker renders the locked platform dependency, both EKS overlays, and the Argo CD chart version from
+Terraform with `infra/gitops/argocd-values.yaml`. At the checked-in settings the rendered steady requests are
+**900m CPU, 1600 Mi memory, and 13 pods**. The table adds the documented EKS system estimate of 415m, 500 Mi,
+and six pods. Migrate and smoke run in separate sync phases. The all-surge row allows the five app Deployments
+with rolling updates to each add one pod alongside the nightly backup. It excludes pods still terminating
+after removal from the Deployment replica count.
+
+Both modeled scenarios fit the documented single-node budget. After a personal EKS deploy, use
+`kubectl describe node` to confirm actual allocatable resources and scheduled system requests. Check that
+`kubectl get node -o jsonpath='{.items[0].status.allocatable.pods}'` returns 110. Without VPC CNI prefix
+delegation the default limit of 17 pods is below the estimated steady count of 19.
 
 Security: every pod runs non-root with a read-only root filesystem (`web` gets an `emptyDir` on `/tmp` and
 `.next/cache`; Postgres and Redis use their image's own non-root uid). No AgentPay pod mounts the service-account

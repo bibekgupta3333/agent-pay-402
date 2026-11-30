@@ -312,7 +312,7 @@ write ledger entries in one transaction in that design (D-31).
 | `POST /agents/{id}/fund` † | Top up: treasury → available, `limit += amount` (D-10) | `{amount}` + `Idempotency-Key` |
 | `GET /agents/{id}/policy` · `PUT /agents/{id}/policy` | Read / replace policy JSON (D-22) | Body below; `PUT` bumps the revision reported in `ETag` |
 | `GET /services` | Seeded catalog, read-only (D-24) | Admin view adds `gateway_path` and `upstream_url`. No create/patch: the catalog changes only by migration |
-| `GET /payments` | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated |
+| `GET /payments` | All payments | `?state=&agent_id=&service_id=&from=&to=` (RFC 3339), paginated. Demo passes `stats_observed=true` to wait for the stats consumer to observe the current outcome. |
 | `GET /payments/{id}` | Detail | payment + `x402` + `events` + `ledger` |
 | `GET /payments/{id}/events` | State history only | `[{from, to, event, at, note}]` |
 | `GET /payments/{id}/ledger` | Ledger postings only | `[{entry_id, kind, account, amount, at}]` (signed amounts) |
@@ -513,10 +513,26 @@ M1 uses `gateway_nonce_claims` for replay protection. The `gateway_sales` ledger
 
 ---
 
+### Payment event payloads
+
+The payment state transaction stores an outbox record. The worker publishes its JSON payload on
+`agentpay.events.payment.settled`, `agentpay.events.payment.failed`, `agentpay.events.payment.denied`,
+or `agentpay.events.payment.unknown`. The `event_id` is also the JetStream `Nats-Msg-Id`.
+
+| Fields | Meaning |
+| --- | --- |
+| `event_id`, `payment_id`, `agent_id`, `service_id` | Identifiers for the event and purchase |
+| `state`, `occurred_at` | The committed payment outcome and its timestamp |
+| `amount`, `network`, `asset` | Exact amount in unit strings, CAIP-2 network, and token address |
+| `tx_hash`, `reason` | Settlement transaction or denial/failure reason, when available |
+
+Consumers commit their effects with an event ID deduplication row. The ledger and budget remain in PostgreSQL.
+The stream carries event copies for the worker and contains no signing material or upstream payloads.
+
 ## 5. Health
 
 | Path | Meaning |
 |------|---------|
 | `GET /livez` | Returns `200 {"status":"ok"}` without checking dependencies. |
 | `GET /readyz` | `200 {"status":"ok"}` when the server is listening and the schema version read from Postgres is at least the latest migration embedded in the binary (D-44), checked per request with a 2 s timeout. Otherwise `503 {"status":"not_ready"}` with plain JSON. The reason (DB error or schema behind) goes to the log only, never the body. From shutdown start it is `503 {"status":"draining"}` so traffic drains (D-49). |
-| `GET /metrics` | Prometheus text (D-34), unauthenticated, from one process-wide registry (in `all` mode both ports serve the same series, told apart by `server`). Since M1: `agentpay_http_requests_total{server,route,method,status}` and `agentpay_http_request_duration_seconds{server,route,method}` (`route` is the Gin template such as `/v1/purchases/:id`, `unmatched` for 404s; unusual methods are `OTHER`), plus the Go runtime (`go_*`) and process (`process_*`) collectors. Later milestones add `agentpay_payments_total{state}`, `agentpay_payment_duration_seconds`, `agentpay_reservation_denied_total`, `agentpay_outbox_lag_seconds`, `agentpay_gateway_sales_total{outcome}`. |
+| `GET /metrics` | Prometheus text (D-34), unauthenticated, from one process-wide registry (in `all` mode all three listeners serve the same series, told apart by `server`). Since M1: `agentpay_http_requests_total{server,route,method,status}` and `agentpay_http_request_duration_seconds{server,route,method}` (`route` is the Gin template such as `/v1/purchases/:id`, `unmatched` for 404s; unusual methods are `OTHER`), plus the Go runtime (`go_*`) and process (`process_*`) collectors. Later milestones add `agentpay_payments_total{state}`, `agentpay_payment_duration_seconds`, `agentpay_reservation_denied_total`, `agentpay_outbox_lag_seconds`, `agentpay_gateway_sales_total{outcome}`. |

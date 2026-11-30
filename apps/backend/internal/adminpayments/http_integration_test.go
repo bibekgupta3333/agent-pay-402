@@ -20,8 +20,10 @@ import (
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/config"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/events"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/httpapi"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ledger"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/store/storetest"
 )
 
@@ -75,6 +77,71 @@ func TestPaymentsCursorPagination(t *testing.T) {
 		requireProblem(t, getPayment(router, path+"?"+query, true), 400, httpapi.CodeInvalidRequest)
 	}
 	requireProblem(t, getPayment(router, path, false), 401, httpapi.CodeUnauthenticated)
+}
+
+func TestPaymentsStatsObserved(t *testing.T) {
+	db, router, first, other, at := setup(t)
+	ctx := t.Context()
+	insertPayment(t, db, settledID, first, serviceID, "SETTLED", at)
+	insertPayment(t, db, deniedID, first, serviceID, "DENIED", at)
+	insertPayment(t, db, failedID, other, serviceID, "FAILED", at)
+
+	repo := events.NewAuditRepository(store.New(db))
+	outcome := func(paymentID, eventType string) events.Event {
+		t.Helper()
+		event := events.Event{Subject: "agentpay.events." + eventType, Payload: []byte("{}")}
+		const query = `
+INSERT INTO outbox_events (id, type, payment_id, payload, published_at)
+VALUES (gen_random_uuid(), $1, $2, '{}', now()) RETURNING id::text`
+		if err := db.QueryRow(ctx, query, eventType, paymentID).Scan(&event.ID); err != nil {
+			t.Fatal(err)
+		}
+		return event
+	}
+	observe := func(event events.Event) {
+		t.Helper()
+		if err := repo.Process(ctx, events.StatsConsumer, event, events.RefreshPaymentStats); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settled := outcome(settledID, "payment.settled")
+	denied := outcome(deniedID, "payment.denied")
+	observe(outcome(settledID, "payment.unknown"))
+	observe(outcome(failedID, "payment.failed"))
+	if err := repo.Process(ctx, events.AuditConsumer, denied, repo.RecordEvent); err != nil {
+		t.Fatal(err)
+	}
+
+	agentPath := path + "?agent_id=" + first
+	feed := agentPath + "&stats_observed=true"
+	all := decode[page](t, getPayment(router, agentPath, true))
+	if len(all.Data) != 2 || all.Data[0].ID != settledID || all.Data[1].ID != deniedID {
+		t.Fatalf("unfiltered payment page = %+v", all)
+	}
+	if got := decode[page](t, getPayment(router, agentPath+"&stats_observed=false", true)); !reflect.DeepEqual(got, all) {
+		t.Fatalf("explicit false page = %+v, want %+v", got, all)
+	}
+	if got := decode[page](t, getPayment(router, feed, true)); len(got.Data) != 0 || got.NextCursor != nil {
+		t.Fatalf("payment page before stats observed the current outcomes = %+v", got)
+	}
+
+	observe(denied)
+	if got := decode[page](t, getPayment(router, feed, true)); !reflect.DeepEqual(got.Data, all.Data[1:]) || got.NextCursor != nil {
+		t.Fatalf("payment page after denial was observed = %+v", got)
+	}
+	observe(settled)
+	firstPage := decode[page](t, getPayment(router, feed+"&limit=1", true))
+	if !reflect.DeepEqual(firstPage.Data, all.Data[:1]) || firstPage.NextCursor == nil {
+		t.Fatalf("first observed page = %+v", firstPage)
+	}
+	nextPage := decode[page](t, getPayment(router, feed+"&limit=1&cursor="+url.QueryEscape(*firstPage.NextCursor), true))
+	if !reflect.DeepEqual(nextPage.Data, all.Data[1:]) || nextPage.NextCursor != nil {
+		t.Fatalf("next observed page = %+v", nextPage)
+	}
+
+	for _, query := range []string{"stats_observed=", "stats_observed=yes", "stats_observed=true&stats_observed=false"} {
+		requireProblem(t, getPayment(router, path+"?"+query, true), 400, httpapi.CodeInvalidRequest)
+	}
 }
 
 func TestPaymentDetailHistoryAndLedger(t *testing.T) {

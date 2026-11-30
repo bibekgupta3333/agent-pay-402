@@ -117,10 +117,9 @@ under `testdata/fuzz/<Target>/`.
 
 ### 4.1 Integration (real Postgres)
 
-- Build tag `integration`. `make test-integration` runs `go test -tags integration ./...` against the compose Postgres,
-  Redis and NATS (`make up`); CI uses `postgres:16` and `redis:7` service containers plus `nats:2.15.3-alpine -js -m 8222`
-  started with `docker run` (service containers can't take command args), on the same host ports as compose
-  (15432, 16379, 14222, 18222).
+- Build tag `integration`. Run `make up` for local PostgreSQL and Redis. The integration target starts
+  separate disposable JetStream brokers. CI provides PostgreSQL and Redis service containers on ports 15432
+  and 16379.
 - Each test gets a fresh database: the harness creates `store_test_<hex>`, runs the migration runner into it, and
   drops it afterwards (`DROP DATABASE … WITH (FORCE)`), so tests can run in parallel and never see each other's rows.
 - Covered: migrations (`TestMigrateFresh`, `TestMigrateIdempotent`, `TestMigrateRefusesEditedFile`), `WithTx`,
@@ -137,10 +136,10 @@ under `testdata/fuzz/<Target>/`.
 
 ### 4.2 Integration (real Redis and NATS)
 
-Redis and NATS tests use the compose services. Isolation: each Redis test uses a random key prefix
-(`test:<random>:`); each NATS test creates its own stream (`TEST_<random>`, subjects `test.<random>.>`) and deletes it
-afterwards, so tests run in parallel and never share messages. The stream config under test is the production one
-(D-43) apart from the name.
+Redis tests use unique keys on the local or CI service. The events and relay packages each get a
+disposable JetStream broker. Both can exercise the production stream configuration without competing for
+the same stream on a running sandbox.
+
 
 | Test | Covers | Pass condition |
 |---|---|---|
@@ -214,7 +213,7 @@ env var, send one purchase, wait for the process to exit, restart without the en
 - `budgets.limit = available + reserved + spent` and the counters equal the ledger;
 - `make audit` exits 0.
 
-The two outbox/consumer rows assert on events instead of payments: the stream holds exactly one message per
+The two outbox and consumer cases run under `TestKillAtEachM4CrashPoint`. They assert on events instead of payments: the stream holds exactly one message per
 `event_id`, and every consumer's effect happened once (one `processed_events` row per consumer and event ID).
 
 ### 5.3 Dependency outages (Redis, NATS)
@@ -423,7 +422,7 @@ Targets marked *(added in M<n>)* are planned and not in the Makefile yet; `make 
 | `make lint` | `golangci-lint run` (incl. the forbidigo `time.Now` rule); golangci-lint is pinned by the `tool` directive in `apps/backend/go.mod` |
 | `make test` | `go test ./...` in `apps/backend` and `test` (unit + fuzz seed corpora) |
 | `make race` | `go test -race ./...` |
-| `make test-integration` | `go test -tags integration -count=1 ./...` against compose Postgres, Redis and NATS (`make up` first) |
+| `make test-integration` | `go test -tags integration -count=1 ./...` against PostgreSQL, Redis and disposable JetStream brokers |
 | `make build` | `agentpayd`, `demo-merchant`, `mockfacilitator` into `bin/`, version and commit stamped via `-ldflags` |
 | `make up` / `down` | `docker compose up -d --wait` (Postgres, Redis, NATS) / `docker compose down` (`V=1` also deletes volumes) |
 | `make migrate` | `go run ./cmd/agentpayd migrate` against the compose Postgres |

@@ -300,7 +300,7 @@ for p in payments where state in (CREATED, RESERVED, SIGNED, SUBMITTED)
 
 ### 6.2 Resolving `UNKNOWN`
 
-The worker checks due payments at startup and every ten seconds with `CHAIN_RPC_URL`. It checks the chain ID and
+The worker checks due payments at startup and every ten seconds with `CHAIN_RPC_URL`. A committed unknown event also wakes the reconciler. It checks the chain ID and
 uses the block two behind the Base Sepolia tip. The API records a confirmed block hint before submitting an
 authorization so the worker can search for its event even if the settle response is lost.
 

@@ -108,13 +108,4 @@ func TestKillAtEachCrashPoint(t *testing.T) {
 			t.Logf("after recovery: %s, one %s event, mock settlements=%d, audit clean", tc.terminal, tc.event, tc.settles)
 		})
 	}
-
-	for _, hook := range []string{
-		"outbox.after_publish_before_mark",
-		"consumer.after_effect_before_ack",
-	} {
-		t.Run(hook, func(t *testing.T) {
-			t.Skip("documented crash point has no failpoint hook in the M3 runtime")
-		})
-	}
 }

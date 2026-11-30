@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/clock"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/failpoint"
 )
 
 const publishTimeout = 2 * time.Second
@@ -71,6 +72,8 @@ func (r *Relay) deliver(ctx context.Context, claim Claim) error {
 	if err := publishEvent(ctx, r.pub, claim.Event, min(publishTimeout, remaining)); err != nil {
 		return errors.Join(fmt.Errorf("publish outbox event %s: %w", claim.ID, err), r.repo.RecordFailure(ctx, claim, err.Error()))
 	}
+
+	failpoint.Inject("outbox.after_publish_before_mark")
 
 	// If the mark fails, leave the lease in place. A later attempt will use the
 	// same message ID, so JetStream can deduplicate within the configured window.

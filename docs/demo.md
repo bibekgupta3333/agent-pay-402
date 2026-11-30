@@ -88,7 +88,7 @@ with shell tracing off. Use Bash, curl, and jq. For kind or EKS port forwarding,
 )
 ```
 
-[Live 375 px demo evidence](evidence/demo-sandbox-375px.png)
+[Live 375 px demo evidence](evidence/demo-event-feed-375px.png)
 
 ### Scenario script and expected checks
 

@@ -12,6 +12,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/failpoint"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ids"
 )
 
@@ -111,6 +112,15 @@ func HandleDelivery(ctx context.Context, db ConsumerStore, msg consumerMessage, 
 	if !ids.Valid(delivery.ID) || !json.Valid(delivery.Payload) {
 		return terminate(ctx, db, msg, delivery, "invalid_event")
 	}
+	var effectRan bool
+	if failpoint.Enabled {
+		// Capture fresh effects only. A durable duplicate can be acked on restart.
+		apply := effect
+		effect = func(ctx context.Context, tx pgx.Tx, event Event) error {
+			effectRan = true
+			return apply(ctx, tx, event)
+		}
+	}
 	if err := db.Process(ctx, delivery.Consumer, delivery.Event, effect); err != nil {
 		if ctx.Err() != nil {
 			// The server will redeliver after its backoff, or emit an exhaustion advisory.
@@ -120,6 +130,9 @@ func HandleDelivery(ctx context.Context, db ConsumerStore, msg consumerMessage, 
 			return errors.Join(err, terminate(ctx, db, msg, delivery, "effect_failed"))
 		}
 		return errors.Join(err, msg.NakWithDelay(deliveryBackoff[delivery.Attempts-1]))
+	}
+	if effectRan {
+		failpoint.InjectFor("consumer.after_effect_before_ack", delivery.Consumer)
 	}
 	return msg.DoubleAck(ctx)
 }

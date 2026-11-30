@@ -2,6 +2,12 @@
 
 Context and reasoning that isn't obvious from the docs or git history. Newest first.
 
+## Worker and Demo evidence
+
+- Both worker SIGKILL cases passed with real local JetStream. Replay kept one stream message after a publish interruption. Consumer redelivery preserved the original effect and deduplication records.
+- The 375 px live Demo passed all four scenarios and displayed the stats-observed settlement. Normal Transactions still reads the unfiltered payment list.
+- Rendered EKS workloads fit the documented one-node estimate. The all-app-surge model left 215m CPU and 704 MiB. Actual node capacity remains a personal deployment check.
+
 ## Sandbox recovery commands
 
 - `agentpayd relay --republish-since` replays previously acknowledged outbox events with their original ids. In a local broker wipe-and-replay test, all three consumers retained exactly one effect.

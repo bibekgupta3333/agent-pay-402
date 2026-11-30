@@ -54,9 +54,11 @@ function AgentTelemetry({
   agent, api, live, serviceNames, children,
 }: AgentPanelProps & { agent: DemoAgent; live?: boolean }) {
   const loadAgent = useCallback((signal: AbortSignal) => api.getAgent(agent.id, signal), [api, agent.id]);
-  const loadPayments = useCallback((signal: AbortSignal) => api.listPayments({ agent_id: agent.id, limit: 20 }, signal), [api, agent.id]);
+  const loadPayments = useCallback((signal: AbortSignal) =>
+    api.listPayments({ agent_id: agent.id, limit: 20, stats_observed: true }, signal), [api, agent.id]);
   const detail = useAdminResource(loadAgent, live ? pollMs : undefined);
-  const payments = useAdminResource(loadPayments, live ? pollMs : undefined);
+  // The stats consumer can observe the last outcomes after the scenario returns.
+  const payments = useAdminResource(loadPayments, pollMs);
   const budget = detail.data?.budget ?? agent.reset?.budget;
   const policy: (AgentPolicy & { per_tx_max?: string | null }) | undefined = detail.data?.policy ?? agent.reset?.policy;
   const perPurchaseMax = policy && ("per_purchase_max" in policy ? policy.per_purchase_max : policy.per_tx_max);

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/agent"
+	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/events"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ids"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/ledger"
 	"github.com/bibekgupta3333/agent-pay-402/apps/backend/internal/money"
@@ -70,6 +71,7 @@ type filter struct {
 	from, to           *time.Time
 	after              *agent.Cursor
 	limit              int
+	statsObserved      bool
 }
 
 func listPayments(ctx context.Context, db *pgxpool.Pool, f filter) (page, error) {
@@ -80,6 +82,12 @@ WHERE ($1::text IS NULL OR state = $1)
   AND ($4::timestamptz IS NULL OR created_at >= $4)
   AND ($5::timestamptz IS NULL OR created_at < $5)
   AND ($6::timestamptz IS NULL OR (created_at, id) < ($6, $7::uuid))
+  AND (NOT $9::boolean OR EXISTS (
+    SELECT 1
+    FROM outbox_events AS event
+    JOIN processed_events AS processed ON processed.event_id = event.id AND processed.consumer = $10
+    WHERE event.payment_id = payments.id AND event.type = 'payment.' || lower(payments.state)
+  ))
 ORDER BY created_at DESC, id DESC
 LIMIT $8`
 	var afterTime *time.Time
@@ -87,7 +95,8 @@ LIMIT $8`
 	if f.after != nil {
 		afterTime, afterID = &f.after.CreatedAt, &f.after.ID
 	}
-	rows, err := db.Query(ctx, query, f.state, f.agentID, f.serviceID, dateBound(f.from), dateBound(f.to), afterTime, afterID, f.limit+1)
+	rows, err := db.Query(ctx, query, f.state, f.agentID, f.serviceID, dateBound(f.from), dateBound(f.to),
+		afterTime, afterID, f.limit+1, f.statsObserved, events.StatsConsumer)
 	if err != nil {
 		return page{}, err
 	}

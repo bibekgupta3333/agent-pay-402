@@ -281,7 +281,7 @@ Sandbox-only: the screen exists only when the server runs with `DEMO_MODE=true`.
 - `POST /v1/admin/demo/scenarios/{name}` with `name` ∈ `research-agent`, `duplicate-retry`, `concurrent-burst`,
   `settlement-timeout` → `{ run_id, scenario, passed, steps, checks: [{ name, expected, actual, passed }] }`, run
   synchronously; exact shape in [api-design.md](api-design.md) §3.4, scripts in [system-design.md](system-design.md) §11
-- `GET /v1/admin/payments?agent_id={demo agent}&limit=20`, polled every 1 s while a scenario runs, for the feed
+- `GET /v1/admin/payments?agent_id={demo agent}&limit=20&stats_observed=true`, polled every second while the demo agent is displayed
 - `GET /v1/admin/agents/{demo agent}` for the budget bar (limit, reserved, spent, available)
 
 **Interactions.** Run disables every Run button until that scenario finishes (one run at a time; the API answers

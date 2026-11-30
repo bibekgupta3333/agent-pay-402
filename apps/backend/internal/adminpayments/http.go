@@ -73,12 +73,21 @@ func parseFilter(raw string) (filter, error) {
 	if err != nil {
 		return filter{}, errors.New("malformed query string")
 	}
-	for _, name := range []string{"state", "agent_id", "service_id", "from", "to", "limit", "cursor"} {
+	for _, name := range []string{"state", "agent_id", "service_id", "from", "to", "limit", "cursor", "stats_observed"} {
 		if len(values[name]) > 1 {
 			return filter{}, errors.New(name + " may only be specified once")
 		}
 	}
 	f := filter{limit: agent.DefaultLimit}
+	if values.Has("stats_observed") {
+		switch values.Get("stats_observed") {
+		case "true":
+			f.statsObserved = true
+		case "false":
+		default:
+			return filter{}, errors.New("stats_observed must be true or false")
+		}
+	}
 	if raw := values.Get("state"); raw != "" {
 		state := payment.State(raw)
 		switch state {

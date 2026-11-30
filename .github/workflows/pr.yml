@@ -207,6 +207,10 @@ jobs:
           cache-dependency-path: apps/backend/go.sum
       - run: make up
       - run: make demo
+      - name: Verify the settlement-timeout demo contract
+        env:
+          AGENTPAY_DEMO_API: http://localhost:18080
+        run: go test -tags integration -run '^TestDemoSettlementTimeout$' ./test
       - run: make audit
       - if: failure()
         run: docker compose -f infra/compose/docker-compose.yml logs --tail 100

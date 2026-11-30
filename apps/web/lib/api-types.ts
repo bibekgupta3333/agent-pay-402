@@ -73,6 +73,7 @@ export type PaymentState =
 export type PaymentFilters = {
   state?: PaymentState;
   agent_id?: string;
+  stats_observed?: boolean;
   service_id?: string;
   from?: string;
   to?: string;

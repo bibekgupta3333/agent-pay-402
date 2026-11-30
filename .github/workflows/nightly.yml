@@ -43,7 +43,7 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.work
@@ -60,6 +60,22 @@ jobs:
         run: |
           export AGENTPAY_FAULT_BIN_DIR="$RUNNER_TEMP/fault-bin"
           go test -race -p 1 -tags integration -count=1 -timeout=10m -v ./test/faults
+      - name: Run worker crash cases with isolated JetStream
+        shell: bash
+        run: |
+          broker=$(docker run -d --rm -p 127.0.0.1::4222 nats:2.15.3-alpine -js -m 8222)
+          trap 'docker stop --timeout 1 "$broker" >/dev/null' EXIT
+          for _ in {1..20}; do
+            docker exec "$broker" wget -qO /dev/null http://127.0.0.1:8222/healthz && break
+            sleep 0.25
+          done
+          docker exec "$broker" wget -qO /dev/null http://127.0.0.1:8222/healthz
+          export AGENTPAY_FAULT_BIN_DIR="$RUNNER_TEMP/fault-bin"
+          export AGENTPAY_M4_CRASH_DATABASE_URL="$DATABASE_URL"
+          AGENTPAY_M4_CRASH_NATS_URL="nats://$(docker port "$broker" 4222/tcp)"
+          export AGENTPAY_M4_CRASH_NATS_URL
+          go test -race -tags integration -count=1 -timeout=6m -v \
+            -run '^TestKillAtEachM4CrashPoint$' ./apps/backend/cmd/agentpayd
       - name: Stress concurrent reservations
         run: |
           go test -race -tags integration -count=20 -timeout=10m \

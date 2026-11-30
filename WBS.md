@@ -52,12 +52,12 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 | M0 | Repo setup, tooling, skeleton, local stack | 17/17 | 0.5 | Done (`v0.0.1`) | `v0.0.1` |
 | M1 | Vertical slice: agent → gateway → 402 → USDC → facilitator → paid API | 23/26 | 1 | In progress | `v0.1.0` |
 | M2 | Financial core: ledger, state machine, idempotency, atomic reservation, crash recovery | 27/28 | 1 | In progress | `v0.2.0` |
-| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 16/20 | 0.5 | In progress | `v0.3.0` |
-| M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 7/10 | 0.5 | In progress | `v0.4.0` |
-| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 21/25 | 1 | In progress | `v0.5.0` |
-| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 9/35 | 1.5 | In progress | `v0.6.0` |
+| M3 | Guardrails: two-rule policy, Redis rate limit, reconciliation, fault suite | 18/20 | 0.5 | In progress | `v0.3.0` |
+| M4 | Events: outbox → NATS JetStream → `reconcile-trigger` and `stats` consumers | 9/10 | 0.5 | In progress | `v0.4.0` |
+| M5 | Dashboard and demo: operator screens, stats API, demo runner, Demo screen, `make demo` | 23/25 | 1 | In progress | `v0.5.0` |
+| M6 | Kubernetes on AWS: Helm charts, OCI store, kind rehearsal, EKS via Terraform, Argo CD | 10/35 | 1.5 | In progress | `v0.6.0` |
 | M7 | Demo day and v1.0: four scenarios on EKS, live failures, real testnet payment | 1/12 | 0.5 | In progress | `v1.0.0` |
-| **Total** | | **121/173** | **6.5** | | |
+| **Total** | | **128/173** | **6.5** | | |
 
 ---
 
@@ -185,7 +185,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [x] 3.2.5 Daily report (`agentpayd report`): settled payments vs on-chain USDC transfers to each `payTo` for the day; mismatches stored and printed → `TestDailyReportFlagsMismatch` with fixtures; one real report against Base Sepolia saved as evidence (#41, [public report](docs/evidence/base-sepolia-daily-report.json))
 - [ ] **3.3 Fault and crash suite (test/faults, nightly)**
   - [x] 3.3.1 Fault scenarios end to end: `verify_5xx`, `settle_timeout`, `settle_lost_response`, slow upstream (demo-merchant `delay_ms` past the gateway timeout), plus a retry storm (50 concurrent retries of one key with random disconnects) → `TestFaultVerify5xx`, `TestFaultSettleTimeout`, `TestFaultSettleLostResponse`, `TestFaultSlowUpstreamNoSettle`, `TestRetryStormNoDuplicateSettlement`; `make audit` clean after each (#39)
-  - [ ] 3.3.2 Process-kill suite: for each failpoint in testing.md §5.2, start `agentpayd` with it, purchase, let it die, restart, wait for the reconciler → `TestKillAtEachCrashPoint` (table): every payment terminal, ≤ 1 settlement per nonce, `make audit` clean
+  - [x] 3.3.2 Process-kill suite: for each failpoint in testing.md §5.2, start `agentpayd` with it, purchase, let it die, restart, wait for the reconciler → `TestKillAtEachCrashPoint` and `TestKillAtEachM4CrashPoint`: every payment terminal, ≤ 1 settlement per nonce, `make audit` clean (#42)
   - [ ] 3.3.3 `nightly.yml`: fault suite, kill suite and `TestConcurrentReservationsNeverOverspend -count=20` → first nightly green
 - [ ] **3.4 Redis: rate limiting and catalog cache (internal/ratelimit, internal/cache, D-42)**
   - [x] 3.4.1 `ratelimit.Limiter` interface with an in-memory fake, and a Redis token bucket in **one Lua script** (per agent; rate and burst from config; `now` passed in as an argument so tests control time) → `TestTokenBucketLua` (integration, compose Redis): burst allowed, next request denied, refill after the passed-in time advances (#29)
@@ -193,7 +193,7 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [x] 3.4.3 Fail-open: any Redis error allows the request, logs `ratelimit_fail_open` and increments `agentpay_ratelimit_fail_open_total`; the D-12 budget still caps spend → `TestLimiterFailsOpen` (unit, failing client), `TestPurchaseSucceedsWhenRedisDown` (integration, Redis container stopped) (#29)
   - [x] 3.4.4 `cache.Cache` interface + Redis impl; `GET /v1/services` cached 60 s (the catalog only changes by migration, D-24); Redis down falls through to Postgres → `TestCatalogCacheHit`, `TestCatalogFallsThroughWhenRedisDown` (#29)
 - [ ] **3.5 Docs sync and exit review**
-  - [ ] 3.5.1 Re-read api-design.md (policy, pause/resume, top-up, `429 rate_limited`), data-model.md (policies, reconciliation report) and system-design.md (reconciler loop, Redis jobs and fail-open) against the code → diff reviewed
+  - [x] 3.5.1 Re-read api-design.md (policy, pause/resume, top-up, `429 rate_limited`), data-model.md (policies, reconciliation report) and system-design.md (reconciler loop, Redis jobs and fail-open) against the code → diff reviewed (#42)
   - [ ] 3.5.2 M3 exit review: link evidence, update CHANGELOG.md and memory.md (rule order, reconciler timing, Lua token bucket notes), tag `v0.3.0` → all criteria linked, tag exists
 
 ---
@@ -203,15 +203,15 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
 - [x] **4.1 Transactional outbox (internal/outbox, D-25)**
   - [x] 4.1.1 `outbox_events` migration; `payment.settled/failed/denied/unknown` inserted in the same transaction as the transition → `TestOutboxSameTransaction` (rolled-back transition leaves no event) (#37)
   - [x] 4.1.2 Relay (worker mode) claims unpublished batches with `FOR UPDATE SKIP LOCKED` → `TestTwoRelaysNeverDoubleClaim` (#37)
-- [ ] **4.2 NATS JetStream and consumers (internal/events, internal/cache, D-43, D-49)**
+- [x] **4.2 NATS JetStream and consumers (internal/events, internal/cache, D-43, D-49)**
   - [x] 4.2.1 `internal/events` wrapper over `nats.go`; the worker ensures stream `AGENTPAY_EVENTS` on start (subjects `agentpay.events.>`, file storage, 7-day / 512 MiB limits, 2-minute duplicate window), idempotently → `TestEnsureStreamIdempotent` (integration, compose NATS; second call changes nothing) (#37)
   - [x] 4.2.2 Relay publishes each row with `Nats-Msg-Id = event_id`, waits for the PubAck, then marks the row published → `TestRelayPublishesAndMarks`, `TestRelayCrashAfterPublishNoDuplicateDelivery` (publish, skip the mark, restart: JetStream dedupes, one stream message) (#37)
-  - [ ] 4.2.3 Durable consumers in the worker, explicit ack, max 8 deliveries: `reconcile-trigger` (`payment.unknown` → immediate reconcile attempt; polling stays the backstop, D-18) and `stats` (in `internal/cache`, refreshes dashboard aggregates and the Demo screen's live feed) → `TestConsumersSurviveRestart`, `TestUnknownEventTriggersReconcile`
+  - [x] 4.2.3 Durable consumers in the worker, explicit ack, max 8 deliveries: `reconcile-trigger` (`payment.unknown` → immediate reconcile attempt; polling stays the backstop, D-18) and `stats` (in `internal/cache`, refreshes dashboard aggregates and the Demo screen's live feed) → `TestConsumersSurviveRestart`, `TestUnknownEventTriggersReconcile` (#42)
   - [x] 4.2.4 Idempotent consumers: `processed_events (consumer, event_id)` row inserted in the same transaction as the handler's effect; a duplicate is acked and skipped → `TestConsumerRedeliveryIsIdempotent` (#37)
   - [x] 4.2.5 NATS-down test: stop the NATS container, purchases still succeed, outbox backlog grows (`agentpay_outbox_pending`), restart NATS, backlog drains → `TestOutboxDrainsAfterNatsOutage` (each event once in the stream and once per consumer in `processed_events`, none lost) (#37)
   - [x] 4.2.6 `agentpayd relay --republish-since <t>` for a lost JetStream volume (D-49) → `TestRepublishSinceIsDedupedByConsumers`: wipe the stream, republish, every consumer sees each `event_id` once (#41)
 - [ ] **4.3 Docs sync and exit review**
-  - [ ] 4.3.1 Re-read api-design.md (event payloads) and system-design.md (outbox, relay, stream and the two consumers) against the code → diff reviewed
+  - [x] 4.3.1 Re-read api-design.md (event payloads) and system-design.md (outbox, relay, stream and the two consumers) against the code → diff reviewed (#42)
   - [ ] 4.3.2 M4 exit review: link evidence, update CHANGELOG.md and memory.md (JetStream dedupe window, consumer ack rules), tag `v0.4.0` → all criteria linked, tag exists
 
 ---
@@ -234,16 +234,16 @@ Related: [architecture.md](docs/architecture.md), [system-design.md](docs/system
   - [x] 5.3.2 Agents: list, register-agent modal (key shown once), budget top-up modal, pause/resume → matches wireframes Agents (#34)
   - [x] 5.3.3 Transactions: filtered list → matches wireframes Transactions (#34)
   - [x] 5.3.4 Payment detail: state timeline, x402 details, ledger lines, tx hash linked to sepolia.basescan.org → matches wireframes Payment detail (#34)
-- [ ] **5.4 Demo runner (internal/demo, D-51)**
+- [x] **5.4 Demo runner (internal/demo, D-51)**
   - [x] 5.4.1 `internal/demo` package, constructed only when `DEMO_MODE=true` (sandbox config only; default `false`), with a dedicated demo agent driving the **real** `POST /v1/purchases` path → `TestDemoModeOffByDefault` (flag unset: no runner, demo routes return 404) (#38)
   - [x] 5.4.2 Scenario model: each scenario is a pure script of steps plus expected outcomes; a pure `Compare(expected, observed) []Check` gives one pass/fail per expected outcome; every scenario ends with the INV-1..INV-6 audit as a check → `TestCompareOutcomes` table (#38)
   - [x] 5.4.3 `research-agent`: $1.00 budget, per-purchase max $0.50; buys market data, news and sentiment ($0.22 = `220000` units); the $0.80 premium report is `DENIED` by the per-purchase max with no ledger rows → `TestDemoResearchAgent` (integration) (#38)
   - [x] 5.4.4 `duplicate-retry`: the same `Idempotency-Key` and body sent 5× → one payment, one settle at mockfacilitator, five identical responses → `TestDemoDuplicateRetry` (integration) (#38)
   - [x] 5.4.5 `concurrent-burst`: 50 parallel $0.05 purchases on a $0.20 budget → exactly 4 `SETTLED`, the rest `insufficient_budget`, `reserved + spent ≤ limit` → `TestDemoConcurrentBurst` (integration) (#38)
-  - [ ] 5.4.6 `settlement-timeout`: mockfacilitator `settle_lost_response` → payment `UNKNOWN` with the budget still reserved, then the reconciler (via `reconcile-trigger`) resolves it to `SETTLED`, one settlement → `TestDemoSettlementTimeout` (integration)
+  - [x] 5.4.6 `settlement-timeout`: mockfacilitator `settle_lost_response` → payment `UNKNOWN` with the budget still reserved, then the reconciler (via `reconcile-trigger`) resolves it to `SETTLED`, one settlement → `TestDemoSettlementTimeout` (integration) (#42)
   - [x] 5.4.7 Admin endpoints `POST /v1/admin/demo/reset` (fresh demo agent + budget) and `POST /v1/admin/demo/scenarios/{name}` (returns the run with its checks; unknown name 404), registered only in demo mode → handler tests (#38)
-- [ ] **5.5 Demo screen, `make demo` and CI smoke**
-  - [ ] 5.5.1 Demo screen: scenario buttons and reset, live payment feed (fed by the `stats` consumer), budget bar, per-check pass/fail list → matches wireframes Demo; screenshot of each scenario passing; [live 375 px run](docs/evidence/demo-sandbox-375px.png) (#38), event-fed UI remains pending
+- [x] **5.5 Demo screen, `make demo` and CI smoke**
+  - [x] 5.5.1 Demo screen: scenario buttons and reset, live payment feed (fed by the `stats` consumer), budget bar, per-check pass/fail list → matches wireframes Demo; [all four checks and the event-fed UI at 375 px](docs/evidence/demo-event-feed-375px.png) (#42)
   - [x] 5.5.2 `make demo`: against a running stack, resets and runs the four scenarios through the admin endpoints, prints every check, exits non-zero on any failed check → all four pass on `make up`; a planted wrong expectation (5 settles in `concurrent-burst`) exits non-zero (#38)
   - [x] 5.5.3 `pr.yml` demo smoke job: compose stack with `DEMO_MODE=true` and mockfacilitator, `make demo`, then `make audit` → job green (#38)
 - [ ] **5.6 Docs sync and exit review**
@@ -265,7 +265,7 @@ nothing is debugged on a cluster that bills by the hour.
   - [x] 6.1.4 `agentpay-platform`: nightly `pg_dump` CronJob writing to `backups/` on the Postgres volume, keeping 7 dumps; disabled when `postgres.external.enabled` (D-47) → `kubectl create job --from=cronjob/agentpay-pgdump` on kind leaves a dump that restores into a scratch DB (#31)
   - [x] 6.1.5 `agentpay`: own templates for `api`, `gateway`, `worker` (one Deployment each, same image, `args: [<mode>]`, D-01; worker `replicas: 1`, `strategy: Recreate`, D-49), `web`, `demo-merchant` and `mockfacilitator` (behind `mockfacilitator.enabled`), with Services and one ConfigMap; platform endpoints come from values; secrets only referenced from `agentpay-secrets` (D-48) → `helm template` renders six Deployments, each mode with the right `args`, and no Secret object (#32)
   - [x] 6.1.6 Migrate hook Job running `agentpayd migrate` in the `agentpay` chart: `helm.sh/hook: pre-install,pre-upgrade` (Argo CD runs it as **PreSync**, D-44), delete policy `before-hook-creation,hook-succeeded`, backoff limit; app pods stay not-ready until `schema_migrations` reaches the version they were built for → on a **fresh** kind cluster (platform installed, then app) the Job completes before any app pod turns ready and `/readyz` is 200 only afterwards; repeated on an upgrade (#32)
-  - [ ] 6.1.7 Values files per chart: `values.yaml` (minimal defaults), `values-kind.yaml` (`standard` storage class, mockfacilitator on), `values-eks.yaml` (GHCR images, `gp3`, `ingress.enabled=false`) → `helm template` for each; a script sums requests of both charts **plus** the Argo CD values (6.4.7) and compares them with one `t4g.medium`'s allocatable; the sum is printed in deployment.md (D-46)
+  - [x] 6.1.7 Values files per chart: `values.yaml` (minimal defaults), `values-kind.yaml` (`standard` storage class, mockfacilitator on), `values-eks.yaml` (GHCR images, `gp3`, `ingress.enabled=false`) → `helm template` for each; a script sums requests of both charts **plus** the Argo CD values (6.4.7) and compares them with one `t4g.medium`'s allocatable; the sum is printed in deployment.md (D-46) (#42)
   - [ ] 6.1.8 `values.schema.json` for each chart (required keys, enums for facilitator mode, resource shapes, image tag pattern) → `helm lint` passes on every values file and rejects a planted bad value (`replicas: "two"`)
   - [ ] 6.1.9 Post-sync smoke in the `agentpay` chart: a `helm test` hook pod (`curlimages/curl`, non-root) that hits `/readyz` on the api and gateway, and a `smoke` Job annotated `argocd.argoproj.io/hook: PostSync` (`smoke.enabled`, on in `values-kind.yaml`) that checks `/readyz` and makes one purchase through `mockfacilitator` → `helm test agentpay` passes on kind; in the kind rehearsal (6.3.3) the PostSync Job succeeds and the Application stays Healthy
   - [x] 6.1.10 Expand/contract migration rule (D-44) documented in `migrations/README.md` and checked: readiness requires schema `>=` built version → `TestReadyzAcceptsNewerSchema`; a CI check fails a migration that drops/renames a column in the same release that stops using it (#39)

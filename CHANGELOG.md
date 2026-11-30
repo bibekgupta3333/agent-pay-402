@@ -18,6 +18,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Verify worker crash recovery, show stats-observed events in the Demo feed, and check the one-node Helm resource budget.
+
 - Add operator commands to replay retained payment events and report daily sandbox reconciliation.
 
 - Add the personal EKS Terraform source, local Argo CD bootstrap, and a tag-driven GHCR release workflow.
